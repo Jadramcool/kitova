@@ -3,7 +3,7 @@
 独立插件：`plugin-sdk/market/packages/flutter-packager-src/`
 
 > 产品定位：完整 Flutter 运行与调试工作台，Android / iOS / Windows 打包是统一交付能力。
-> 当前版本：`1.1.0`
+> 当前版本：`1.1.1`
 
 ## 定位
 
@@ -126,7 +126,7 @@ Host Chrome
 - Android 支持 APK 与 App Bundle。
 - iOS 支持 App 与 IPA；实际构建要求 macOS、Xcode 与 CocoaPods。
 - Windows 支持 Release 产物，并可在构建成功后自动生成 NSIS 安装包。
-- Windows 优先复用项目 `installer/windows/build_nsis.ps1`；无项目脚本时使用内置 NSIS 模板。
+- Windows 优先复用项目 `installer/windows/build_nsis.ps1`；插件自动查找 PATH、系统 NSIS 与 Tauri 下载的 NSIS，并通过 `MAKENSIS` 传给项目脚本。无项目脚本时使用内置 NSIS 模板。
 - 内置 NSIS 模板包含安装目录、卸载信息、开始菜单、桌面快捷方式和卸载程序。
 - 构建参数、平台、产物目标、版本与输出目录按工程保存。
 - 打包版本严格只读自工程根目录的 `pubspec.yaml`，界面不提供覆盖入口；构建启动前会重新扫描。

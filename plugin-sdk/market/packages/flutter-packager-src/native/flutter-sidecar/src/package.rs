@@ -560,6 +560,18 @@ fn default_package_artifact_stem(app_name: &str, env: &str, version: &str) -> St
     ))
 }
 
+fn makensis_candidates(local_app_data: Option<&Path>) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(local) = local_app_data {
+        candidates.push(local.join(r"tauri\NSIS\Bin\makensis.exe"));
+        candidates.push(local.join(r"tauri\NSIS\makensis.exe"));
+        candidates.push(local.join(r"Programs\NSIS\makensis.exe"));
+    }
+    candidates.push(PathBuf::from(r"C:\Program Files (x86)\NSIS\makensis.exe"));
+    candidates.push(PathBuf::from(r"C:\Program Files\NSIS\makensis.exe"));
+    candidates
+}
+
 fn find_makensis() -> Option<PathBuf> {
     if let Ok(output) = Command::new("where.exe").arg("makensis.exe").output() {
         if output.status.success() {
@@ -575,14 +587,9 @@ fn find_makensis() -> Option<PathBuf> {
         }
     }
     let local = std::env::var("LOCALAPPDATA").ok().map(PathBuf::from);
-    let mut candidates = vec![
-        PathBuf::from(r"C:\Program Files (x86)\NSIS\makensis.exe"),
-        PathBuf::from(r"C:\Program Files\NSIS\makensis.exe"),
-    ];
-    if let Some(local) = local {
-        candidates.insert(0, local.join(r"Programs\NSIS\makensis.exe"));
-    }
-    candidates.into_iter().find(|path| path.is_file())
+    makensis_candidates(local.as_deref())
+        .into_iter()
+        .find(|path| path.is_file())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -836,6 +843,7 @@ fn package_windows(params: Value, job: &PackageJob) -> Result<Value, String> {
     fs::create_dir_all(&output_dir).map_err(|error| format!("创建安装包目录失败：{error}"))?;
     let before = installer_snapshot(&output_dir);
 
+    let makensis = find_makensis();
     let mut used_project_script = false;
     if let Some((script, kind)) = find_installer_script(&project) {
         if kind == "nsis" {
@@ -858,6 +866,10 @@ fn package_windows(params: Value, job: &PackageJob) -> Result<Value, String> {
                     &output_dir.to_string_lossy(),
                 ])
                 .current_dir(&project);
+            if let Some(makensis) = makensis.as_ref() {
+                command.env("MAKENSIS", makensis);
+                job.log("stdout", format!("使用 NSIS：{}", makensis.display()));
+            }
             let display = format!(
                 "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"{}\" \"{}\" \"{}\" \"{}\" \"{}\"",
                 script.display(),
@@ -880,7 +892,7 @@ fn package_windows(params: Value, job: &PackageJob) -> Result<Value, String> {
         return Err("安装包任务已停止".into());
     }
     if !used_project_script {
-        let makensis = find_makensis()
+        let makensis = makensis
             .ok_or_else(|| "未找到 makensis.exe，请安装 NSIS 3.x 并加入 PATH。".to_string())?;
         job.log(
             "stdout",
@@ -1001,6 +1013,15 @@ mod tests {
         let id = stable_app_id(path);
         assert_eq!(id, stable_app_id(path));
         assert!(id.starts_with('{') && id.ends_with('}') && id.len() == 38);
+    }
+
+    #[test]
+    fn makensis_candidates_prefer_the_tauri_bundle() {
+        let local = Path::new(r"C:\Users\demo\AppData\Local");
+        let candidates = makensis_candidates(Some(local));
+        assert_eq!(candidates[0], local.join(r"tauri\NSIS\Bin\makensis.exe"));
+        assert_eq!(candidates[1], local.join(r"tauri\NSIS\makensis.exe"));
+        assert!(candidates.contains(&PathBuf::from(r"C:\Program Files (x86)\NSIS\makensis.exe")));
     }
 
     #[test]

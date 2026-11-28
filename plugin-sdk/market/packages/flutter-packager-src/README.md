@@ -1,7 +1,7 @@
 # Flutter 调试工作台
 
 独立插件：`plugin-sdk/market/packages/flutter-packager-src/`
-当前版本：`1.1.0`
+当前版本：`1.1.1`
 
 ## 定位
 
@@ -94,7 +94,7 @@
 - 每个环境独立配置 Flavor、入口文件、API Base URL 和 Dart Define；
   默认传入 `--dart-define=ENV=<环境>`
 - Windows 优先复用 `installer/windows/build_nsis.ps1`，否则使用内置 NSIS 模板
-- 未安装 `makensis.exe` 时明确提示安装 NSIS 3.x，不回退到 Inno Setup
+- 自动查找 PATH、系统 NSIS 与 Tauri 下载的 `%LOCALAPPDATA%\tauri\NSIS\Bin\makensis.exe`，并注入 `MAKENSIS` 给项目脚本
 - Windows 安装包必须成功构建 Release；勾选 NSIS 时自动移除 Debug/Profile 模式参数
 - 安装包输出目录可配置为工程 `installer/` 下的相对路径，默认 `installer/out`
 - NSIS 任务提供实时日志、停止、耗时、退出码和持久错误状态

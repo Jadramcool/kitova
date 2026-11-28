@@ -597,8 +597,7 @@ mod tests {
 
     #[test]
     fn parses_pubspec_name_and_version() {
-        let dir =
-            std::env::temp_dir().join(format!("kitova-flutter-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("kitova-flutter-test-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("pubspec.yaml");
         fs::write(&path, "name: app_demo\nversion: 1.2.3+456\n").unwrap();
