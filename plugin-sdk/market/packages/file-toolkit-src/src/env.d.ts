@@ -24,6 +24,7 @@ interface Window {
   KitovaChrome?: {
     setState(state: KitovaChromeState): void;
     onTab(handler: (id: string) => void): void;
+    onBeforeClose(handler: () => boolean | Promise<boolean>): () => void;
     requestClose(): void;
   };
   KitovaAction?: {

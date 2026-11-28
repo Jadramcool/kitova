@@ -471,6 +471,7 @@ const CHROME_BRIDGE_JS: &str = r#"/* Kitova Host Chrome（宿主动态提供） 
 (function () {
   "use strict";
   var tabHandlers = [];
+  var beforeCloseHandlers = [];
   var inShell = window.parent && window.parent !== window;
 
   function post(type, payload) {
@@ -481,11 +482,52 @@ const CHROME_BRIDGE_JS: &str = r#"/* Kitova Host Chrome（宿主动态提供） 
     );
   }
 
+  function postCloseResponse(id, allowed) {
+    post("close-response", { id: id, allowed: allowed === true });
+  }
+
+  function runBeforeClose(id) {
+    var index = 0;
+    function next() {
+      if (index >= beforeCloseHandlers.length) {
+        postCloseResponse(id, true);
+        return;
+      }
+      var handler = beforeCloseHandlers[index++];
+      var result;
+      try {
+        result = handler({ id: id });
+      } catch (error) {
+        console.error("[Kitova] 关闭前检查失败:", error);
+        next();
+        return;
+      }
+      Promise.resolve(result).then(
+        function (allowed) {
+          if (allowed === false) {
+            postCloseResponse(id, false);
+            return;
+          }
+          next();
+        },
+        function (error) {
+          console.error("[Kitova] 关闭前检查失败:", error);
+          next();
+        },
+      );
+    }
+    next();
+  }
+
   window.addEventListener("message", function (event) {
     var data = event && event.data;
     if (event.source !== window.parent || !data || data.source !== "kitova-host") return;
     var id = data.payload && data.payload.id;
     if (typeof id !== "string" || !id) return;
+    if (data.type === "before-close") {
+      runBeforeClose(id);
+      return;
+    }
     if (data.type === "action" || data.type === "feature" || data.type === "input") {
       window.dispatchEvent(
         new CustomEvent("kitova:" + data.type, { detail: { id: id } }),
@@ -510,6 +552,15 @@ const CHROME_BRIDGE_JS: &str = r#"/* Kitova Host Chrome（宿主动态提供） 
     /** 监听宿主标题栏页签点击。 */
     onTab: function (handler) {
       if (typeof handler === "function") tabHandlers.push(handler);
+    },
+    /** 注册关闭前检查；返回 false 会阻止窗口关闭。 */
+    onBeforeClose: function (handler) {
+      if (typeof handler !== "function") return function () {};
+      beforeCloseHandlers.push(handler);
+      return function () {
+        var index = beforeCloseHandlers.indexOf(handler);
+        if (index >= 0) beforeCloseHandlers.splice(index, 1);
+      };
     },
     /** 请求宿主关闭插件窗口，让插件仍可先保存自己的状态。 */
     requestClose: function () {
@@ -835,6 +886,14 @@ mod tests {
 
         let twice = inject_runtime_bridges(injected.clone(), "qrcode");
         assert_eq!(twice, injected);
+    }
+
+    #[test]
+    fn chrome_bridge_exposes_close_guard_handshake() {
+        assert!(CHROME_BRIDGE_JS.contains("onBeforeClose"));
+        assert!(CHROME_BRIDGE_JS.contains("before-close"));
+        assert!(CHROME_BRIDGE_JS.contains("close-response"));
+        assert!(CHROME_BRIDGE_JS.contains("allowed === false"));
     }
 
     #[test]

@@ -11,7 +11,7 @@ import type { FileMode } from "./types";
 
 const win = getCurrentWindow();
 const kit = useFileToolkit();
-let removeCloseGuard: (() => void) | undefined;
+let removeBeforeClose: (() => void) | undefined;
 
 const modeMeta: Record<FileMode, { title: string; description: string; badge: string }> = {
   rename: {
@@ -148,16 +148,11 @@ function useAction(featureId: string) {
 onMounted(() => {
   window.addEventListener("keydown", onKeydown);
   syncChrome();
-  void win
-    .onCloseRequested((event) => {
-      if (!kit.busy.value) return;
-      event.preventDefault();
-      kit.showNotice(`${kit.busyLabel.value || "正在处理"}，完成后再关闭窗口`, "muted");
-    })
-    .then((unlisten) => {
-      removeCloseGuard = unlisten;
-    })
-    .catch(() => undefined);
+  removeBeforeClose = window.KitovaChrome?.onBeforeClose(() => {
+    if (!kit.busy.value) return true;
+    kit.showNotice(`${kit.busyLabel.value || "正在处理"}，完成后再关闭窗口`, "muted");
+    return false;
+  });
   window.KitovaAction?.onRun((featureId) => useAction(featureId));
   window.KitovaFeature?.onOpen((featureId) => {
     if (featureId === "workspace") syncChrome();
@@ -166,7 +161,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", onKeydown);
-  removeCloseGuard?.();
+  removeBeforeClose?.();
 });
 </script>
 

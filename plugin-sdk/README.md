@@ -186,8 +186,16 @@ window.KitovaChrome?.onTab((id) => {
 });
 ```
 
-关闭前需要保存时调用 `window.KitovaChrome?.requestClose()`。如果插件使用 `getCurrentWindow().onCloseRequested()` 做关闭保护，宿主 capability 必须同时允许 `core:window:allow-close` 与 `core:window:allow-destroy`；Tauri 在 handler 未拦截时会继续调用 `destroy()`。
-二维码与 JSON 工具是当前 Host Chrome 参考实现。
+需要保存时调用 `window.KitovaChrome?.requestClose()`。需要阻止关闭（例如文件操作仍在执行）时，注册 Host Chrome 的关闭前检查：
+
+```js
+const dispose = window.KitovaChrome?.onBeforeClose(() => {
+  if (busy) return false;
+  return true;
+});
+```
+
+Host Chrome 的关闭按钮和系统关闭请求都会先执行该检查，允许后才由顶层窗口 `destroy()`。Host iframe 内不要直接用 `getCurrentWindow().onCloseRequested()` 做窗口生命周期控制。二维码、JSON 工具与文件工具箱是当前 Host Chrome 参考实现。
 
 ### 3.7 项目右键菜单：`KitovaContextMenu`
 

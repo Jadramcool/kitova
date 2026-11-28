@@ -104,7 +104,8 @@ window.KitovaChrome?.onTab((id) => {
 });
 ```
 
-关闭前需要保存时调用 `window.KitovaChrome?.requestClose()`。
+关闭前需要保存时调用 `window.KitovaChrome?.requestClose()`。需要阻止关闭时使用
+`window.KitovaChrome?.onBeforeClose(() => busy ? false : true)`，不要在 Host iframe 内直接注册 Tauri `onCloseRequested`。
 Host 内容页不得再绘制第二条标题栏或 Footer，也不要把全局快捷键重复画在页内。
 参考实现：`plugin-sdk/market/packages/qrcode-src/`、
 `plugin-sdk/market/packages/json-formatter-src/`。

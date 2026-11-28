@@ -224,11 +224,22 @@ window.KitovaChrome?.onTab((tabId) => {
 });
 ```
 
-关闭前需要保存草稿时使用：
+需要保存草稿时使用：
 
 ```js
 window.KitovaChrome?.requestClose();
 ```
+
+需要阻止窗口关闭（例如后台操作尚未完成）时注册关闭前检查：
+
+```js
+const dispose = window.KitovaChrome?.onBeforeClose(() => {
+  if (busy) return false;
+  return true;
+});
+```
+
+Host Chrome 的关闭按钮和系统关闭请求会统一经过该握手，插件允许后宿主才销毁窗口。Host iframe 内不要直接用 `getCurrentWindow().onCloseRequested()` 控制窗口生命周期。
 
 `KitovaChrome` 由宿主自动注入到每个插件的 HTML 页面，不要复制脚本到插件目录。
 如果插件的 action / feature 事件仍使用 `KitovaAction` / `KitovaFeature`，

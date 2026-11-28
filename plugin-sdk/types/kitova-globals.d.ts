@@ -1,3 +1,28 @@
+interface KitovaChromeTab {
+  id: string;
+  label: string;
+}
+
+interface KitovaChromeState {
+  title?: string;
+  badge?: string;
+  tabs?: KitovaChromeTab[];
+  activeTab?: string;
+  footerItems?: { keys?: string[]; label: string }[];
+  footerStatus?: string;
+  footerTone?: "ok" | "err" | "muted";
+}
+
+interface KitovaChromeApi {
+  setState(state: KitovaChromeState): void;
+  onTab(handler: (id: string) => void): void;
+  /**
+   * 注册关闭前检查。返回 `false` 会阻止窗口关闭；抛错时宿主会记录错误并继续关闭。
+   */
+  onBeforeClose(handler: () => boolean | Promise<boolean>): () => void;
+  requestClose(): void;
+}
+
 interface KitovaContextMenuItem {
   label: string;
   icon?: string;
@@ -74,6 +99,7 @@ interface KitovaQuickInputApi {
 }
 
 interface Window {
+  KitovaChrome?: KitovaChromeApi;
   KitovaContextMenu?: KitovaContextMenuApi;
   KitovaQuickInput?: KitovaQuickInputApi;
 }

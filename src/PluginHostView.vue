@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef } from "vue";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import ToolIcon from "./components/ToolIcon.vue";
+import { useHostChromeClose } from "./composables/useHostChromeClose";
 
 interface ChromeTab {
   id: string;
@@ -95,6 +96,12 @@ function sendToPlugin(type: string, payload?: unknown) {
   );
 }
 
+const hostClose = useHostChromeClose({
+  canNotify: () => Boolean(frame.value?.contentWindow && pluginOrigin.value),
+  notifyBeforeClose: (id) => sendToPlugin("before-close", { id }),
+  destroy: () => win.destroy(),
+});
+
 function applyHostTheme(theme: "light" | "dark", explicit = true) {
   hasExplicitTheme ||= explicit;
   currentTheme.value = theme;
@@ -125,10 +132,14 @@ function onChromeMessage(event: MessageEvent) {
   const data = event.data as {
     source?: string;
     type?: string;
-    payload?: ChromeState | { action?: string };
+    payload?: ChromeState | { action?: string } | { id?: string; allowed?: boolean };
   } | null;
   if (!data || data.source !== "kitova-plugin") return;
 
+  if (data.type === "close-response") {
+    hostClose.handleCloseResponse(data.payload);
+    return;
+  }
   if (data.type === "state" && data.payload) {
     Object.assign(chrome, data.payload);
     return;
@@ -139,7 +150,7 @@ function onChromeMessage(event: MessageEvent) {
     "action" in data.payload &&
     data.payload.action === "close"
   ) {
-    win.close().catch(() => {});
+    void hostClose.requestClose();
   }
 }
 
@@ -188,7 +199,7 @@ async function toggleAlwaysOnTop() {
 }
 
 function closeWindow() {
-  win.close().catch(() => {});
+  void hostClose.requestClose();
 }
 
 function selectTab(tab: ChromeTab) {
@@ -198,6 +209,7 @@ function selectTab(tab: ChromeTab) {
 
 let unlistenResized: (() => void) | undefined;
 let unlistenTheme: (() => void) | undefined;
+let unlistenClose: (() => void) | undefined;
 let disposed = false;
 
 onMounted(() => {
@@ -239,6 +251,18 @@ onMounted(() => {
     .catch(() => {
       /* 窗口事件不可用不影响内容加载 */
     });
+  void win
+    .onCloseRequested((event) => {
+      event.preventDefault();
+      void hostClose.requestClose();
+    })
+    .then((unlisten) => {
+      if (disposed) unlisten();
+      else unlistenClose = unlisten;
+    })
+    .catch(() => {
+      /* 关闭握手不可用时仍可通过系统操作关闭窗口 */
+    });
 });
 
 onBeforeUnmount(() => {
@@ -250,6 +274,8 @@ onBeforeUnmount(() => {
   window.removeEventListener("kitova:theme", onHostTheme as EventListener);
   unlistenResized?.();
   unlistenTheme?.();
+  unlistenClose?.();
+  hostClose.dispose();
 });
 </script>
 
