@@ -1,7 +1,7 @@
 # File Toolkit 文件工具箱
 
 独立插件：`plugin-sdk/market/packages/file-toolkit-src/`
-当前版本：`1.0.0`
+当前版本：`1.0.1`
 
 ## 定位
 

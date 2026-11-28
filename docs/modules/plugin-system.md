@@ -64,7 +64,7 @@
 - 安装流程：下载 → SHA-256 校验 → 防穿越解压 → 包内 `plugin.json` 一致性校验 →
   覆盖安装 → 刷新插件列表。
 - 市场索引：`plugin-sdk/market/index.json`。
-- 当前上架 `json-formatter@1.0.0`、`image-toolkit@1.0.0`、`file-toolkit@1.0.0`、`network-toolbox@1.0.0`、`api-workbench@1.0.0` 与 `flutter-packager@1.1.0`；维护与后续规划见
+- 当前上架 `json-formatter@1.0.0`、`image-toolkit@1.0.0`、`file-toolkit@1.0.1`、`network-toolbox@1.0.0`、`api-workbench@1.0.0` 与 `flutter-packager@1.1.1`；维护与后续规划见
   [`plugin-market.md`](plugin-market.md)。
 
 ## 代码位置

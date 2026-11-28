@@ -61,6 +61,8 @@ pnpm run check        # 提交前必跑：依赖 / 版本 / 前端 / Rust / 二�
 - `src-tauri/target/release/kitova.exe`：便携版单文件（前端已内嵌，双击即用）
 - `src-tauri/target/release/bundle/nsis/Kitova_<version>_x64-setup.exe`：NSIS 安装程序（向导式安装 + 开始菜单/卸载支持）
 
+> 卸载器默认勾选 **Keep application settings and data**，会保留配置、插件与历史；取消勾选才会删除应用数据。
+
 安装示例插件：点侧边栏"打开插件目录"→ 把 `plugin-sdk/examples/hello-plugin/` 整个文件夹复制进去 → 回到面板点"刷新插件列表"→ 点"打开插件"。
 
 二维码插件源码保留在 `plugin-sdk/market/packages/`，当前未上架，需要时单独构建：
@@ -101,10 +103,10 @@ pnpm run generate:icons  # 生成 SVG / PNG / ICO / ICNS；需要本机 Chrome �
 | `plugin-sdk/market/packages/qrcode-src/`           | Vue + Rust sidecar 二维码工具                                                                                                                    | 未上架     |
 | `plugin-sdk/market/packages/text-kit-src/`         | 文本编码 / 解析 / 生成 / 命名工具                                                                                                                | 未上架     |
 | `plugin-sdk/market/packages/image-toolkit-src/`    | 批量图片压缩 / 转换 / 缩放 / 裁剪 / 水印                                                                                                         | **v1.0.0** |
-| `plugin-sdk/market/packages/file-toolkit-src/`     | 批量重命名 / 哈希 / 重复文件、原生 sidecar                                                                                                       | **v1.0.0** |
+| `plugin-sdk/market/packages/file-toolkit-src/`     | 批量重命名 / 哈希 / 重复文件、原生 sidecar                                                                                                       | **v1.0.1** |
 | `plugin-sdk/market/packages/network-toolbox-src/`  | 一键断网 / 全机上行限速 / 适配器状态 / 网络诊断 / DNS 助手、UAC sidecar                                                                          | **v1.0.0** |
 | `plugin-sdk/market/packages/api-workbench-src/`    | HTTP 请求 / 环境变量 / 历史 / cURL                                                                                                               | **v1.0.0** |
-| `plugin-sdk/market/packages/flutter-packager-src/` | Flutter 运行调试 / launch.json 抽屉 / 内嵌 DevTools / JSON 网络检查 / Android·iOS·Windows 打包 / 真实环境配置 / NSIS / 规范产物命名 / 测试 / Git | **v1.0.0** |
+| `plugin-sdk/market/packages/flutter-packager-src/` | Flutter 运行调试 / launch.json 抽屉 / 内嵌 DevTools / JSON 网络检查 / Android·iOS·Windows 打包 / 真实环境配置 / NSIS / 规范产物命名 / 测试 / Git | **v1.1.1** |
 
 剪贴板历史是系统工具能力（见 [docs/modules/clipboard-history.md](docs/modules/clipboard-history.md)），
 不再以独立示例插件形式提供。
@@ -169,7 +171,7 @@ const result = await invoke("native_call", { method: "info", params: {} });
 
 ### 插件市场（本地开发）
 
-- 面板左侧"插件市场"→ 配置一个或多个市场源（默认自动探测 `%APPDATA%\app.kitova.desktop\market\index.json`）→ 加载 → 安装
+- 面板左侧"插件市场"→ 安装包内置的市场索引与 ZIP 会在启动时自动播种到 `%APPDATA%\app.kitova.desktop\market\`；也可以再配置多个本地/HTTPS 市场源 → 加载 → 安装
 - 清单格式：`{ "plugins": [ { id, name, version, description, author, download, sha256 } ] }`，示例见 `plugin-sdk/market/index.json`
 - 示例市场当前上架 JSON 工具、图片工具箱、文件工具箱、网络工具箱、API 工作台与 Flutter 调试工作台；`python scripts/make_demo_market.py` 会优先复用各插件构建脚本生成的 ZIP、校验哈希并同步到宿主默认位置；缺失时才从源码打包
 - 市场安装的插件同样需要授权后才能运行

@@ -135,6 +135,8 @@ pnpm run tauri build
 | 便携版单文件 | `src-tauri\target\release\kitova.exe`                                 |
 | NSIS 安装包  | `src-tauri\target\release\bundle\nsis\Kitova_<version>_x64-setup.exe` |
 
+> 卸载器默认勾选 **Keep application settings and data**；保持勾选会保留配置、插件与历史，取消勾选才会删除数据。
+
 ---
 
 ## 5. 第一次使用

@@ -18,6 +18,15 @@
 
 ### 修复
 
+- **Flutter 调试工作台 1.1.1：Windows NSIS 工具链与项目脚本兼容**
+  - 自动查找 PATH、系统安装和 Tauri 下载的 `makensis.exe`
+  - 复用项目 `build_nsis.ps1` 时通过 `MAKENSIS` 注入解析结果
+  - 修复项目脚本收到 `Version / EnvName / OutputDir` 参数后无法拆分构建号或忽略输出目录的问题
+  - 已实际生成 `1.0.0+26112813 / preview` NSIS 安装包
+- **默认插件市场随安装包分发并在启动时自动恢复**
+  - `index.json` 与 `packages/*.zip` 纳入 Tauri 安装资源
+  - 启动时按内容差异原子同步到 APPDATA，干净安装和升级后都不会出现默认市场为空
+  - `make_demo_market.py` 保留为开发态打包与即时同步工具
 - **Flutter 调试工作台 1.0.4：停止会话后的配置入口**
   - 会话停止、自然结束或启动失败后，运行页显示「返回配置」按钮
   - 返回后保留当前项目、运行环境和启动参数，可直接修改后重新启动

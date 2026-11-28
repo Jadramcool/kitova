@@ -60,10 +60,14 @@ market_install
 %APPDATA%\app.kitova.desktop\market\index.json
 ```
 
-该目录是本地开发分发副本，不是市场内容的权威源。仓库中的
-`plugin-sdk/market/index.json` 才是当前维护入口。
+安装包会把 `plugin-sdk/market/index.json` 与 `packages/*.zip` 作为 Tauri 资源分发，
+应用启动时按内容差异原子同步到上述目录，因此干净安装、覆盖升级或删除应用数据后都不会再出现“默认市场为空”。
 
-当前主市场索引上架 `json-formatter@1.0.0`、`image-toolkit@1.0.0`、`file-toolkit@1.0.0`、`network-toolbox@1.0.0`、`api-workbench@1.0.0` 与 `flutter-packager@1.1.0`。其他源码目录可以继续保留，
+该目录是本地分发副本，不是市场内容的权威源。仓库中的
+`plugin-sdk/market/index.json` 才是当前维护入口；`scripts/make_demo_market.py`
+仅用于开发态重建 ZIP、校验哈希并立即同步默认市场。
+
+当前主市场索引上架 `json-formatter@1.0.0`、`image-toolkit@1.0.0`、`file-toolkit@1.0.1`、`network-toolbox@1.0.0`、`api-workbench@1.0.0` 与 `flutter-packager@1.1.1`。其他源码目录可以继续保留，
 但不会因为目录存在而自动出现在市场中。
 
 ## 2. 当前文件与代码
@@ -76,7 +80,9 @@ market_install
 | `src/MarketView.vue`                | 多源管理、来源筛选、安装状态与安装入口     |
 | `src-tauri/src/market.rs`           | 多源聚合、清单读取、下载、校验、解压与安装 |
 | `src-tauri/src/store/config.rs`     | `marketSources` 持久化、清洗与旧配置迁移   |
-| `scripts/make_demo_market.py`       | 按索引构建当前包并同步本地默认市场         |
+| `src-tauri/tauri.conf.json`         | 将市场索引与 ZIP 声明为安装资源            |
+| `src-tauri/src/market.rs`           | 启动时原子播种并刷新默认市场               |
+| `scripts/make_demo_market.py`       | 开发态按索引构建当前包并同步本地默认市场   |
 | `scripts/check_versions.py`         | 校验索引、版本、ZIP 和 SHA-256             |
 
 当前索引条目格式：

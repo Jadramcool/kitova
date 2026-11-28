@@ -29,24 +29,6 @@
       "sha256": "5b719c8912a01321c9be4399863a8af2be5b892b0b101a0fe1d83a79dcabe54c"
     },
     {
-      "id": "file-toolkit",
-      "name": "文件工具箱",
-      "version": "1.0.0",
-      "description": "本地批量重命名、SHA-256/512 哈希校验与重复文件查找，支持规则预览和重命名撤销",
-      "author": "Kitova",
-      "download": "packages/file-toolkit-1.0.0.zip",
-      "sha256": "f5151f6a2ab18044d426257a0a47d0dedd8c47ac0ed39eb98b19d6135bc1cba4"
-    },
-    {
-      "id": "flutter-packager",
-      "name": "Flutter 调试工作台",
-      "version": "1.1.0",
-      "description": "面向 Flutter 工程的运行、调试、热重载、后台构建、测试、Git 与 Android / iOS / Windows 打包工作台",
-      "author": "Kitova",
-      "download": "packages/flutter-packager-1.1.0.zip",
-      "sha256": "6beb939c36b457fa13edf0f0490551b0a0a671d63c339375973b4db47c2f8174"
-    },
-    {
       "id": "network-toolbox",
       "name": "网络工具箱",
       "version": "1.4.0",
@@ -54,6 +36,24 @@
       "author": "Kitova",
       "download": "packages/network-toolbox-1.4.0.zip",
       "sha256": "051c222c031c2583da9a844636d357cb4924ef6aee2925b4db3d3ffad68695c7"
+    },
+    {
+      "id": "file-toolkit",
+      "name": "文件工具箱",
+      "version": "1.0.1",
+      "description": "本地批量重命名、SHA-256/512 哈希校验与重复文件查找，支持规则预览和重命名撤销",
+      "author": "Kitova",
+      "download": "packages/file-toolkit-1.0.1.zip",
+      "sha256": "b1edbe2f575b7d8dd01991a50ad86bfd1f13b3c36196c7dbd7106fc05645b9bd"
+    },
+    {
+      "id": "flutter-packager",
+      "name": "Flutter 调试工作台",
+      "version": "1.1.1",
+      "description": "面向 Flutter 工程的运行、调试、热重载、后台构建、测试、Git 与 Android / iOS / Windows 打包工作台",
+      "author": "Kitova",
+      "download": "packages/flutter-packager-1.1.1.zip",
+      "sha256": "91e67309a4118a15f22230f1a92642abbf895ce98edd3249d9807bdd026e533f"
     }
   ]
 }

@@ -2,7 +2,7 @@
   "$schema": "../../../schema/plugin.schema.json",
   "id": "file-toolkit",
   "name": "文件工具箱",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "本地批量重命名、SHA-256/512 哈希校验与重复文件查找，支持规则预览和重命名撤销",
   "entry": "index.html",
   "permissions": [
