@@ -32,6 +32,7 @@ pub mod system_plugin;
 pub mod timer;
 pub mod toolbox;
 pub mod tray;
+pub mod updater;
 pub mod webview_cache;
 pub mod webview_profile;
 
@@ -75,6 +76,7 @@ pub fn run() {
             Some(vec!["--minimized"]),
         ))
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updater::UpdaterManager::default())
         .manage(launcher::CatalogState::default())
         .manage(launcher::LauncherIcons::default())
         .manage(NativeManager::new())
@@ -146,6 +148,11 @@ pub fn run() {
             service::clipboard::close_clipboard_window,
             system_info::system_info_snapshot,
             system_info::network_test::network_speed_test,
+            updater::updater_check,
+            updater::updater_download,
+            updater::updater_status,
+            updater::updater_cancel,
+            updater::updater_install,
             dev_metrics::dev_metrics
         ])
         .setup(move |app| {

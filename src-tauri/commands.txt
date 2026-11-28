@@ -115,5 +115,12 @@ close_clipboard_window
 system_info_snapshot
 network_speed_test
 
+# ---------- 更新 ----------
+updater_check
+updater_download
+updater_status
+updater_cancel
+updater_install
+
 # ---------- 开发构建专属 ----------
 dev_metrics

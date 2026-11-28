@@ -71,6 +71,19 @@ v0.2.0-beta.1
 7. `publish=true` 发布版本化 Pre-release，并更新 `updater-beta/latest.json`。
 8. 下载安装包完成一次真实安装和升级验收。
 
+## 应用内更新
+
+设置页的「更新」分区提供：
+
+- 手动检查当前 Beta 通道
+- 下载进度与下载取消
+- 下载完成后的 NSIS 安装与宿主重启
+- 失败重试和错误提示
+
+更新执行在宿主 Rust 侧的后台任务中完成，取消会 abort 当前下载任务；
+设置页通过轮询 `updater_status` 获取进度。更新包下载完成后仍需由 Tauri
+签名校验通过才会进入安装阶段。
+
 ## 后续 Stable
 
 Stable 通道使用：

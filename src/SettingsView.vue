@@ -13,6 +13,7 @@ import { EVENTS, type AutostartChangedPayload } from "./types/events";
 import type { CatalogEntry } from "./types/toolbox";
 import HotkeyInput from "./HotkeyInput.vue";
 import LauncherAppsSettings from "./components/launcher/LauncherAppsSettings.vue";
+import UpdateSettings from "./components/settings/UpdateSettings.vue";
 
 const { message: toast, type: toastType, show: showToast } = useToast();
 const trackHostEvent = useHostEvents();
@@ -98,6 +99,13 @@ const SECTIONS = [
     title: "外观主题",
     description: "选择 Kitova 的显示方式，修改会立即生效并保存在本机。",
     icon: "\ue790",
+  },
+  {
+    key: "updates",
+    label: "更新",
+    title: "更新与版本",
+    description: "检查 Beta 更新，下载并安装新的 Kitova 版本。",
+    icon: "\ue895",
   },
   {
     key: "about",
@@ -886,6 +894,11 @@ onMounted(() => {
                     </p>
                   </aside>
                 </div>
+              </template>
+
+              <!-- ---------- 更新 ---------- -->
+              <template v-else-if="section === 'updates'">
+                <UpdateSettings :current-version="APP_VERSION" />
               </template>
 
               <!-- ---------- 关于 ---------- -->

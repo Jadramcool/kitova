@@ -78,6 +78,11 @@
     "allow-clipboard-history-clear",
     "allow-close-clipboard-window",
     "allow-dev-metrics",
+    "allow-updater-check",
+    "allow-updater-download",
+    "allow-updater-status",
+    "allow-updater-cancel",
+    "allow-updater-install",
     "allow-system-info-snapshot",
     "allow-network-speed-test"
   ]

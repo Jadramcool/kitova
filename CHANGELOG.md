@@ -20,6 +20,7 @@
   - GitHub `release` Environment 保存更新签名密钥
   - 手动触发的 Beta Release 工作流发布版本化 Pre-release
   - 固定 `updater-beta` Release 作为可变更新清单入口
+  - 设置页支持检查更新、下载进度、取消下载与安装重启
 
 ### 注意
 

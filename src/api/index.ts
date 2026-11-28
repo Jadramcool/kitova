@@ -28,6 +28,7 @@ import type {
   NetworkSpeedTestResult,
   SystemInfoSnapshot,
 } from "../types/systemInfo";
+import type { UpdateStatus } from "../types/updater";
 
 /** 没有已知版本时总是返回完整列表；版本命中时返回 null。 */
 function launcherApps(forceRefresh?: boolean): Promise<LauncherAppsResponse>;
@@ -274,6 +275,23 @@ export const api = {
 
   /** 隐藏剪贴板历史窗口（关窗 = 隐藏，不退出宿主） */
   closeClipboardWindow: () => invoke<void>("close_clipboard_window"),
+
+  // ---------- 应用更新 ----------
+
+  /** 检查当前 Beta 更新通道。 */
+  updaterCheck: () => invoke<UpdateStatus>("updater_check"),
+
+  /** 下载已发现的更新包；完成后由 updater_status 返回 downloaded。 */
+  updaterDownload: () => invoke<UpdateStatus>("updater_download"),
+
+  /** 获取后台下载进度与当前更新状态。 */
+  updaterStatus: () => invoke<UpdateStatus>("updater_status"),
+
+  /** 中止正在下载的更新，并保留可重试的更新信息。 */
+  updaterCancel: () => invoke<UpdateStatus>("updater_cancel"),
+
+  /** 安装已下载更新；Windows 下成功后宿主会退出并由安装器重启。 */
+  updaterInstall: () => invoke<UpdateStatus>("updater_install"),
 
   // ---------- 系统信息（独立窗口 #/system-info） ----------
 
