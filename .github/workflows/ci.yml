@@ -1,0 +1,100 @@
+name: Windows CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Windows / full check
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_TERM_COLOR: always
+      RUST_BACKTRACE: "1"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.17.0
+          run_install: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.18.0
+          cache: pnpm
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: 3.13.2
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.96.1
+          components: rustfmt, clippy
+
+      - name: Cache Cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Print toolchain versions
+        shell: pwsh
+        run: |
+          node --version
+          pnpm --version
+          python --version
+          rustc --version
+          cargo --version
+
+      - name: Install JavaScript dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Warm Cargo dependencies for offline plugin tests
+        shell: pwsh
+        run: |
+          $manifests = @(
+            "src-tauri/Cargo.toml",
+            "plugin-sdk/market/packages/api-workbench-src/native/api-sidecar/Cargo.toml",
+            "plugin-sdk/market/packages/file-toolkit-src/native/file-sidecar/Cargo.toml",
+            "plugin-sdk/market/packages/flutter-packager-src/native/flutter-sidecar/Cargo.toml",
+            "plugin-sdk/market/packages/network-toolbox-src/native/network-sidecar/Cargo.toml",
+            "plugin-sdk/market/packages/qrcode-src/native/qr-core/Cargo.toml",
+            "plugin-sdk/market/packages/qrcode-src/native/qr-sidecar/Cargo.toml",
+            "plugin-sdk/market/packages/sysinfo-src/native/sysinfo-sidecar/Cargo.toml"
+          )
+
+          foreach ($manifest in $manifests) {
+            Write-Host "::group::cargo fetch $manifest"
+            cargo fetch --locked --manifest-path $manifest
+            if ($LASTEXITCODE -ne 0) {
+              exit $LASTEXITCODE
+            }
+            Write-Host "::endgroup::"
+          }
+
+      - name: Run project checks
+        run: pnpm run check
