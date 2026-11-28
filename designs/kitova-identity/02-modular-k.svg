@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="Modular K">
+  <g fill="none" stroke="currentColor" stroke-width="15" stroke-linecap="round">
+    <path d="M28 18v26"/>
+    <path d="M28 56v26"/>
+    <path d="M43 49 67 25"/>
+    <path d="M43 51 68 75"/>
+  </g>
+  <circle cx="43" cy="50" r="6" fill="var(--logo-accent, #65D2E4)"/>
+</svg>

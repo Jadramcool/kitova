@@ -1,0 +1,20 @@
+{
+  "id": "hello",
+  "name": "Hello 插件",
+  "version": "0.3.0",
+  "description": "演示 Kitova 插件 API：KV 存储、剪贴板、通知、快捷面板输入",
+  "entry": "index.html",
+  "hotkey": "ctrl+alt+shift+h",
+  "permissions": ["storage", "clipboard", "notification", "hotkey", "quick-input:read"],
+  "features": [
+    {
+      "id": "inspect-quick-input",
+      "kind": "action",
+      "name": "快捷输入演示",
+      "icon": "\ue77f",
+      "description": "接收快捷面板中的文本、JSON、文件或图片",
+      "permissions": ["storage", "clipboard", "notification", "quick-input:read"],
+      "quickInput": ["text", "json", "files", "images"]
+    }
+  ]
+}

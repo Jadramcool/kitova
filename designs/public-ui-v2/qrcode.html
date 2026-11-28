@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Kitova UI v2 · 二维码</title>
+    <link rel="stylesheet" href="./assets/ui.css" />
+  </head>
+  <body>
+    <div class="tool-window">
+      <header class="tool-titlebar">
+        <div class="tool-identity">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24">
+              <path
+                d="M3.8 4.8h3.1l2.3 10.1 2.4-8.5h1.8l2.4 8.5 2.3-10.1h3.1L17.7 19h-3.2L12 10.9 9.5 19H6.3z"
+                fill="currentColor"
+              />
+            </svg>
+          </span>
+          <span class="tool-name">二维码</span>
+          <span class="tool-parent">Kitova</span>
+        </div>
+
+        <nav class="tool-tabs" role="tablist" aria-label="二维码功能">
+          <button class="tool-tab active" type="button" role="tab" aria-selected="true">生成</button>
+          <button class="tool-tab" type="button" role="tab" aria-selected="false">识别</button>
+          <button class="tool-tab" type="button" role="tab" aria-selected="false">历史</button>
+        </nav>
+
+        <span class="flex"></span>
+        <span class="local-chip">全部本地处理</span>
+        <button class="window-button" type="button" aria-label="最小化">
+          <svg viewBox="0 0 16 16"><path d="M3.5 8h9" /></svg>
+        </button>
+        <button class="window-button" type="button" aria-label="最大化">
+          <svg viewBox="0 0 16 16"><rect x="3.5" y="3.5" width="9" height="9" rx="1" /></svg>
+        </button>
+        <button class="window-button close" type="button" aria-label="关闭">
+          <svg viewBox="0 0 16 16"><path d="m4.4 4.4 7.2 7.2M11.6 4.4l-7.2 7.2" /></svg>
+        </button>
+      </header>
+
+      <main class="tool-sheet">
+        <div class="qr-layout">
+          <aside class="qr-controls" aria-labelledby="qr-form-title">
+            <header class="qr-form-head">
+              <div class="qr-form-heading">
+                <h1 class="qr-form-title" id="qr-form-title">创建二维码</h1>
+                <p class="qr-form-sub">选择内容类型，修改后预览会自动更新。</p>
+              </div>
+              <span class="auto-save">草稿已保存</span>
+            </header>
+
+            <div class="type-picker" role="group" aria-label="二维码内容类型">
+              <button class="type-choice active" type="button">文本</button>
+              <button class="type-choice" type="button">网址</button>
+              <button class="type-choice" type="button">WiFi</button>
+              <button class="type-choice" type="button">名片</button>
+            </div>
+
+            <div class="field">
+              <label class="field-label" for="qr-content">内容</label>
+              <textarea class="textarea" id="qr-content" spellcheck="false">Kitova · 二维码生成器 · 全部在本地完成</textarea>
+              <p class="field-help">27 / 2,953 字符 · 自动选择 Q 级纠错</p>
+            </div>
+
+            <div class="divider"></div>
+
+            <div class="field">
+              <div class="field-label">码面</div>
+              <div class="control-grid">
+                <div>
+                  <div class="field-help">前景色</div>
+                  <div class="color-control"><span class="swatch"></span>#111719</div>
+                </div>
+                <div>
+                  <div class="field-help">背景色</div>
+                  <div class="color-control"><span class="swatch white"></span>#FFFFFF</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="field">
+              <div class="field-label">模块与定位角</div>
+              <div class="control-grid">
+                <select class="select" aria-label="模块样式">
+                  <option>圆角模块</option>
+                  <option>方形模块</option>
+                  <option>圆点模块</option>
+                </select>
+                <select class="select" aria-label="定位角样式">
+                  <option>圆角定位角</option>
+                  <option>方形定位角</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="field">
+              <label class="field-label" for="qr-ecc">纠错级别 <span>越高越耐遮挡</span></label>
+              <select class="select" id="qr-ecc">
+                <option>自动 · 当前 Q</option>
+                <option>L · 容量最大</option>
+                <option>M</option>
+                <option>Q</option>
+                <option>H · 容错最高</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label class="field-label" for="qr-size">导出尺寸</label>
+              <select class="select" id="qr-size">
+                <option>1024 × 1024 px</option>
+                <option>512 × 512 px</option>
+                <option>2048 × 2048 px</option>
+                <option>4096 × 4096 px</option>
+              </select>
+            </div>
+
+            <button class="advanced-row" type="button">
+              <strong>高级样式</strong>
+              <span>中心图标、静区、透明背景</span>
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true">
+                <path d="m5.8 3.8 4.2 4.2-4.2 4.2"></path>
+              </svg>
+            </button>
+          </aside>
+
+          <section class="qr-stage" aria-labelledby="preview-title">
+            <header class="stage-head">
+              <h2 class="stage-title" id="preview-title">预览</h2>
+              <span class="status ready plain">可扫码</span>
+              <span class="freshness">
+                刚刚更新
+                <svg viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M13 8a5 5 0 1 1-1.2-3.2"></path>
+                  <path d="M13 3.5v3h-3"></path>
+                </svg>
+              </span>
+            </header>
+
+            <div class="stage-scroll">
+              <div class="stage-content">
+                <div class="stage-primary">
+                  <article class="qr-card" aria-label="二维码预览卡片">
+                    <div class="qr-matrix">
+                      <img
+                        src="./assets/qr-sample.png"
+                        alt="包含 Kitova 二维码生成器说明的可扫码二维码"
+                      />
+                    </div>
+                    <div class="qr-caption">
+                      <div class="qr-caption-copy">
+                        <h3 class="qr-caption-title">Kitova · 二维码生成器</h3>
+                        <p class="qr-caption-sub">文本 · 27 个字符 · Q 级纠错</p>
+                      </div>
+                      <span class="status ready">已就绪</span>
+                    </div>
+                    <div class="qr-facts">
+                      <div class="qr-fact">
+                        <div class="qr-fact-label">版本</div>
+                        <div class="qr-fact-value">v5</div>
+                      </div>
+                      <div class="qr-fact">
+                        <div class="qr-fact-label">模块</div>
+                        <div class="qr-fact-value">37 × 37</div>
+                      </div>
+                      <div class="qr-fact">
+                        <div class="qr-fact-label">导出</div>
+                        <div class="qr-fact-value">1024 px</div>
+                      </div>
+                    </div>
+                  </article>
+
+                  <div class="stage-note">
+                    <svg viewBox="0 0 16 16" aria-hidden="true">
+                      <circle cx="8" cy="8" r="6"></circle>
+                      <path d="m5.4 8.1 1.8 1.8 3.6-4"></path>
+                    </svg>
+                    <span>二维码在应用内生成和验证，内容不会上传到网络。</span>
+                  </div>
+                </div>
+
+                <aside class="stage-side" aria-labelledby="check-title">
+                  <h3 class="stage-side-title" id="check-title">扫码前检查</h3>
+                  <p class="stage-side-sub">当前码面可以正常识别。</p>
+                  <div class="check-list">
+                    <div class="check-row">
+                      <svg viewBox="0 0 16 16" aria-hidden="true">
+                        <path d="m3.5 8.3 2.8 2.8 6.2-6.2"></path>
+                      </svg>
+                      <span>静区完整</span>
+                      <b>4 模块</b>
+                    </div>
+                    <div class="check-row">
+                      <svg viewBox="0 0 16 16" aria-hidden="true">
+                        <path d="m3.5 8.3 2.8 2.8 6.2-6.2"></path>
+                      </svg>
+                      <span>前景对比度</span>
+                      <b>18.1:1</b>
+                    </div>
+                    <div class="check-row">
+                      <svg viewBox="0 0 16 16" aria-hidden="true">
+                        <path d="m3.5 8.3 2.8 2.8 6.2-6.2"></path>
+                      </svg>
+                      <span>本地解码验证</span>
+                      <b>通过</b>
+                    </div>
+                  </div>
+                </aside>
+              </div>
+            </div>
+
+            <footer class="stage-actions">
+              <button class="button" type="button">
+                <svg viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M3 5.5h10v8H3zM5.5 5.5V3h5v2.5M5.5 9.5h5"></path>
+                </svg>
+                复制图片
+              </button>
+              <button class="button" type="button">导出 SVG</button>
+              <button class="button primary" type="button">
+                <svg viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M8 2.8v7.6M5 7.5l3 3 3-3M3 12.5h10"></path>
+                </svg>
+                导出 PNG
+              </button>
+            </footer>
+          </section>
+        </div>
+      </main>
+    </div>
+  </body>
+</html>

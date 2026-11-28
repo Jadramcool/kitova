@@ -1,0 +1,19 @@
+[package]
+name = "qr-sidecar"
+version = "1.0.0"
+edition = "2021"
+rust-version = "1.88"
+publish = false
+license = "UNLICENSED"
+
+[dependencies]
+qr-core = { path = "../qr-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+rfd = { version = "0.16", default-features = false, features = ["common-controls-v6"] }
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1

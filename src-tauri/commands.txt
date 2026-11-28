@@ -1,0 +1,119 @@
+# 自定义命令清单 —— ACL 授权的唯一来源（每行一个命令名，# 后为注释）
+#
+# 为什么需要这个文件：
+#   Tauri 2 里通过 generate_handler! 注册的自定义命令**默认对所有窗口开放**，
+#   不受 capabilities 管辖。要在 ACL 层约束它们，必须由 build.rs 声明
+#   （AppManifest::commands）—— 声明之后每个窗口都要在 capability 里显式拿到
+#   allow-<命令> 才能调用，默认拒绝。
+#
+# 三处必须一致，改这里就要同步另外两处：
+#   1. 本文件                     → 生成 ACL 权限（build.rs）
+#   2. src/lib.rs 的 generate_handler! 列表
+#   3. capabilities/default.json（宿主窗口）与 capabilities/plugin.json（插件窗口）
+#
+# src/acl.rs 的单元测试会校验这三者，不一致直接让 cargo test 失败 ——
+# 否则症状是运行时 "Command 'xxx' not allowed by ACL"，比编译错误难查得多。
+
+# ---------- 插件生命周期 / 授权 ----------
+list_plugins
+open_plugin
+set_host_theme
+open_plugins_dir
+grant_plugin
+set_plugin_enabled
+revoke_plugin
+remove_plugin
+
+# ---------- 能力桥（插件调用的宿主能力，走 PluginContext::require） ----------
+storage_load
+storage_save
+clipboard_read
+clipboard_write
+quick_input_take
+notify
+native_call
+
+# ---------- 宿主配置 ----------
+get_config
+set_config
+reload_hotkeys
+
+# ---------- 启动与驻留 ----------
+# 开机自启状态与切换；只给宿主窗口，插件窗口无权修改系统启动项
+get_autostart
+set_autostart
+
+# ---------- 主窗口 ----------
+# 快捷面板回到主窗口工作台；只给宿主窗口
+open_main_page
+
+# ---------- WebView2 存储 ----------
+# 统计主界面与各插件的 WebView2 配置占用
+webview_cache_stats
+# 清理可再生缓存；只给宿主窗口
+clear_webview_cache
+
+# ---------- 插件市场 ----------
+market_fetch
+market_install
+
+# ---------- 工具箱 ----------
+toolbox_catalog
+set_feature_enabled
+run_feature
+
+# ---------- 快捷面板输入 ----------
+# 快捷面板暂存用户主动粘贴的内容；插件只能通过 capability 一次性取走
+quick_input_stage
+hidden_windows
+restore_hidden_window
+
+# ---------- 启动器 ----------
+# 应用索引、Shell 启动和固定状态只供宿主窗口使用
+launcher_apps
+launcher_launch_app
+launcher_pick_app
+launcher_add_app
+launcher_remove_manual_app
+launcher_set_app_pinned
+launcher_set_pinned
+
+# ---------- 速记 ----------
+# 只给宿主窗口：速记内容与语音听写不向插件暴露
+quick_note_load
+quick_note_save
+quick_note_dictate
+
+# ---------- 计时器 ----------
+# 计划与通知由宿主后台线程负责，只给宿主窗口
+timer_schedule
+timer_cancel
+timer_get_schedule
+
+# ---------- 脚本执行 ----------
+# 以当前 Windows 用户权限运行 Python / Node.js / PowerShell，只给宿主窗口
+script_runtime_status
+script_session
+script_run
+script_stop
+
+# ---------- 热键 ----------
+set_feature_hotkey
+
+# ---------- 剪贴板历史 ----------
+# 只给宿主窗口（main / quick / clipboard）用：剪贴板监听与历史不对外暴露给 web 插件
+clipboard_history_list
+clipboard_history_text
+clipboard_history_copy
+clipboard_history_set_pinned
+clipboard_history_remove
+clipboard_history_clear
+close_clipboard_window
+
+# ---------- 系统信息 ----------
+# 只给宿主窗口（main / quick / clipboard / system-info）用
+system_info_snapshot
+network_speed_test
+
+# ---------- 开发构建专属 ----------
+dev_metrics

@@ -1,0 +1,345 @@
+//! 通用进程 / 任务管理。
+//!
+//! 三层结构：
+//! - [`Process`]：低层封装 —— spawn / stdio 管道 / 逐行读取 / 退出检测 / 杀掉
+//! - [`TaskManager`]：命名任务管理 —— start / stop / 运行列表 / 退出时全量回收
+//! - [`sidecar`]：JSON-RPC 2.0 over stdio 的特例（插件原生 sidecar 用）
+//!
+//! 脚本运行器（Python / Node）与插件 sidecar 都建立在 `Process` 之上。
+
+pub mod sidecar;
+
+use serde::Serialize;
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::Path;
+use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
+use std::sync::{Arc, Mutex};
+
+/// 输出流来源
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OutputStream {
+    Stdout,
+    Stderr,
+}
+
+impl OutputStream {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            OutputStream::Stdout => "stdout",
+            OutputStream::Stderr => "stderr",
+        }
+    }
+}
+
+/// 逐行回调
+pub type LineHandler = Box<dyn Fn(OutputStream, &str) + Send + Sync + 'static>;
+/// 流结束回调（进程退出 / 管道关闭）
+pub type EofHandler = Box<dyn Fn(OutputStream) + Send + Sync + 'static>;
+
+/// 一个子进程（低层封装）
+pub struct Process {
+    name: String,
+    child: Mutex<Child>,
+    stdin: Mutex<Option<ChildStdin>>,
+}
+
+impl Process {
+    /// 启动子进程。
+    ///
+    /// stdout / stderr 由后台线程逐行读取并回调 `on_line`，流结束时回调 `on_eof`；
+    /// stdin 保持打开，供 [`Process::write_line`] 使用。
+    pub fn spawn(
+        name: &str,
+        program: &Path,
+        args: &[String],
+        cwd: &Path,
+        on_line: LineHandler,
+        on_eof: EofHandler,
+    ) -> Result<Self, String> {
+        Self::spawn_with_env(name, program, args, cwd, &[], on_line, on_eof)
+    }
+
+    /// 带环境变量启动子进程。Windows 下统一使用 `CREATE_NO_WINDOW`，避免脚本运行时
+    /// 弹出控制台窗口闪烁；UTF-8 等编码设置由调用方显式传入。
+    pub fn spawn_with_env(
+        name: &str,
+        program: &Path,
+        args: &[String],
+        cwd: &Path,
+        envs: &[(&str, &str)],
+        on_line: LineHandler,
+        on_eof: EofHandler,
+    ) -> Result<Self, String> {
+        let mut command = Command::new(program);
+        command
+            .args(args)
+            .current_dir(cwd)
+            .envs(envs.iter().copied())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
+        let mut child = command
+            .spawn()
+            .map_err(|e| format!("启动进程失败（{}）: {e}", program.display()))?;
+
+        let stdin = child.stdin.take().ok_or("无法获取子进程 stdin")?;
+        let stdout = child.stdout.take().ok_or("无法获取子进程 stdout")?;
+        let stderr = child.stderr.take().ok_or("无法获取子进程 stderr")?;
+
+        let on_line = Arc::new(on_line);
+        let on_eof = Arc::new(on_eof);
+        spawn_reader(
+            stdout,
+            OutputStream::Stdout,
+            Arc::clone(&on_line),
+            Arc::clone(&on_eof),
+        );
+        spawn_reader(stderr, OutputStream::Stderr, on_line, on_eof);
+
+        Ok(Self {
+            name: name.to_string(),
+            child: Mutex::new(child),
+            stdin: Mutex::new(Some(stdin)),
+        })
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn pid(&self) -> u32 {
+        self.child.lock().unwrap().id()
+    }
+
+    /// 非阻塞查询退出状态。已退出状态会持续返回 `Some`，可在轮询与最终收尾时重复调用。
+    pub fn try_wait(&self) -> Result<Option<ExitStatus>, String> {
+        self.child
+            .lock()
+            .map_err(|_| "子进程锁已中毒".to_string())?
+            .try_wait()
+            .map_err(|e| format!("查询子进程状态失败: {e}"))
+    }
+
+    /// 进程是否仍在运行
+    pub fn is_alive(&self) -> bool {
+        self.child
+            .lock()
+            .unwrap()
+            .try_wait()
+            .map(|s| s.is_none())
+            .unwrap_or(false)
+    }
+
+    /// 写入一行（自动补 `\n`）并 flush
+    pub fn write_line(&self, line: &str) -> Result<(), String> {
+        let mut guard = self.stdin.lock().unwrap();
+        let stream = guard.as_mut().ok_or("进程 stdin 已关闭")?;
+        stream
+            .write_all(line.as_bytes())
+            .and_then(|_| stream.write_all(b"\n"))
+            .and_then(|_| stream.flush())
+            .map_err(|e| format!("写入子进程失败: {e}"))
+    }
+
+    /// 关闭 stdin（子进程读到 EOF 后可自行退出）
+    pub fn close_stdin(&self) {
+        *self.stdin.lock().unwrap() = None;
+    }
+
+    /// 杀掉子进程并回收（已退出时静默返回）
+    pub fn kill(&self) {
+        if let Ok(mut child) = self.child.lock() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+
+    /// 杀掉整个进程树。Windows 用 `taskkill /T /F` 连同脚本派生的子进程一起回收；
+    /// 其它平台退化为只杀直接子进程。
+    pub fn kill_tree(&self) {
+        let pid = self.pid();
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            let _ = Command::new("taskkill")
+                .args(["/PID", &pid.to_string(), "/T", "/F"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output();
+        }
+        self.kill();
+    }
+}
+
+fn spawn_reader<R: Read + Send + 'static>(
+    reader: R,
+    stream: OutputStream,
+    on_line: Arc<LineHandler>,
+    on_eof: Arc<EofHandler>,
+) {
+    std::thread::spawn(move || {
+        for line in BufReader::new(reader).lines() {
+            match line {
+                Ok(l) => on_line(stream, &l),
+                Err(_) => break,
+            }
+        }
+        on_eof(stream);
+    });
+}
+
+/// 命名任务管理器（脚本运行 / 常驻子进程）。
+///
+/// 同一名字只能有一个任务；`start` 会先停掉同名旧任务（等价 restart）。
+#[derive(Default)]
+pub struct TaskManager {
+    tasks: Mutex<HashMap<String, Arc<Process>>>,
+}
+
+impl TaskManager {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 启动（或重启）一个命名任务，返回 PID。
+    pub fn start(
+        &self,
+        name: &str,
+        program: &Path,
+        args: &[String],
+        cwd: &Path,
+        on_line: LineHandler,
+        on_eof: EofHandler,
+    ) -> Result<u32, String> {
+        self.start_with_env(name, program, args, cwd, &[], on_line, on_eof)
+    }
+
+    /// 带环境变量启动命名任务。
+    #[allow(clippy::too_many_arguments)] // 与 Process::spawn 保持同构，多出的一个参数是 envs
+    pub fn start_with_env(
+        &self,
+        name: &str,
+        program: &Path,
+        args: &[String],
+        cwd: &Path,
+        envs: &[(&str, &str)],
+        on_line: LineHandler,
+        on_eof: EofHandler,
+    ) -> Result<u32, String> {
+        self.stop(name);
+        let process = Process::spawn_with_env(name, program, args, cwd, envs, on_line, on_eof)?;
+        let pid = process.pid();
+        self.tasks
+            .lock()
+            .unwrap()
+            .insert(name.to_string(), Arc::new(process));
+        Ok(pid)
+    }
+
+    /// 停止并回收一个任务（不存在时静默返回）
+    pub fn stop(&self, name: &str) {
+        if let Some(p) = self.tasks.lock().unwrap().remove(name) {
+            p.kill();
+        }
+    }
+
+    /// 取一个正在运行的任务
+    pub fn get(&self, name: &str) -> Option<Arc<Process>> {
+        self.tasks.lock().unwrap().get(name).cloned()
+    }
+
+    /// 运行中的任务名（已排序）
+    pub fn running(&self) -> Vec<String> {
+        let mut v: Vec<String> = self.tasks.lock().unwrap().keys().cloned().collect();
+        v.sort();
+        v
+    }
+
+    /// 宿主退出时全量回收
+    pub fn kill_all(&self) {
+        let drained: Vec<Arc<Process>> =
+            self.tasks.lock().unwrap().drain().map(|(_, p)| p).collect();
+        for p in drained {
+            p.kill();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    /// 验证 spawn → stdout 逐行回调 → EOF 回调 全链路
+    #[test]
+    fn captures_stdout_lines_and_eof() {
+        let (tx, rx) = mpsc::channel::<(OutputStream, String)>();
+        let (etx, erx) = mpsc::channel::<OutputStream>();
+
+        let on_line: LineHandler = Box::new(move |stream, line| {
+            let _ = tx.send((stream, line.to_string()));
+        });
+        let on_eof: EofHandler = Box::new(move |stream| {
+            let _ = etx.send(stream);
+        });
+
+        #[cfg(windows)]
+        let (program, args) = (
+            "cmd.exe",
+            vec!["/C".to_string(), "echo hello-kitova".to_string()],
+        );
+        #[cfg(not(windows))]
+        let (program, args) = ("echo", vec!["hello-kitova".to_string()]);
+
+        let cwd = std::env::temp_dir();
+        let process = Process::spawn(
+            "test-task",
+            Path::new(program),
+            &args,
+            &cwd,
+            on_line,
+            on_eof,
+        )
+        .unwrap();
+
+        let (stream, line) = rx
+            .recv_timeout(Duration::from_secs(15))
+            .expect("未收到 stdout");
+        assert_eq!(stream, OutputStream::Stdout);
+        assert_eq!(line.trim(), "hello-kitova");
+
+        erx.recv_timeout(Duration::from_secs(15))
+            .expect("未收到 EOF");
+        process.kill();
+    }
+
+    /// 任务管理器：同名任务 start 会替换旧任务，stop 后从运行列表移除
+    #[test]
+    fn task_manager_replaces_and_stops() {
+        let mgr = TaskManager::new();
+        let noop_line: LineHandler = Box::new(|_, _| {});
+        let noop_eof: EofHandler = Box::new(|_| {});
+
+        #[cfg(windows)]
+        let (program, args) = ("cmd.exe", vec!["/C".to_string(), "pause".to_string()]);
+        #[cfg(not(windows))]
+        let (program, args) = ("sleep", vec!["5".to_string()]);
+
+        let cwd = std::env::temp_dir();
+        mgr.start("t", Path::new(program), &args, &cwd, noop_line, noop_eof)
+            .unwrap();
+        assert_eq!(mgr.running(), vec!["t".to_string()]);
+        mgr.stop("t");
+        assert!(mgr.running().is_empty());
+        mgr.kill_all();
+    }
+}

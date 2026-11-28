@@ -1,0 +1,8 @@
+{
+  "id": "password-gen",
+  "name": "密码生成器",
+  "version": "1.0.0",
+  "description": "生成强密码：可调长度与字符集，一键复制到剪贴板",
+  "entry": "index.html",
+  "permissions": ["storage", "clipboard:write"]
+}

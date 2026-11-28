@@ -1,0 +1,84 @@
+{
+  "$schema": "../../../schema/plugin.schema.json",
+  "id": "network-toolbox",
+  "name": "网络工具箱",
+  "version": "1.4.0",
+  "apiVersion": 1,
+  "description": "一键断网、全机上行带宽限速、下载与上传测速、适配器信息与网络体检，所有系统变更均需管理员授权",
+  "entry": "index.html",
+  "permissions": [
+    "storage",
+    "native"
+  ],
+  "window": {
+    "width": 1160,
+    "height": 760,
+    "minWidth": 900,
+    "minHeight": 620,
+    "decorations": false,
+    "chrome": "host",
+    "resizable": true
+  },
+  "native": {
+    "command": "native/network-sidecar.exe",
+    "args": []
+  },
+  "features": [
+    {
+      "id": "workspace",
+      "kind": "module",
+      "name": "网络工具箱",
+      "icon": "",
+      "description": "一键断网、限速、下载与上传测速、多线程下载、适配器信息与网络诊断",
+      "entry": "index.html",
+      "permissions": [
+        "storage",
+        "native"
+      ]
+    },
+    {
+      "id": "block-network",
+      "kind": "action",
+      "name": "一键断网",
+      "icon": "",
+      "description": "打开网络工具箱并立即阻断全部网络流量",
+      "permissions": [
+        "storage",
+        "native"
+      ]
+    },
+    {
+      "id": "throttle-network",
+      "kind": "action",
+      "name": "一键限速",
+      "icon": "",
+      "description": "打开网络工具箱并启用全机上行带宽限制",
+      "permissions": [
+        "storage",
+        "native"
+      ]
+    },
+    {
+      "id": "network-diagnostics",
+      "kind": "action",
+      "name": "网络体检",
+      "icon": "",
+      "description": "打开网络工具箱并测试网关、互联网与 DNS 连通性",
+      "permissions": [
+        "storage",
+        "native"
+      ]
+    },
+    {
+      "id": "network-speed-test",
+      "kind": "action",
+      "name": "网络测速",
+      "icon": "",
+      "description": "打开网络工具箱并测试下载或上传速度，下载支持 1/4/8 线程",
+      "permissions": [
+        "storage",
+        "native"
+      ]
+    }
+  ]
+}

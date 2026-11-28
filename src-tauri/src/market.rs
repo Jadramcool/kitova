@@ -1,0 +1,813 @@
+//! 插件市场：市场清单获取（HTTP/本地文件）+ 插件包下载安装。
+//!
+//! 安全设计：
+//! 1. 包内 plugin.json 的 id 必须与市场条目 id 一致
+//! 2. 清单提供 sha256 时强制校验
+//! 3. zip 解压防路径穿越（canonicalize + 目录白名单）
+//! 4. 安装后插件处于"未授权"状态，需用户在面板中授权才能运行
+
+use crate::core::plugin::{valid_plugin_id, validate_plugin_api, PluginManifest};
+use crate::registry::scan::plugins_dir;
+use crate::registry::PluginRegistry;
+use crate::service::hotkey;
+use crate::store::config::{load_config, sanitize_market_sources, MarketSourceConfig};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::HashSet;
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+use std::sync::OnceLock;
+use std::time::Duration;
+use tauri::{AppHandle, Manager, Runtime};
+
+/// 单次下载体积上限（市场清单 / 插件包）。
+///
+/// reqwest 的 bytes() 会把**整个响应体读进内存**且没有默认上限 ——
+/// 指向一个几 GB 的文件就等于让宿主吃掉几 GB 内存。
+const MAX_DOWNLOAD_BYTES: u64 = 128 * 1024 * 1024;
+
+/// 压缩包解压后的总字节上限（防 zip bomb 撑爆磁盘）
+const MAX_UNPACKED_BYTES: u64 = 256 * 1024 * 1024;
+
+/// 单个压缩包最多允许多少条目
+const MAX_ENTRIES: usize = 4096;
+
+/// 复用的 HTTP 客户端。
+///
+/// `reqwest::get()` 每调一次都新建一个 `Client` —— 连带整套连接池与 TLS 配置，
+/// 而市场操作是低频的（拉清单 / 下载安装），复用一个就够。
+///
+/// 顺带补一个总超时：`reqwest` 默认**不设总超时**，网络半死时那个 invoke
+/// 会永远不返回，前端只能一直转。60s 足够慢网络传完清单，只是防「永远」。
+fn http() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .timeout(Duration::from_secs(60))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new())
+    })
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct MarketEntry {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub author: String,
+    /// 下载地址：http(s) URL / 本地绝对路径 / 相对于清单文件的路径
+    pub download: String,
+    /// 可选，提供时安装前强制校验
+    #[serde(default)]
+    pub sha256: Option<String>,
+    /// 条目来源。市场聚合后由宿主回填，用于展示和来源筛选。
+    #[serde(default)]
+    pub source_id: String,
+    #[serde(default)]
+    pub source_name: String,
+    #[serde(default)]
+    pub source_location: String,
+}
+
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct MarketSourceStatus {
+    pub id: String,
+    pub name: String,
+    pub location: String,
+    pub ok: bool,
+    pub entry_count: usize,
+    pub duplicate_count: usize,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MarketFetchResult {
+    pub entries: Vec<MarketEntry>,
+    pub sources: Vec<MarketSourceStatus>,
+}
+
+struct MarketSourceFetch {
+    status: MarketSourceStatus,
+    entries: Vec<MarketEntry>,
+}
+
+fn default_market_api_version() -> u32 {
+    crate::core::plugin::PLUGIN_API_VERSION
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MarketIndex {
+    /// 市场清单协议版本；缺省按当前版本处理以兼容旧索引。
+    #[serde(default = "default_market_api_version")]
+    api_version: u32,
+    plugins: Vec<MarketEntry>,
+}
+
+// ---------------- 市场清单 ----------------
+
+/// 默认市场源：%APPDATA%\app.kitova.desktop\market\index.json（存在时）
+fn default_market_source<R: Runtime>(app: &AppHandle<R>) -> Option<MarketSourceConfig> {
+    let p = app
+        .path()
+        .app_data_dir()
+        .ok()?
+        .join("market")
+        .join("index.json");
+    if !p.exists() {
+        return None;
+    }
+    sanitize_market_sources(vec![MarketSourceConfig {
+        id: String::new(),
+        name: "内置市场".into(),
+        location: p.to_string_lossy().to_string(),
+        enabled: true,
+    }])
+    .into_iter()
+    .next()
+}
+
+/// 解析本次请求使用的源。`Some([])` 与未配置源都回落到宿主内置市场。
+fn resolve_market_sources<R: Runtime>(
+    app: &AppHandle<R>,
+    requested: Option<Vec<MarketSourceConfig>>,
+) -> Result<Vec<MarketSourceConfig>, String> {
+    let mut sources = match requested {
+        Some(items) => sanitize_market_sources(items),
+        None => sanitize_market_sources(load_config(app).market_sources),
+    };
+    if sources.is_empty() {
+        sources = default_market_source(app).into_iter().collect();
+    }
+    if sources.is_empty() {
+        return Err("未配置市场源：请添加本地 index.json 路径或 https URL".into());
+    }
+    let enabled: Vec<MarketSourceConfig> = sources.into_iter().filter(|s| s.enabled).collect();
+    if enabled.is_empty() {
+        return Err("没有启用的市场源".into());
+    }
+    Ok(enabled)
+}
+
+async fn fetch_bytes(target: &str) -> Result<Vec<u8>, String> {
+    if target.starts_with("http://") || target.starts_with("https://") {
+        let resp = http()
+            .get(target)
+            .send()
+            .await
+            .map_err(|e| format!("下载失败: {e}"))?;
+        let status = resp.status();
+        if !status.is_success() {
+            return Err(format!("下载失败: HTTP {status}"));
+        }
+        read_limited(resp).await
+    } else {
+        let p = target.strip_prefix("file://").unwrap_or(target);
+        let meta = fs::metadata(p).map_err(|e| format!("读取文件失败: {e}"))?;
+        if meta.len() > MAX_DOWNLOAD_BYTES {
+            return Err(format!(
+                "文件体积 {} 超过上限 {MAX_DOWNLOAD_BYTES} 字节（{p}）",
+                meta.len()
+            ));
+        }
+        fs::read(p).map_err(|e| format!("读取文件失败: {e}"))
+    }
+}
+
+/// 分批读取响应体，**边读边累计**上限。
+///
+/// 不信 Content-Length（服务端可以撒谎），也不把整个响应交给 bytes()：
+/// 一旦超限立即中止，内存峰值被钳在上限附近。
+async fn read_limited(mut resp: reqwest::Response) -> Result<Vec<u8>, String> {
+    if let Some(len) = resp.content_length() {
+        if len > MAX_DOWNLOAD_BYTES {
+            return Err(format!("下载体积 {len} 超过上限 {MAX_DOWNLOAD_BYTES}"));
+        }
+    }
+    let mut buf: Vec<u8> = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(|e| format!("下载失败: {e}"))? {
+        if buf.len() as u64 + chunk.len() as u64 > MAX_DOWNLOAD_BYTES {
+            return Err(format!(
+                "下载体积超过上限 {MAX_DOWNLOAD_BYTES} 字节，已中止"
+            ));
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Ok(buf)
+}
+
+fn failed_source_fetch(source: MarketSourceConfig, error: String) -> MarketSourceFetch {
+    MarketSourceFetch {
+        status: MarketSourceStatus {
+            id: source.id,
+            name: source.name,
+            location: source.location,
+            ok: false,
+            entry_count: 0,
+            duplicate_count: 0,
+            error: Some(error),
+        },
+        entries: Vec::new(),
+    }
+}
+
+/// 相对 download 路径 → 绝对本地路径或绝对 URL。
+///
+/// HTTP 清单必须走 URL join：此前把它当本地 Path 拼接，`https://host/` 会变成
+/// `https:/...`，导致相对下载地址在线上市场完全不可用。
+fn resolve_download_target(source_location: &str, download: &str) -> Result<String, String> {
+    if download.starts_with("http://")
+        || download.starts_with("https://")
+        || download.starts_with("file://")
+    {
+        return Ok(download.to_string());
+    }
+    if source_location.starts_with("http://") || source_location.starts_with("https://") {
+        let base =
+            reqwest::Url::parse(source_location).map_err(|e| format!("市场源 URL 无效: {e}"))?;
+        return base
+            .join(download)
+            .map(|url| url.to_string())
+            .map_err(|e| format!("下载地址无效 '{download}': {e}"));
+    }
+    if Path::new(download).is_absolute() {
+        return Ok(download.to_string());
+    }
+    let source_path = source_location
+        .strip_prefix("file://")
+        .unwrap_or(source_location);
+    let parent = Path::new(source_path)
+        .parent()
+        .ok_or_else(|| "本地市场清单缺少父目录".to_string())?;
+    Ok(parent.join(download).to_string_lossy().to_string())
+}
+
+async fn fetch_market_source(source: MarketSourceConfig) -> MarketSourceFetch {
+    let text = match fetch_bytes(&source.location).await {
+        Ok(bytes) => match String::from_utf8(bytes) {
+            Ok(text) => text,
+            Err(error) => {
+                return failed_source_fetch(source, format!("市场清单不是合法 UTF-8: {error}"))
+            }
+        },
+        Err(error) => return failed_source_fetch(source, format!("读取市场清单失败: {error}")),
+    };
+
+    let index: MarketIndex = match serde_json::from_str(&text) {
+        Ok(index) => index,
+        Err(error) => return failed_source_fetch(source, format!("市场清单格式错误: {error}")),
+    };
+    if index.api_version > crate::core::plugin::PLUGIN_API_VERSION {
+        return failed_source_fetch(
+            source,
+            format!(
+                "市场清单要求 API v{}，当前宿主只支持到 v{}",
+                index.api_version,
+                crate::core::plugin::PLUGIN_API_VERSION
+            ),
+        );
+    }
+
+    let mut entries = index.plugins;
+    for entry in &mut entries {
+        match resolve_download_target(&source.location, &entry.download) {
+            Ok(download) => entry.download = download,
+            Err(error) => return failed_source_fetch(source, error),
+        }
+        entry.source_id = source.id.clone();
+        entry.source_name = source.name.clone();
+        entry.source_location = source.location.clone();
+    }
+
+    MarketSourceFetch {
+        status: MarketSourceStatus {
+            id: source.id,
+            name: source.name,
+            location: source.location,
+            ok: true,
+            entry_count: entries.len(),
+            duplicate_count: 0,
+            error: None,
+        },
+        entries,
+    }
+}
+
+/// 聚合多源结果：按源顺序保留第一个同 ID 条目，后面的记为冲突/重复。
+fn merge_market_sources(fetches: Vec<MarketSourceFetch>) -> MarketFetchResult {
+    let mut entries = Vec::new();
+    let mut statuses = Vec::with_capacity(fetches.len());
+    let mut seen = HashSet::new();
+    for mut fetch in fetches {
+        if fetch.status.ok {
+            let mut accepted = 0usize;
+            let mut duplicates = 0usize;
+            for entry in std::mem::take(&mut fetch.entries) {
+                if seen.insert(entry.id.clone()) {
+                    accepted += 1;
+                    entries.push(entry);
+                } else {
+                    duplicates += 1;
+                }
+            }
+            fetch.status.entry_count = accepted;
+            fetch.status.duplicate_count = duplicates;
+        }
+        statuses.push(fetch.status);
+    }
+    MarketFetchResult {
+        entries,
+        sources: statuses,
+    }
+}
+
+/// 获取并聚合市场条目列表。
+#[tauri::command]
+pub async fn market_fetch(
+    app: AppHandle,
+    sources: Option<Vec<MarketSourceConfig>>,
+) -> Result<MarketFetchResult, String> {
+    let sources = resolve_market_sources(&app, sources)?;
+    let mut jobs = Vec::with_capacity(sources.len());
+    for source in sources {
+        let fallback = source.clone();
+        jobs.push((
+            fallback,
+            tauri::async_runtime::spawn(fetch_market_source(source)),
+        ));
+    }
+    let mut fetches = Vec::with_capacity(jobs.len());
+    for (source, handle) in jobs {
+        match handle.await {
+            Ok(fetch) => fetches.push(fetch),
+            Err(error) => fetches.push(failed_source_fetch(
+                source,
+                format!("市场源任务失败: {error}"),
+            )),
+        }
+    }
+    Ok(merge_market_sources(fetches))
+}
+
+// ---------------- 安装 ----------------
+
+/// 把压缩包内的相对路径安全地拼到 root 下。
+///
+/// **必须在动手写任何文件之前判定完**。原实现是「先 create + copy、再
+/// canonicalize 校验」—— 越界条目**已经落盘**才被拒绝，校验形同虚设
+/// （只能挡住后续使用，挡不住写入本身）。
+///
+/// 这里逐段走 Path::components，而不是在字符串里找 ".."：
+/// - ParentDir（..）→ 拒绝
+/// - RootDir（/ 开头）→ 拒绝
+/// - Prefix（盘符 C: / UNC //server/share）→ 拒绝
+///
+/// 逐段的另一个好处是「a/../b」这种中间回退也一并被拒，不必依赖规范化。
+fn safe_join(root: &Path, rel: &str) -> Result<PathBuf, String> {
+    let mut out = root.to_path_buf();
+    let mut saw_normal = false;
+    for comp in Path::new(rel).components() {
+        match comp {
+            Component::Normal(c) => {
+                saw_normal = true;
+                out.push(c);
+            }
+            Component::CurDir => {}
+            _ => return Err(format!("压缩包包含非法路径: {rel}")),
+        }
+    }
+    if !saw_normal {
+        return Err(format!("压缩包条目路径为空: {rel}"));
+    }
+    Ok(out)
+}
+
+fn extract_zip(bytes: &[u8], target: &Path) -> Result<(), String> {
+    let reader = std::io::Cursor::new(bytes);
+    let mut archive = zip::ZipArchive::new(reader).map_err(|e| format!("打开压缩包失败: {e}"))?;
+    if archive.len() > MAX_ENTRIES {
+        return Err(format!(
+            "压缩包条目过多（{} > {MAX_ENTRIES}），已拒绝",
+            archive.len()
+        ));
+    }
+
+    fs::create_dir_all(target).map_err(|e| e.to_string())?;
+    let canon_target = target.canonicalize().map_err(|e| e.to_string())?;
+    let mut unpacked: u64 = 0;
+
+    for i in 0..archive.len() {
+        let mut file = archive.by_index(i).map_err(|e| e.to_string())?;
+        let rel = file.name().to_string();
+
+        // 没有实际落点的条目（空名 / 只有 ./）直接跳过：
+        // 它们本来就写不出任何东西，不该让整个安装失败。
+        // 注意判定用的是「全是 CurDir」，所以 ".." 不会被这里放过 ——
+        // 它会走到下面的 safe_join 并作为非法路径被拒。
+        if Path::new(&rel)
+            .components()
+            .all(|c| matches!(c, Component::CurDir))
+        {
+            continue;
+        }
+
+        // ① 路径判定：不合法就在写任何东西之前返回
+        let out = safe_join(target, &rel)?;
+
+        if file.is_dir() {
+            fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+            // 目录本身可能是包外的符号链接 / 联接点，建完再复核真实落点
+            let canon = out.canonicalize().map_err(|e| e.to_string())?;
+            if !canon.starts_with(&canon_target) {
+                return Err(format!("压缩包路径越界: {rel}"));
+            }
+            continue;
+        }
+
+        // ② 校验父目录的真实落点（符号链接、大小写折叠的最后一道）
+        let parent = out
+            .parent()
+            .ok_or_else(|| format!("压缩包条目没有父目录: {rel}"))?
+            .to_path_buf();
+        fs::create_dir_all(&parent).map_err(|e| e.to_string())?;
+        let canon_parent = parent.canonicalize().map_err(|e| e.to_string())?;
+        if !canon_parent.starts_with(&canon_target) {
+            return Err(format!("压缩包路径越界: {rel}"));
+        }
+
+        // ③ 体积上限：先挡单条声明值，再按**实际写出量**累计（防声明造假）
+        if file.size() > MAX_UNPACKED_BYTES {
+            return Err(format!("压缩包条目过大，已拒绝: {rel}"));
+        }
+        let mut out_file = fs::File::create(&out).map_err(|e| e.to_string())?;
+        let written = std::io::copy(&mut file, &mut out_file).map_err(|e| e.to_string())?;
+        unpacked = unpacked.saturating_add(written);
+        if unpacked > MAX_UNPACKED_BYTES {
+            let _ = fs::remove_file(&out);
+            return Err(format!(
+                "压缩包解压后超过 {MAX_UNPACKED_BYTES} 字节上限，已中止"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(dst)?;
+    for e in fs::read_dir(src)? {
+        let e = e?;
+        let to = dst.join(e.file_name());
+        if e.path().is_dir() {
+            copy_dir_recursive(&e.path(), &to)?;
+        } else {
+            fs::copy(e.path(), to)?;
+        }
+    }
+    Ok(())
+}
+
+/// 安装市场插件：下载 → 校验 → 解压 → 校验清单 → 覆盖安装 → 刷新
+#[tauri::command]
+pub async fn market_install(app: AppHandle, entry: MarketEntry) -> Result<String, String> {
+    if !valid_plugin_id(&entry.id) {
+        return Err(format!("非法插件 ID '{}'", entry.id));
+    }
+    // 'system' 是宿主保留 ID（系统插件，见 `crate::system_plugin`）：
+    // 即使装进已安装目录也会被系统插件根压住，直接说清楚比装完「没反应」好
+    if entry.id == crate::system_plugin::SYSTEM_PLUGIN_ID {
+        return Err(format!(
+            "'{0}' 是宿主保留 ID（系统插件），不能通过市场安装",
+            entry.id
+        ));
+    }
+
+    // 1. 下载
+    let bytes = fetch_bytes(&entry.download).await?;
+
+    // 2. SHA-256 校验（清单提供时强制）
+    if let Some(expect) = &entry.sha256 {
+        let actual = format!("{:x}", Sha256::digest(&bytes));
+        if !actual.eq_ignore_ascii_case(expect) {
+            return Err(format!("SHA-256 校验失败：期望 {expect}，实际 {actual}"));
+        }
+    }
+
+    // 3. 解压到临时目录。
+    //
+    // extract_zip 是重阻塞 IO（解压一个上百 MB 的包要几百毫秒以上），而本函数是
+    // async：直接写在这里会占住 async runtime 的工作线程。与 open_plugin /
+    // run_feature / native_call 一致，挪到阻塞线程池。
+    let tmp = std::env::temp_dir().join(format!("kitova-install-{}", entry.id));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+    let zip_tmp = tmp.clone();
+    tauri::async_runtime::spawn_blocking(move || extract_zip(&bytes, &zip_tmp))
+        .await
+        .map_err(|e| format!("任务调度失败: {e}"))??;
+
+    // 4. 校验包内清单
+    let manifest_raw = fs::read_to_string(tmp.join("plugin.json"))
+        .map_err(|_| "压缩包缺少 plugin.json".to_string())?;
+    let manifest: serde_json::Value =
+        serde_json::from_str(&manifest_raw).map_err(|e| format!("plugin.json 解析失败: {e}"))?;
+    let parsed_manifest: PluginManifest = serde_json::from_value(manifest.clone())
+        .map_err(|e| format!("plugin.json 结构无效: {e}"))?;
+    if parsed_manifest.id != entry.id {
+        return Err(format!(
+            "包内插件 id '{}' 与市场条目 '{}' 不一致",
+            parsed_manifest.id, entry.id
+        ));
+    }
+    validate_plugin_api(&parsed_manifest)?;
+
+    // 4b. 校验权限名。
+    //
+    // 未知权限名在扫描时会被 `sanitize_permissions` 静默剔除（清单降到只剩 storage），
+    // 插件作者看到的现象是「权限声明了却没生效」，很难定位。安装时直接拒绝，
+    // 把问题挡在最早、信息最全的地方。
+    if let Some(perms) = manifest.get("permissions").and_then(|v| v.as_array()) {
+        let unknown: Vec<&str> = perms
+            .iter()
+            .filter_map(|v| v.as_str())
+            .filter(|p| !crate::core::permission::valid_permission(p))
+            .collect();
+        if !unknown.is_empty() {
+            return Err(format!(
+                "包内 plugin.json 声明了未知权限：{}（可用权限见 plugin-sdk/README.md 第 4 节）",
+                unknown.join("、")
+            ));
+        }
+    }
+
+    let name = parsed_manifest.name;
+
+    // 5. 覆盖安装到插件目录。先关掉旧窗口，避免 Windows 文件锁导致替换失败。
+    let dest = plugins_dir(&app)?.join(&entry.id);
+    crate::plugin_window::close_plugin_window(&app, &entry.id);
+    let _ = fs::remove_dir_all(&dest);
+    fs::rename(&tmp, &dest)
+        .or_else(|_| copy_dir_recursive(&tmp, &dest))
+        .map_err(|e| e.to_string())?;
+    let _ = fs::remove_dir_all(&tmp);
+
+    // 6. **重建注册表**，必须早于注册热键与广播。
+    //
+    // 此前只广播 plugins_changed、不重扫磁盘：前端收到事件后 list_plugins
+    // 拿到的还是旧表，新插件根本不显示；只有文件监控的防抖刷新兜底，
+    // 而 start_plugins_watcher 有多条提前 return 的失败路径 ——
+    // 监控没起来时，装完的插件要等到重启才出现。
+    // 热键同理：register_all 读的是注册表，不重建就不会注册新插件的热键。
+    let registry = app.state::<PluginRegistry>();
+    match registry.refresh(&app) {
+        Ok(n) => eprintln!("[Kitova] 安装后插件注册表已刷新：{n} 个插件"),
+        Err(e) => eprintln!("[Kitova] 安装后插件注册表刷新失败: {e}"),
+    }
+
+    // 7. 刷新热键 + 广播变更（安装后插件处于未授权状态，需在面板授权）
+    if let Err(e) = hotkey::register_all(&app) {
+        eprintln!("[Kitova] 安装后热键刷新失败: {e}");
+    }
+    crate::plugin_window::reload_plugin_window(&app, &entry.id);
+    // 走事件总线的统一入口：事件名与 payload 类型集中在 bus.rs，
+    // 不在这里裸写字符串（否则改名时漏改、前端契约静默失效）
+    crate::bus::plugins_changed(&app, registry.len());
+
+    Ok(format!("{name} v{} 安装成功", entry.version))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn market_index_defaults_api_version_and_reads_explicit_version() {
+        let old: MarketIndex = serde_json::from_str(r#"{"plugins":[]}"#).unwrap();
+        assert_eq!(old.api_version, crate::core::plugin::PLUGIN_API_VERSION);
+        let current: MarketIndex =
+            serde_json::from_str(r#"{"apiVersion":1,"plugins":[]}"#).unwrap();
+        assert_eq!(current.api_version, 1);
+    }
+
+    #[test]
+    fn market_entry_parses_camel_case() {
+        let e: MarketEntry = serde_json::from_str(
+            r#"{"id":"note","name":"速记","version":"0.1.0","download":"packages/note-0.1.0.zip","sha256":"abc"}"#,
+        )
+        .unwrap();
+        assert_eq!(e.sha256.as_deref(), Some("abc"));
+        assert_eq!(e.author, "");
+        assert_eq!(e.source_id, "");
+    }
+
+    fn source(id: &str, name: &str) -> MarketSourceConfig {
+        MarketSourceConfig {
+            id: id.into(),
+            name: name.into(),
+            location: format!("https://{id}.example.com/index.json"),
+            enabled: true,
+        }
+    }
+
+    fn entry(id: &str, version: &str, source_id: &str) -> MarketEntry {
+        MarketEntry {
+            id: id.into(),
+            name: id.into(),
+            version: version.into(),
+            description: String::new(),
+            author: String::new(),
+            download: format!("packages/{id}-{version}.zip"),
+            sha256: None,
+            source_id: source_id.into(),
+            source_name: source_id.into(),
+            source_location: format!("https://{source_id}.example.com/index.json"),
+        }
+    }
+
+    #[test]
+    fn multi_source_fetch_keeps_first_source_entry_and_counts_duplicates() {
+        let fetched = vec![
+            MarketSourceFetch {
+                status: MarketSourceStatus {
+                    id: "primary".into(),
+                    name: "主市场".into(),
+                    location: "https://primary.example.com/index.json".into(),
+                    ok: true,
+                    entry_count: 2,
+                    duplicate_count: 0,
+                    error: None,
+                },
+                entries: vec![
+                    entry("note", "2.0.0", "primary"),
+                    entry("app", "1.0.0", "primary"),
+                ],
+            },
+            MarketSourceFetch {
+                status: MarketSourceStatus {
+                    id: "mirror".into(),
+                    name: "镜像市场".into(),
+                    location: "https://mirror.example.com/index.json".into(),
+                    ok: true,
+                    entry_count: 2,
+                    duplicate_count: 0,
+                    error: None,
+                },
+                entries: vec![
+                    entry("note", "1.0.0", "mirror"),
+                    entry("extra", "1.0.0", "mirror"),
+                ],
+            },
+            failed_source_fetch(source("offline", "离线源"), "连接失败".into()),
+        ];
+        let merged = merge_market_sources(fetched);
+        assert_eq!(
+            merged
+                .entries
+                .iter()
+                .map(|e| e.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["note", "app", "extra"]
+        );
+        assert_eq!(merged.entries[0].version, "2.0.0");
+        assert_eq!(merged.entries[0].source_id, "primary");
+        assert_eq!(merged.sources.len(), 3);
+        assert_eq!(merged.sources[1].entry_count, 1);
+        assert_eq!(merged.sources[1].duplicate_count, 1);
+        assert!(!merged.sources[2].ok);
+        assert_eq!(merged.sources[2].error.as_deref(), Some("连接失败"));
+    }
+
+    #[test]
+    fn local_source_loads_and_resolves_relative_downloads() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "kitova-market-source-test-{}-{nonce}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let index_path = dir.join("index.json");
+        fs::write(
+            &index_path,
+            r#"{"apiVersion":1,"plugins":[{"id":"demo","name":"演示","version":"1.0.0","download":"packages/demo.zip"}]}"#,
+        )
+        .unwrap();
+        let fetched = tauri::async_runtime::block_on(fetch_market_source(MarketSourceConfig {
+            id: "demo-source".into(),
+            name: "本地测试源".into(),
+            location: index_path.to_string_lossy().to_string(),
+            enabled: true,
+        }));
+        assert!(fetched.status.ok, "{:?}", fetched.status.error);
+        assert_eq!(fetched.entries.len(), 1);
+        assert_eq!(fetched.entries[0].source_id, "demo-source");
+        assert_eq!(fetched.entries[0].source_name, "本地测试源");
+        assert!(fetched.entries[0]
+            .download
+            .replace('\\', "/")
+            .ends_with("packages/demo.zip"));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn relative_downloads_resolve_against_http_and_local_sources() {
+        assert_eq!(
+            resolve_download_target(
+                "https://example.com/market/index.json",
+                "packages/plugin.zip"
+            )
+            .unwrap(),
+            "https://example.com/market/packages/plugin.zip"
+        );
+        assert_eq!(
+            resolve_download_target("https://example.com/market/index.json", "/downloads/a.zip")
+                .unwrap(),
+            "https://example.com/downloads/a.zip"
+        );
+        let local = resolve_download_target("D:/market/index.json", "packages/plugin.zip").unwrap();
+        assert!(
+            local
+                .replace('\\', "/")
+                .ends_with("market/packages/plugin.zip"),
+            "actual: {local}"
+        );
+        assert_eq!(
+            resolve_download_target("D:/market/index.json", "https://cdn.example.com/a.zip")
+                .unwrap(),
+            "https://cdn.example.com/a.zip"
+        );
+    }
+
+    /// 安装时的权限名预检：未知权限必须在安装阶段就被拒绝。
+    ///
+    /// 若放行，`sanitize_permissions` 会在扫描时把它静默剔除（清单降到只剩 storage），
+    /// 插件作者看到的现象是「权限声明了却没生效」，极难定位。
+    #[test]
+    fn unknown_permission_names_are_rejected_at_install() {
+        let manifest: serde_json::Value = serde_json::from_str(
+            r#"{"id":"a","permissions":["storage","clipbord:read","window"]}"#,
+        )
+        .unwrap();
+        let unknown: Vec<&str> = manifest
+            .get("permissions")
+            .and_then(|v| v.as_array())
+            .unwrap()
+            .iter()
+            .filter_map(|v| v.as_str())
+            .filter(|p| !crate::core::permission::valid_permission(p))
+            .collect();
+        // 只有拼错的 `clipbord:read` 该被拒；`window` 虽未实现但名字合法（老清单兼容）
+        assert_eq!(unknown, vec!["clipbord:read"]);
+    }
+
+    // ---------- 压缩包路径校验（安全边界，必须在写盘之前） ----------
+
+    #[test]
+    fn safe_join_accepts_normal_relative_paths() {
+        let root = Path::new("C:/app/plugins/x");
+        assert_eq!(
+            safe_join(root, "index.html").unwrap(),
+            root.join("index.html")
+        );
+        assert_eq!(
+            safe_join(root, "js/app.js").unwrap(),
+            root.join("js").join("app.js")
+        );
+        // 前导 ./ 是合法的相对写法
+        assert_eq!(
+            safe_join(root, "./js/app.js").unwrap(),
+            root.join("js").join("app.js")
+        );
+    }
+
+    /// 越界路径必须在**写任何文件之前**被拒：ParentDir / RootDir / 盘符 / UNC
+    #[test]
+    fn safe_join_rejects_traversal_and_absolute_paths() {
+        let root = Path::new("C:/app/plugins/x");
+        for bad in [
+            "../evil.txt",
+            "a/../../evil.txt",
+            "a/../b/evil.txt",
+            "/abs/evil.txt",
+            "C:/Windows/System32/evil.dll",
+            "//server/share/evil.txt",
+        ] {
+            assert!(safe_join(root, bad).is_err(), "必须拒绝越界路径: {bad}");
+        }
+    }
+
+    /// 空路径 / 只有 ./ 的条目没有落点，应拒绝而不是拼出 root 本身
+    #[test]
+    fn safe_join_rejects_empty_paths() {
+        let root = Path::new("C:/app/plugins/x");
+        assert!(safe_join(root, "").is_err());
+        assert!(safe_join(root, "./").is_err());
+    }
+}

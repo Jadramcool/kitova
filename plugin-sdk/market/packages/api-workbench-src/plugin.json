@@ -1,0 +1,65 @@
+{
+  "$schema": "../../../schema/plugin.schema.json",
+  "id": "api-workbench",
+  "name": "API 工作台",
+  "version": "1.0.0",
+  "description": "本地 HTTP 客户端，支持环境变量、请求历史、响应格式化与 cURL 导入导出",
+  "entry": "index.html",
+  "permissions": [
+    "native",
+    "storage",
+    "clipboard:write"
+  ],
+  "window": {
+    "width": 1220,
+    "height": 780,
+    "minWidth": 940,
+    "minHeight": 640,
+    "decorations": false,
+    "chrome": "host",
+    "resizable": true
+  },
+  "native": {
+    "command": "native/api-sidecar.exe",
+    "args": []
+  },
+  "features": [
+    {
+      "id": "workspace",
+      "kind": "module",
+      "name": "API 工作台",
+      "icon": "",
+      "description": "HTTP 请求、环境变量、历史与 cURL",
+      "entry": "index.html",
+      "permissions": [
+        "native",
+        "storage",
+        "clipboard:write"
+      ]
+    },
+    {
+      "id": "new-request",
+      "kind": "action",
+      "name": "新建 API 请求",
+      "icon": "",
+      "description": "打开 API 工作台并新建请求",
+      "permissions": [
+        "native",
+        "storage",
+        "clipboard:write"
+      ]
+    },
+    {
+      "id": "import-curl",
+      "kind": "action",
+      "name": "导入 cURL",
+      "icon": "",
+      "description": "打开 API 工作台并导入 cURL 命令",
+      "permissions": [
+        "native",
+        "storage",
+        "clipboard:write"
+      ]
+    }
+  ]
+}

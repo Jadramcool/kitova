@@ -1,0 +1,58 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>G 顶部色条</title><style>
+*{box-sizing:border-box;margin:0}
+:root{--accent:#1d6edc;--soft:#eaf2fd;--text:#1b1f24;--muted:#6b7280;--faint:#98a2b3;--border:#e3e7ee;--surface:#fff;--bg:#f5f7fa;--warn:#b26a00;--violet:#7a5af8;--teal:#0e9384}
+body{height:690px;display:flex;background:var(--bg);color:var(--text);font:14px/1.5 "Segoe UI","Microsoft YaHei",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+.rail{width:210px;background:#fff;border-right:1px solid var(--border);padding:14px 10px;display:flex;flex-direction:column;gap:4px}
+.brand{font-weight:600;font-size:15px;padding:6px 10px 14px;letter-spacing:.02em}
+.nav{padding:8px 10px;border-radius:8px;color:var(--muted);font-size:13px}
+.nav.on{background:var(--soft);color:var(--accent);font-weight:600}
+.main{flex:1;padding:16px 18px;overflow:hidden}
+.head{display:flex;align-items:center;gap:12px;margin-bottom:14px}
+.head h1{font-size:16px;font-weight:600}
+.search{margin-left:auto;width:180px;height:30px;border:1px solid var(--border);border-radius:8px;background:#fff;color:var(--faint);font-size:12px;display:flex;align-items:center;padding:0 10px}
+.grp{display:flex;align-items:center;gap:8px;margin:2px 0 10px;color:var(--muted);font-size:12px}
+.grp b{color:var(--text);font-weight:600;font-size:13px}
+.tag{font-size:11px;padding:1px 7px;border-radius:999px;border:1px solid var(--border);color:var(--muted);background:#fff}
+.badge{font-size:11px;padding:1px 7px;border-radius:6px;border:1px solid #cfe0f7;color:var(--accent);background:#f4f8ff}
+.ico{display:grid;place-items:center;border-radius:10px;background:var(--soft);color:var(--accent);font-size:16px;flex:none}
+button{font:inherit;font-size:12px;height:28px;padding:0 14px;border-radius:8px;border:1px solid #cfe0f7;background:#f4f8ff;color:var(--accent);cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+.hk{font:11px/1 ui-monospace,Consolas,monospace;color:var(--muted);border:1px solid var(--border);border-radius:6px;padding:5px 7px;background:#fbfcfe;white-space:nowrap}
+.hk.add{border-style:dashed;color:var(--faint);background:transparent}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.desc{color:var(--muted);font-size:12.5px;line-height:1.62}
+</style></head><body>
+<aside class="rail"><div class="brand">Kitova</div><div class="nav on">工具箱</div><div class="nav">插件</div><div class="nav">市场</div><div class="nav">设置</div></aside>
+<main class="main"><div class="head"><h1>工具箱</h1><div class="search">搜索功能…</div></div><div class="grp" style="margin-top:0px"><b>系统工具</b><span>3</span><span class="tag">系统</span></div><div class="grid"><article style="background:#fff;border:1px solid var(--border);border-radius:12px;overflow:hidden;display:flex;flex-direction:column;min-height:192px;position:relative">
+  <div style="height:3px;background:var(--accent)"></div>
+  <div style="padding:13px 14px;display:flex;flex-direction:column;flex:1">
+    <div style="display:flex;align-items:center;gap:9px"><span class="ico" style="width:30px;height:30px;font-size:14px">⌗</span><h3 style="font-size:14px;font-weight:600">置顶窗口</h3><span class="badge" style="margin-left:auto">动作</span></div>
+    <p class="desc" style="margin-top:9px">把最近用过的外部窗口置顶 / 取消置顶；再点一次就是取消，不会改几何位置，也不抢焦点。</p>
+    <div style="margin-top:auto;padding-top:10px;font-size:11px;color:var(--faint);display:flex;gap:6px;flex-wrap:wrap">系统工具 · v0.1.0 · 宿主内置 · 读取剪贴板</div>
+    <div style="margin-top:10px;display:flex;align-items:center;gap:8px"><span class="hk">Ctrl + Shift + T</span><button style="margin-left:auto">执行</button></div>
+  </div>
+</article><article style="background:#fff;border:1px solid var(--border);border-radius:12px;overflow:hidden;display:flex;flex-direction:column;min-height:192px;position:relative">
+  <div style="height:3px;background:var(--violet)"></div>
+  <div style="padding:13px 14px;display:flex;flex-direction:column;flex:1">
+    <div style="display:flex;align-items:center;gap:9px"><span class="ico" style="width:30px;height:30px;font-size:14px">▤</span><h3 style="font-size:14px;font-weight:600">剪贴板历史</h3><span class="badge" style="margin-left:auto">组件</span></div>
+    <p class="desc" style="margin-top:9px">最近复制过的内容</p>
+    <div style="margin-top:auto;padding-top:10px;font-size:11px;color:var(--faint);display:flex;gap:6px;flex-wrap:wrap">系统工具 · v0.1.0 · 宿主内置 · 读取剪贴板</div>
+    <div style="margin-top:10px;display:flex;align-items:center;gap:8px"><span class="hk add">＋ 快捷键</span><button style="margin-left:auto">执行</button></div>
+  </div>
+</article><article style="background:#fff;border:1px solid var(--border);border-radius:12px;overflow:hidden;display:flex;flex-direction:column;min-height:192px;position:relative">
+  <div style="height:3px;background:var(--violet)"></div>
+  <div style="padding:13px 14px;display:flex;flex-direction:column;flex:1">
+    <div style="display:flex;align-items:center;gap:9px"><span class="ico" style="width:30px;height:30px;font-size:14px">⌘</span><h3 style="font-size:14px;font-weight:600">脚本运行</h3><span class="badge" style="margin-left:auto">组件</span></div>
+    <p class="desc" style="margin-top:9px">运行常用脚本并查看输出。脚本可以是任意命令，输出会保留在窗口里。</p>
+    <div style="margin-top:auto;padding-top:10px;font-size:11px;color:var(--faint);display:flex;gap:6px;flex-wrap:wrap">系统工具 · v0.1.0 · 宿主内置 · 存储</div>
+    <div style="margin-top:10px;display:flex;align-items:center;gap:8px"><span class="hk">Ctrl + Shift + J</span><button style="margin-left:auto">执行</button></div>
+  </div>
+</article></div><div class="grp" style="margin-top:14px"><b>Hello 插件</b><span>1</span><span class="tag">第三方</span></div><div class="grid"><article style="background:#fff;border:1px solid var(--border);border-radius:12px;overflow:hidden;display:flex;flex-direction:column;min-height:192px;position:relative">
+  <div style="height:3px;background:var(--accent)"></div>
+  <div style="padding:13px 14px;display:flex;flex-direction:column;flex:1">
+    <div style="display:flex;align-items:center;gap:9px"><span class="ico" style="width:30px;height:30px;font-size:14px">✉</span><h3 style="font-size:14px;font-weight:600">打个招呼</h3><span class="badge" style="margin-left:auto">动作</span></div>
+    <p class="desc" style="margin-top:9px">向桌面发一条系统通知，用来验证动作通道是否打通</p>
+    <div style="margin-top:auto;padding-top:10px;font-size:11px;color:var(--faint);display:flex;gap:6px;flex-wrap:wrap">Hello 插件 · v1.2.3 · 插件页面 · 存储 / 通知</div>
+    <div style="margin-top:10px;display:flex;align-items:center;gap:8px"><span class="hk add">＋ 快捷键</span><button style="margin-left:auto">执行</button></div>
+  </div>
+</article></div></main></body></html>

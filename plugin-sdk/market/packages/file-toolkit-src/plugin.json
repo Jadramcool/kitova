@@ -1,0 +1,72 @@
+{
+  "$schema": "../../../schema/plugin.schema.json",
+  "id": "file-toolkit",
+  "name": "文件工具箱",
+  "version": "1.0.0",
+  "description": "本地批量重命名、SHA-256/512 哈希校验与重复文件查找，支持规则预览和重命名撤销",
+  "entry": "index.html",
+  "permissions": [
+    "native",
+    "clipboard:write"
+  ],
+  "window": {
+    "width": 1160,
+    "height": 740,
+    "minWidth": 900,
+    "minHeight": 620,
+    "decorations": false,
+    "chrome": "host",
+    "resizable": true
+  },
+  "native": {
+    "command": "native/file-sidecar.exe",
+    "args": []
+  },
+  "features": [
+    {
+      "id": "workspace",
+      "kind": "module",
+      "name": "文件工具箱",
+      "icon": "",
+      "description": "批量重命名、哈希校验与重复文件查找",
+      "entry": "index.html",
+      "permissions": [
+        "native",
+        "clipboard:write"
+      ]
+    },
+    {
+      "id": "batch-rename",
+      "kind": "action",
+      "name": "批量重命名",
+      "icon": "",
+      "description": "打开文件工具箱并使用重命名工作流",
+      "permissions": [
+        "native",
+        "clipboard:write"
+      ]
+    },
+    {
+      "id": "hash-files",
+      "kind": "action",
+      "name": "文件哈希",
+      "icon": "",
+      "description": "打开文件工具箱并计算 SHA-256 / SHA-512",
+      "permissions": [
+        "native",
+        "clipboard:write"
+      ]
+    },
+    {
+      "id": "duplicate-files",
+      "kind": "action",
+      "name": "查找重复文件",
+      "icon": "",
+      "description": "打开文件工具箱并扫描内容相同的文件",
+      "permissions": [
+        "native",
+        "clipboard:write"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,594 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef } from "vue";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import ToolIcon from "./components/ToolIcon.vue";
+
+interface ChromeTab {
+  id: string;
+  label: string;
+}
+
+interface FooterItem {
+  keys?: string[];
+  label: string;
+}
+
+interface ChromeState {
+  title?: string;
+  badge?: string;
+  tabs?: ChromeTab[];
+  activeTab?: string;
+  footerItems?: FooterItem[];
+  footerStatus?: string;
+  footerTone?: "ok" | "err" | "muted";
+}
+
+const win = getCurrentWindow();
+const frame = ref<HTMLIFrameElement | null>(null);
+const iframeSrc = shallowRef("");
+const maximized = shallowRef(false);
+const alwaysOnTop = shallowRef(false);
+const chrome = reactive<ChromeState>({
+  title: "",
+  badge: "",
+  tabs: [],
+  activeTab: "",
+  footerItems: [],
+  footerStatus: "",
+  footerTone: "muted",
+});
+
+function parseHashParams(): URLSearchParams {
+  const hash = window.location.hash;
+  const queryStart = hash.indexOf("?");
+  return new URLSearchParams(queryStart >= 0 ? hash.slice(queryStart + 1) : "");
+}
+
+const params = parseHashParams();
+const initialThemeParam = params.get("kt_theme");
+const initialTheme =
+  initialThemeParam === "dark" || initialThemeParam === "light" ? initialThemeParam : null;
+const pluginId = params.get("id") ?? "";
+const pluginName = params.get("name") ?? "插件";
+const pluginVersion = params.get("version") ?? "";
+const pluginEntry = params.get("entry") ?? "index.html";
+const initialAction = params.get("kt_action") ?? "";
+const initialFeature = params.get("kt_feature") ?? "";
+const initialInput = params.get("kt_input") ?? "";
+
+const validPluginId = /^[a-z0-9_-]{1,64}$/.test(pluginId);
+const currentTheme = ref<"light" | "dark">(initialTheme ?? "light");
+let hasExplicitTheme = initialTheme !== null;
+if (initialTheme) {
+  document.documentElement.dataset.theme = initialTheme;
+  document.documentElement.style.colorScheme = initialTheme;
+}
+const title = computed(() => chrome.title || pluginName);
+const tabs = computed(() => chrome.tabs ?? []);
+const footerItems = computed(() => chrome.footerItems ?? []);
+const contentSrc = computed(() => {
+  if (!validPluginId) return "";
+  const entry = pluginEntry
+    .split("/")
+    .map((part) => encodeURIComponent(part))
+    .join("/");
+  // WebView2 不会为 iframe 的 `plugin:` scheme 自动安装处理器；
+  // 使用 Tauri 在 Windows 上注册的 HTTP 映射地址，避免 iframe 导航被浏览器拒绝。
+  return `http://plugin.localhost/${pluginId}/${entry}?kt_theme=${currentTheme.value}`;
+});
+const pluginOrigin = computed(() => {
+  try {
+    return new URL(contentSrc.value).origin;
+  } catch {
+    return "";
+  }
+});
+
+// iframe 是插件首屏的关键路径：首次渲染就带 URL，窗口控制状态稍后并行同步。
+iframeSrc.value = contentSrc.value;
+
+function sendToPlugin(type: string, payload?: unknown) {
+  if (!pluginOrigin.value) return;
+  frame.value?.contentWindow?.postMessage(
+    { source: "kitova-host", type, payload: payload ?? null },
+    pluginOrigin.value,
+  );
+}
+
+function applyHostTheme(theme: "light" | "dark", explicit = true) {
+  hasExplicitTheme ||= explicit;
+  currentTheme.value = theme;
+  document.documentElement.dataset.theme = theme;
+  document.documentElement.style.colorScheme = theme;
+  sendToPlugin("theme", { theme });
+}
+
+function flushInitialEvents() {
+  sendToPlugin("theme", { theme: currentTheme.value });
+  if (initialFeature) sendToPlugin("feature", { id: initialFeature });
+  if (initialAction) sendToPlugin("action", { id: initialAction });
+  if (initialInput) sendToPlugin("input", { id: initialInput });
+}
+
+function onFrameLoad() {
+  void nextTick(flushInitialEvents);
+}
+
+function onChromeMessage(event: MessageEvent) {
+  if (
+    !frame.value ||
+    event.source !== frame.value.contentWindow ||
+    event.origin !== pluginOrigin.value
+  ) {
+    return;
+  }
+  const data = event.data as {
+    source?: string;
+    type?: string;
+    payload?: ChromeState | { action?: string };
+  } | null;
+  if (!data || data.source !== "kitova-plugin") return;
+
+  if (data.type === "state" && data.payload) {
+    Object.assign(chrome, data.payload);
+    return;
+  }
+  if (
+    data.type === "request" &&
+    data.payload &&
+    "action" in data.payload &&
+    data.payload.action === "close"
+  ) {
+    win.close().catch(() => {});
+  }
+}
+
+function onHostAction(event: Event) {
+  const detail = (event as CustomEvent<{ id?: string }>).detail;
+  if (detail?.id) sendToPlugin("action", { id: detail.id });
+}
+
+function onHostFeature(event: Event) {
+  const detail = (event as CustomEvent<{ id?: string }>).detail;
+  if (detail?.id) sendToPlugin("feature", { id: detail.id });
+}
+
+function onHostInput(event: Event) {
+  const detail = (event as CustomEvent<{ id?: string }>).detail;
+  if (detail?.id) sendToPlugin("input", { id: detail.id });
+}
+
+function onHostTheme(event: Event) {
+  const theme = (event as CustomEvent<{ theme?: string }>).detail?.theme;
+  if (theme === "dark" || theme === "light") applyHostTheme(theme);
+}
+
+async function syncWindowState() {
+  const [maxResult, topResult] = await Promise.allSettled([win.isMaximized(), win.isAlwaysOnTop()]);
+  if (maxResult.status === "fulfilled") maximized.value = maxResult.value;
+  if (topResult.status === "fulfilled") alwaysOnTop.value = topResult.value;
+}
+
+function minimize() {
+  win.minimize().catch(() => {});
+}
+
+function toggleMaximize() {
+  win.toggleMaximize().catch(() => {});
+}
+
+async function toggleAlwaysOnTop() {
+  const next = !alwaysOnTop.value;
+  try {
+    await win.setAlwaysOnTop(next);
+    alwaysOnTop.value = next;
+  } catch {
+    /* 窗口能力不可用时保持当前状态 */
+  }
+}
+
+function closeWindow() {
+  win.close().catch(() => {});
+}
+
+function selectTab(tab: ChromeTab) {
+  chrome.activeTab = tab.id;
+  sendToPlugin("tab", { id: tab.id });
+}
+
+let unlistenResized: (() => void) | undefined;
+let unlistenTheme: (() => void) | undefined;
+let disposed = false;
+
+onMounted(() => {
+  window.addEventListener("message", onChromeMessage);
+  window.addEventListener("kitova:action", onHostAction as EventListener);
+  window.addEventListener("kitova:feature", onHostFeature as EventListener);
+  window.addEventListener("kitova:input", onHostInput as EventListener);
+  window.addEventListener("kitova:theme", onHostTheme as EventListener);
+  void syncWindowState();
+  void win
+    .theme()
+    .then((theme) => {
+      if (!hasExplicitTheme && (theme === "dark" || theme === "light")) {
+        applyHostTheme(theme, false);
+      }
+    })
+    .catch(() => {
+      /* 原生主题不可用时，已有主题或浅色回退仍可工作 */
+    });
+  void win
+    .onThemeChanged(({ payload }) => {
+      if (!hasExplicitTheme && (payload === "dark" || payload === "light")) {
+        applyHostTheme(payload, false);
+      }
+    })
+    .then((unlisten) => {
+      if (disposed) unlisten();
+      else unlistenTheme = unlisten;
+    })
+    .catch(() => {
+      /* 原生主题事件不可用不影响内容加载 */
+    });
+  void win
+    .onResized(() => void syncWindowState())
+    .then((unlisten) => {
+      if (disposed) unlisten();
+      else unlistenResized = unlisten;
+    })
+    .catch(() => {
+      /* 窗口事件不可用不影响内容加载 */
+    });
+});
+
+onBeforeUnmount(() => {
+  disposed = true;
+  window.removeEventListener("message", onChromeMessage);
+  window.removeEventListener("kitova:action", onHostAction as EventListener);
+  window.removeEventListener("kitova:feature", onHostFeature as EventListener);
+  window.removeEventListener("kitova:input", onHostInput as EventListener);
+  window.removeEventListener("kitova:theme", onHostTheme as EventListener);
+  unlistenResized?.();
+  unlistenTheme?.();
+});
+</script>
+
+<template>
+  <div class="plugin-host">
+    <header class="host-titlebar" data-tauri-drag-region>
+      <span class="host-ico" data-tauri-drag-region aria-hidden="true">
+        <ToolIcon :plugin-id="pluginId" :feature-id="initialFeature" :name="pluginName" />
+      </span>
+      <div class="host-identity" data-tauri-drag-region>
+        <strong>{{ title }}</strong>
+        <span v-if="pluginVersion">v{{ pluginVersion }}</span>
+      </div>
+
+      <nav v-if="tabs.length" class="host-tabs" role="tablist" aria-label="插件功能">
+        <button
+          v-for="tab in tabs"
+          :key="tab.id"
+          class="host-tab"
+          :class="{ active: chrome.activeTab === tab.id }"
+          type="button"
+          role="tab"
+          :aria-selected="chrome.activeTab === tab.id"
+          @click="selectTab(tab)"
+        >
+          {{ tab.label }}
+        </button>
+      </nav>
+
+      <span class="host-spacer" data-tauri-drag-region />
+      <span v-if="chrome.badge" class="host-badge" data-tauri-drag-region>
+        <span class="host-badge-dot" aria-hidden="true" />
+        {{ chrome.badge }}
+      </span>
+
+      <button
+        class="host-win-btn"
+        :class="{ active: alwaysOnTop }"
+        type="button"
+        :title="alwaysOnTop ? '取消置顶' : '置顶'"
+        :aria-label="alwaysOnTop ? '取消置顶' : '置顶'"
+        :aria-pressed="alwaysOnTop"
+        @click="toggleAlwaysOnTop"
+      >
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M6 2.8h4M7 2.8v3.1L4.8 8.4v1.2h6.4V8.4L9 5.9V2.8M8 9.6v3.2" />
+        </svg>
+      </button>
+      <button
+        class="host-win-btn"
+        type="button"
+        title="最小化"
+        aria-label="最小化"
+        @click="minimize"
+      >
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h9" /></svg>
+      </button>
+      <button
+        class="host-win-btn"
+        type="button"
+        :title="maximized ? '还原' : '最大化'"
+        :aria-label="maximized ? '还原' : '最大化'"
+        @click="toggleMaximize"
+      >
+        <svg v-if="!maximized" viewBox="0 0 16 16" aria-hidden="true">
+          <rect x="3.5" y="3.5" width="9" height="9" rx="1.2" />
+        </svg>
+        <svg v-else viewBox="0 0 16 16" aria-hidden="true">
+          <rect x="3" y="5.5" width="7.5" height="7.5" rx="1.2" />
+          <path
+            d="M5.8 5.5V4.2a1.2 1.2 0 0 1 1.2-1.2h5.8a1.2 1.2 0 0 1 1.2 1.2v5.8a1.2 1.2 0 0 1-1.2 1.2h-1.3"
+          />
+        </svg>
+      </button>
+      <button
+        class="host-win-btn close"
+        type="button"
+        title="关闭"
+        aria-label="关闭"
+        @click="closeWindow"
+      >
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M4.4 4.4l7.2 7.2M11.6 4.4l-7.2 7.2" />
+        </svg>
+      </button>
+    </header>
+
+    <main class="host-content">
+      <iframe
+        v-if="iframeSrc"
+        ref="frame"
+        class="host-frame"
+        :src="iframeSrc"
+        title="插件内容"
+        @load="onFrameLoad"
+      />
+      <div v-else class="host-error">插件 ID 无效，无法加载内容。</div>
+    </main>
+
+    <footer class="host-footer" :class="chrome.footerTone || 'muted'">
+      <span class="host-footer-status">{{ chrome.footerStatus || "就绪" }}</span>
+      <span class="host-footer-spacer" />
+      <span v-for="(item, index) in footerItems" :key="index" class="host-footer-item">
+        <template v-for="key in item.keys || []" :key="key">
+          <kbd>{{ key }}</kbd>
+        </template>
+        <span>{{ item.label }}</span>
+      </span>
+    </footer>
+  </div>
+</template>
+
+<style scoped>
+.plugin-host {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  color: var(--kt-text);
+  background: var(--kt-surface);
+}
+
+.host-titlebar {
+  flex: 0 0 36px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--kt-space-2);
+  padding-left: var(--kt-space-3);
+  color: var(--kt-chrome-fg);
+  background: var(--kt-chrome-bg);
+  border-bottom: 1px solid var(--kt-chrome-border);
+  user-select: none;
+}
+
+.host-ico {
+  font-family: var(--kt-font-icon);
+  font-size: var(--kt-icon-md);
+  line-height: 1;
+}
+.host-ico:has(> .tool-pictogram[data-icon-key]) {
+  font-size: 22px;
+}
+
+.host-identity {
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.host-identity strong {
+  max-width: 180px;
+  overflow: hidden;
+  color: var(--kt-chrome-fg-strong);
+  font-size: var(--kt-fs-md);
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+.host-identity span {
+  color: var(--kt-chrome-fg-dim);
+  font-size: var(--kt-fs-xs);
+}
+
+.host-tabs {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: var(--kt-space-3);
+  overflow: auto hidden;
+}
+
+.host-tab {
+  flex: 0 0 auto;
+  padding: 3px 12px;
+  color: var(--kt-chrome-fg);
+  background: transparent;
+  border: 0;
+  border-radius: var(--kt-radius-sm);
+  font-size: var(--kt-fs-sm);
+}
+
+.host-tab:hover {
+  color: var(--kt-chrome-fg-strong);
+  background: var(--kt-chrome-hover-bg);
+}
+
+.host-tab.active {
+  color: var(--kt-chrome-active-fg);
+  background: var(--kt-chrome-active-bg);
+  font-weight: 600;
+}
+
+.host-spacer {
+  flex: 1;
+  align-self: stretch;
+  min-width: 12px;
+}
+
+.host-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--kt-chrome-fg-dim);
+  font-size: var(--kt-fs-xs);
+  white-space: nowrap;
+}
+
+.host-badge-dot {
+  width: 6px;
+  height: 6px;
+  background: var(--kt-success);
+  border-radius: 50%;
+}
+
+.host-win-btn {
+  width: 44px;
+  align-self: stretch;
+  display: grid;
+  place-items: center;
+  color: var(--kt-chrome-fg);
+  background: transparent;
+  border: 0;
+}
+
+.host-win-btn:hover {
+  color: var(--kt-chrome-fg-strong);
+  background: var(--kt-chrome-hover-bg);
+}
+
+.host-win-btn.active {
+  color: var(--kt-accent);
+  background: var(--kt-accent-soft);
+}
+
+.host-win-btn.close:hover {
+  color: var(--kt-accent-fg);
+  background: var(--kt-chrome-close-hover);
+}
+
+.host-win-btn svg {
+  width: var(--kt-icon-ctl);
+  height: var(--kt-icon-ctl);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.25;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.host-win-btn:focus-visible,
+.host-tab:focus-visible {
+  outline: 2px solid var(--kt-accent);
+  outline-offset: -2px;
+}
+
+.host-content {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--kt-surface);
+}
+
+.host-frame {
+  width: 100%;
+  height: 100%;
+  display: block;
+  background: var(--kt-surface);
+  border: 0;
+}
+
+.host-error {
+  height: 100%;
+  display: grid;
+  place-items: center;
+  color: var(--kt-danger);
+  font-size: var(--kt-fs-sm);
+}
+
+.host-footer {
+  flex: 0 0 30px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--kt-space-3);
+  padding: 0 var(--kt-space-3);
+  color: var(--kt-text-dim);
+  background: var(--kt-surface-2);
+  border-top: 1px solid var(--kt-border);
+  font-size: var(--kt-fs-xs);
+  white-space: nowrap;
+}
+
+.host-footer.ok .host-footer-status {
+  color: var(--kt-success);
+}
+
+.host-footer.err .host-footer-status {
+  color: var(--kt-danger);
+}
+
+.host-footer-status {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.host-footer-spacer {
+  flex: 1;
+}
+
+.host-footer-item {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.host-footer kbd {
+  min-width: 20px;
+  padding: 1px 5px;
+  color: var(--kt-text-muted);
+  background: var(--kt-surface);
+  border: 1px solid var(--kt-border);
+  border-bottom-color: var(--kt-border-strong);
+  border-radius: var(--kt-radius-xs);
+  font-family: var(--kt-font-mono);
+  font-size: 10px;
+  text-align: center;
+}
+
+@media (max-width: 900px) {
+  .host-identity span,
+  .host-badge,
+  .host-footer-item:nth-of-type(n + 3) {
+    display: none;
+  }
+}
+</style>

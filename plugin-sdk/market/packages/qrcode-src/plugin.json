@@ -1,0 +1,33 @@
+{
+  "$schema": "../../../schema/plugin.schema.json",
+  "id": "qrcode",
+  "name": "二维码",
+  "version": "1.0.0",
+  "description": "离线生成、识别二维码，支持 PNG / SVG、历史与样式（独立插件，原生 sidecar）",
+  "entry": "index.html",
+  "permissions": ["native", "storage", "clipboard:write"],
+  "window": {
+    "width": 1080,
+    "height": 720,
+    "minWidth": 900,
+    "minHeight": 600,
+    "decorations": false,
+    "chrome": "host",
+    "resizable": true
+  },
+  "native": {
+    "command": "native/qr-sidecar.exe",
+    "args": []
+  },
+  "features": [
+    {
+      "id": "qrcode",
+      "kind": "module",
+      "name": "二维码",
+      "icon": "\ued14",
+      "description": "生成、识别二维码（离线，支持 PNG / SVG）",
+      "entry": "index.html",
+      "permissions": ["native", "storage", "clipboard:write"]
+    }
+  ]
+}

@@ -1,0 +1,177 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Kitova Plugin Manifest",
+  "type": "object",
+  "required": ["id", "name", "version"],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9_-]{1,64}$",
+      "description": "插件唯一 ID，必须与插件目录名一致"
+    },
+    "name": {
+      "type": "string",
+      "maxLength": 32,
+      "description": "显示名称"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$",
+      "description": "语义化版本号"
+    },
+    "apiVersion": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 1,
+      "description": "插件 API 版本。当前宿主支持 v1；缺省按 v1 处理"
+    },
+    "minHostVersion": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$",
+      "description": "最低宿主版本；Host 低于此版本时插件会被标记为加载失败"
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 200,
+      "description": "一句话描述"
+    },
+    "system": {
+      "type": "boolean",
+      "default": false,
+      "description": "【宿主保留】仅供宿主自带的系统插件（id 为 system、位于系统插件目录）声明。声明后该插件免授权、不可卸载，其功能的执行由宿主负责。普通插件目录里声明它会被判为加载失败"
+    },
+    "entry": {
+      "type": "string",
+      "default": "index.html",
+      "description": "入口 HTML 文件（相对插件目录）"
+    },
+    "hotkey": {
+      "type": "string",
+      "description": "全局热键（可选），格式如 ctrl+alt+shift+h，按下即打开插件窗口",
+      "pattern": "^((ctrl|alt|shift|super|shift|command|option)\\+)*[a-z0-9]$"
+    },
+    "window": {
+      "type": "object",
+      "description": "插件窗口尺寸与装饰（可选；缺省 520×460 且有系统标题栏）",
+      "additionalProperties": false,
+      "properties": {
+        "width": { "type": "number", "minimum": 320, "maximum": 3840 },
+        "height": { "type": "number", "minimum": 240, "maximum": 2160 },
+        "minWidth": { "type": "number", "minimum": 200, "maximum": 3840 },
+        "minHeight": { "type": "number", "minimum": 160, "maximum": 2160 },
+        "decorations": { "type": "boolean", "default": true },
+        "chrome": {
+          "type": "string",
+          "enum": ["native", "host", "custom"],
+          "description": "窗口外壳：native 使用系统标题栏；host 由 Kitova 提供标题栏与 footer；custom 由插件页面自绘。缺省时按 decorations 兼容旧清单"
+        },
+        "resizable": { "type": "boolean", "default": true }
+      }
+    },
+    "permissions": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "storage",
+          "clipboard:read",
+          "clipboard:write",
+          "clipboard",
+          "notification",
+          "hotkey",
+          "native",
+          "quick-input:read",
+          "window"
+        ]
+      },
+      "description": "声明的权限集合（缺省 = [storage]）。安装后需用户在面板中授权；清单变更后需重新授权。注意：没在这里声明的权限，即使已授权也调不通",
+      "x-enumDescriptions": {
+        "clipboard": "【旧名，建议改用细粒度】等价于 clipboard:read + clipboard:write，宿主会自动展开",
+        "quick-input:read": "读取用户在快捷面板显式粘贴、并交给当前功能的一次性输入；需要在 feature.quickInput 中声明兼容类型"
+      }
+    },
+    "features": {
+      "type": "array",
+      "description": "插件暴露的功能。声明后会出现在「工具箱」里：action 可直接执行、module 可在独立窗口打开（widget 暂不可用：看板子系统已移除）。不声明则插件只是一个独立窗口应用",
+      "items": {
+        "type": "object",
+        "required": ["id", "kind", "name"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9_-]{1,64}$",
+            "description": "插件内唯一的功能 ID"
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["action", "widget", "module"],
+            "description": "action=一次性执行（无界面）；widget=常驻卡片（暂不可用：看板已移除，清单仍接受但无承载物）；module=完整界面（独立窗口）"
+          },
+          "name": {
+            "type": "string",
+            "description": "显示名称"
+          },
+          "icon": {
+            "type": "string",
+            "description": "功能图标。**推荐用系统图标字体（Segoe Fluent Icons / Segoe MDL2 Assets）的码位**，用 \\uXXXX 转义书写，如 \"\\ue77f\"（剪贴板）—— 这样图标尺寸走设计令牌、颜色跟随文字、主题自适应。码位必须同时存在于 Fluent Icons 与 MDL2 Assets（Win11 / Win10 各命中一套），否则另一代系统上会掉成豆腐块；例如秒表在 MDL2 里应写 \\ue916 而不是 \\ue917。也兼容 emoji（如 \"🧹\"），但观感会与系统图标不一致。可选。"
+          },
+          "description": {
+            "type": "string",
+            "description": "一句话说明，可选"
+          },
+          "entry": {
+            "type": "string",
+            "description": "module 的界面入口（相对插件目录的 HTML），宿主打开该功能时使用此路径；widget 亦要求此项但该 kind 暂不可用。action 不应提供此项；host 功能也不应有（界面由宿主负责）"
+          },
+          "host": {
+            "type": "boolean",
+            "default": false,
+            "description": "【宿主保留】表示该功能由宿主实现（系统插件的内置能力），因此不需要 entry。只有系统插件可以声明它，普通插件声明会被剔除"
+          },
+          "permissions": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "该功能启动后的能力范围，必须是插件 permissions 的子集。宿主从工具箱启动该功能时会同时按此列表限制能力桥；从插件页直接打开完整插件则使用插件级 permissions"
+          },
+          "quickInput": {
+            "type": "array",
+            "uniqueItems": true,
+            "maxItems": 4,
+            "items": {
+              "type": "string",
+              "enum": ["text", "json", "files", "images"]
+            },
+            "description": "可从快捷面板接收的粘贴内容类型。声明非空数组时，插件和该功能都必须包含 quick-input:read 权限；JSON 同时属于 text，图片同时属于 files。"
+          },
+          "size": {
+            "type": "object",
+            "description": "已无效果：原本是 widget 的看板默认尺寸，看板移除后宿主不再读取",
+            "required": ["w", "h"],
+            "additionalProperties": false,
+            "properties": {
+              "w": { "type": "integer", "minimum": 1 },
+              "h": { "type": "integer", "minimum": 1 }
+            }
+          }
+        }
+      }
+    },
+    "native": {
+      "type": "object",
+      "description": "原生 sidecar 进程（可选）。需声明 native 权限；首次调用时由宿主拉起，窗口销毁时回收",
+      "properties": {
+        "command": {
+          "type": "string",
+          "description": "可执行文件路径，相对插件目录（必须在插件目录内，禁止绝对路径与 ..）"
+        },
+        "args": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "启动参数"
+        }
+      },
+      "required": ["command"]
+    }
+  }
+}

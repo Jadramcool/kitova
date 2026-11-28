@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light" data-density="comfortable">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SettingsView visual harness</title>
+    <style>
+      .devbar {
+        display: none !important;
+      }
+    </style>
+    <script>
+      // The settings view only needs read-only config calls for this visual
+      // harness. Keep them local so the real Vue component can render in Vite.
+      let callbackId = 1;
+      const previewTools = [
+        {
+          key: "plugin:system:pin-window",
+          source: { pluginId: "system", featureId: "pin-window" },
+          name: "置顶窗口",
+          icon: "\ue840",
+          description: "让最近使用的窗口保持最前",
+          kind: "action",
+          origin: "系统工具",
+          system: true,
+          enabled: true,
+          authorized: true,
+          entry: null,
+          permissions: [],
+          host: true,
+          pluginVersion: "0.2.0",
+          runnable: true,
+        },
+        {
+          key: "plugin:system:clipboard-history",
+          source: { pluginId: "system", featureId: "clipboard-history" },
+          name: "剪贴板历史",
+          icon: "\ue77f",
+          description: "找回刚刚复制过的内容",
+          kind: "widget",
+          origin: "系统工具",
+          system: true,
+          enabled: true,
+          authorized: true,
+          entry: "clipboard",
+          permissions: ["clipboard:read"],
+          host: true,
+          pluginVersion: "0.2.0",
+          runnable: true,
+        },
+        {
+          key: "plugin:system:script-runner",
+          source: { pluginId: "system", featureId: "script-runner" },
+          name: "脚本运行",
+          icon: "\ue756",
+          description: "运行常用命令并保留最近一次输出",
+          kind: "widget",
+          origin: "系统工具",
+          system: true,
+          enabled: true,
+          authorized: true,
+          entry: "script-runner",
+          permissions: ["process"],
+          host: true,
+          pluginVersion: "0.2.0",
+          runnable: false,
+        },
+        {
+          key: "plugin:qrcode:qrcode",
+          source: { pluginId: "qrcode", featureId: "qrcode" },
+          name: "二维码",
+          icon: "\ued14",
+          description: "离线生成、识别二维码并导出 PNG / SVG",
+          kind: "module",
+          origin: "Kitova",
+          system: false,
+          enabled: true,
+          authorized: true,
+          entry: "qrcode",
+          permissions: ["native", "storage", "clipboard:write"],
+          host: false,
+          pluginVersion: "1.0.0",
+          runnable: true,
+        },
+        {
+          key: "plugin:json-formatter:json-formatter",
+          source: { pluginId: "json-formatter", featureId: "json-formatter" },
+          name: "JSON 格式化",
+          icon: "\ue7c4",
+          description: "格式化、比较与浏览 JSON / YAML / XML",
+          kind: "module",
+          origin: "JSON 格式化",
+          system: false,
+          enabled: true,
+          authorized: true,
+          entry: "json-formatter",
+          permissions: ["storage"],
+          host: false,
+          pluginVersion: "0.4.2",
+          runnable: true,
+        },
+        {
+          key: "plugin:system:timer",
+          source: { pluginId: "system", featureId: "timer" },
+          name: "计时器",
+          icon: "\ue916",
+          description: "番茄钟与倒计时",
+          kind: "widget",
+          origin: "系统工具",
+          system: true,
+          enabled: true,
+          authorized: true,
+          entry: "timer",
+          permissions: [],
+          host: true,
+          pluginVersion: "0.2.0",
+          runnable: false,
+        },
+        {
+          key: "plugin:system:sysinfo",
+          source: { pluginId: "system", featureId: "sysinfo" },
+          name: "系统信息",
+          icon: "\uea80",
+          description: "查看 CPU、内存与磁盘概况",
+          kind: "widget",
+          origin: "系统工具",
+          system: true,
+          enabled: true,
+          authorized: true,
+          entry: "sysinfo",
+          permissions: [],
+          host: true,
+          pluginVersion: "0.2.0",
+          runnable: false,
+        },
+      ];
+      localStorage.setItem(
+        "kitova.workbench.recent",
+        JSON.stringify([
+          { key: "plugin:system:pin-window", at: Date.now() - 2 * 60_000 },
+          { key: "plugin:system:clipboard-history", at: Date.now() - 18 * 60_000 },
+          { key: "plugin:qrcode:qrcode", at: Date.now() - 26 * 60 * 60_000 },
+        ]),
+      );
+      window.__TAURI_INTERNALS__ = {
+        metadata: {
+          currentWindow: { label: "main" },
+        },
+        transformCallback: () => callbackId++,
+        unregisterCallback: () => {},
+        invoke: async (cmd) => {
+          if (cmd === "get_config") {
+            return {
+              mainToggleHotkey: "ctrl+alt+shift+space",
+              quickToggleHotkey: "alt+space",
+              clipboardBlacklist: [],
+              featureHotkeys: {
+                "plugin:system:pin-window": "ctrl+alt+k",
+                "plugin:system:clipboard-history": "ctrl+shift+v",
+                "plugin:system:script-runner": "ctrl+shift+j",
+              },
+            };
+          }
+          if (cmd === "toolbox_catalog") return previewTools;
+          if (cmd === "list_plugins") return [];
+          if (cmd === "hidden_windows") return [];
+          if (cmd === "run_feature") return "已完成";
+          if (cmd === "plugin:window|is_maximized") return false;
+          if (cmd === "plugin:event|listen") return callbackId++;
+          return null;
+        },
+      };
+      window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
+        unregisterListener: () => {},
+      };
+    </script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/designs/public-ui-v2/settings-preview.ts"></script>
+  </body>
+</html>

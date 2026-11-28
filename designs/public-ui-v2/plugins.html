@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Kitova UI v2 · 插件</title>
+    <link rel="stylesheet" href="./assets/ui.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="titlebar">
+        <div class="brand" aria-label="Kitova">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24">
+              <path
+                d="M3.8 4.8h3.1l2.3 10.1 2.4-8.5h1.8l2.4 8.5 2.3-10.1h3.1L17.7 19h-3.2L12 10.9 9.5 19H6.3z"
+                fill="currentColor"
+              />
+            </svg>
+          </span>
+          <span class="brand-name">Kitova</span>
+          <span class="brand-scope">本地工具台</span>
+        </div>
+        <button class="global-find" type="button" aria-label="打开命令面板">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" aria-hidden="true">
+            <circle cx="8.5" cy="8.5" r="5.3"></circle>
+            <path d="m12.4 12.4 4 4"></path>
+          </svg>
+          <span>搜索工具、插件或快捷键</span>
+          <span class="key">Ctrl K</span>
+        </button>
+        <div class="titlebar-tools">
+          <span class="status-local">本机 · 3 个插件</span>
+          <button class="window-button" type="button" aria-label="最小化">
+            <svg viewBox="0 0 16 16"><path d="M3.5 8h9" /></svg>
+          </button>
+          <button class="window-button" type="button" aria-label="最大化">
+            <svg viewBox="0 0 16 16"><rect x="3.5" y="3.5" width="9" height="9" rx="1" /></svg>
+          </button>
+          <button class="window-button close" type="button" aria-label="关闭">
+            <svg viewBox="0 0 16 16"><path d="m4.4 4.4 7.2 7.2M11.6 4.4l-7.2 7.2" /></svg>
+          </button>
+        </div>
+      </header>
+
+      <div class="app-body">
+        <aside class="sidebar" aria-label="主导航">
+          <button class="scope-button" type="button">
+            <span class="scope-icon" aria-hidden="true">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor">
+                <rect x="2.7" y="4" width="14.6" height="10.5" rx="1.7"></rect>
+                <path d="M7 17h6M10 14.5V17"></path>
+              </svg>
+            </span>
+            <span class="scope-copy">
+              <span class="scope-title">这台电脑</span>
+              <span class="scope-meta">Windows · 离线可用</span>
+            </span>
+            <svg class="chevron" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="m4 6 4 4 4-4"></path>
+            </svg>
+          </button>
+
+          <div class="nav-group">
+            <p class="nav-label">工作区</p>
+            <nav class="nav">
+              <a class="nav-item" href="./workbench.html">
+                <svg viewBox="0 0 20 20" aria-hidden="true">
+                  <rect x="2.5" y="3" width="15" height="4" rx="1"></rect>
+                  <rect x="2.5" y="8.5" width="6.2" height="8.5" rx="1"></rect>
+                  <rect x="11.3" y="8.5" width="6.2" height="8.5" rx="1"></rect>
+                </svg>
+                <span>工作台</span>
+              </a>
+              <a class="nav-item" href="./workbench.html#tools">
+                <svg viewBox="0 0 20 20" aria-hidden="true">
+                  <path d="M3 6.5h6M13 6.5h4M3 13.5h3M10 13.5h7"></path>
+                  <circle cx="11" cy="6.5" r="2"></circle>
+                  <circle cx="8" cy="13.5" r="2"></circle>
+                </svg>
+                <span>工具库</span>
+                <span class="nav-count">12</span>
+              </a>
+              <a class="nav-item active" href="./plugins.html" aria-current="page">
+                <svg viewBox="0 0 20 20" aria-hidden="true">
+                  <path d="M7.3 3.2v2.1a2.2 2.2 0 1 0 5.4 0V3.2h2.5a1 1 0 0 1 1 1v3h-2.1a2.2 2.2 0 1 0 0 5.4h2.1v3.2a1 1 0 0 1-1 1h-3v-2.1a2.2 2.2 0 1 0-5.4 0v2.1h-3a1 1 0 0 1-1-1v-3h2.1a2.2 2.2 0 1 0 0-5.4H3.8v-3a1 1 0 0 1 1-1z"></path>
+                </svg>
+                <span>插件</span>
+                <span class="nav-count">3</span>
+              </a>
+              <a class="nav-item" href="./workbench.html#market">
+                <svg viewBox="0 0 20 20" aria-hidden="true">
+                  <path d="M3 6.2 10 3l7 3.2v7.6L10 17l-7-3.2z"></path>
+                  <path d="m3 6.2 7 3.2 7-3.2M10 9.4V17"></path>
+                </svg>
+                <span>插件市场</span>
+              </a>
+            </nav>
+          </div>
+
+          <div class="nav-group">
+            <p class="nav-label">系统</p>
+            <nav class="nav">
+              <a class="nav-item" href="./components.html">
+                <svg viewBox="0 0 20 20" aria-hidden="true">
+                  <rect x="3" y="3" width="5.5" height="5.5" rx="1"></rect>
+                  <rect x="11.5" y="3" width="5.5" height="5.5" rx="1"></rect>
+                  <rect x="3" y="11.5" width="5.5" height="5.5" rx="1"></rect>
+                  <circle cx="14.3" cy="14.3" r="2.8"></circle>
+                </svg>
+                <span>界面基线</span>
+              </a>
+              <a class="nav-item" href="./workbench.html#settings">
+                <svg viewBox="0 0 20 20" aria-hidden="true">
+                  <path d="M3 5h3M10 5h7M3 10h7M14 10h3M3 15h5M12 15h5"></path>
+                  <circle cx="8" cy="5" r="1.8"></circle>
+                  <circle cx="12" cy="10" r="1.8"></circle>
+                  <circle cx="10" cy="15" r="1.8"></circle>
+                </svg>
+                <span>设置</span>
+              </a>
+            </nav>
+          </div>
+
+          <div class="sidebar-spacer"></div>
+          <div class="sidebar-foot">
+            <strong>3 个插件已启用</strong>
+            <span>12 个工具来自本机</span>
+            <span>没有待授权项目</span>
+          </div>
+        </aside>
+
+        <main class="workspace-sheet">
+          <div class="sheet-scroll">
+            <header class="page-head">
+              <div class="page-heading">
+                <h1 class="page-title">插件</h1>
+                <p class="page-subtitle">管理插件、查看它们提供的工具，并确认每个工具会访问什么。</p>
+              </div>
+              <div class="page-actions">
+                <button class="button" type="button">
+                  <svg viewBox="0 0 16 16" aria-hidden="true">
+                    <path d="M8 3v10M3 8h10"></path>
+                  </svg>
+                  安装本地插件
+                </button>
+                <button class="button primary" type="button">
+                  浏览插件市场
+                  <svg viewBox="0 0 16 16" aria-hidden="true">
+                    <path d="M3 8h9M8.5 4.5 12 8l-3.5 3.5"></path>
+                  </svg>
+                </button>
+              </div>
+            </header>
+
+            <div class="tabs" role="tablist" aria-label="插件状态">
+              <button class="tab active" type="button" role="tab" aria-selected="true">
+                已安装<span class="tab-count">3</span>
+              </button>
+              <button class="tab" type="button" role="tab" aria-selected="false">
+                待授权<span class="tab-count">0</span>
+              </button>
+              <button class="tab" type="button" role="tab" aria-selected="false">开发中</button>
+            </div>
+
+            <section class="plugins-layout" aria-label="插件列表与详情">
+              <div class="list-panel">
+                <div class="list-toolbar">
+                  <label class="search-field">
+                    <svg viewBox="0 0 20 20" aria-hidden="true">
+                      <circle cx="8.5" cy="8.5" r="5"></circle>
+                      <path d="m12.2 12.2 4.3 4.3"></path>
+                    </svg>
+                    <span class="sr-only">搜索插件</span>
+                    <input type="search" placeholder="搜索插件或来源" />
+                  </label>
+                  <button class="button small icon-only" type="button" aria-label="筛选插件">
+                    <svg viewBox="0 0 16 16" aria-hidden="true">
+                      <path d="M3 5h10M5.5 8h5M7 11h2"></path>
+                    </svg>
+                  </button>
+                </div>
+
+                <button class="plugin-row active" type="button" aria-current="true">
+                  <span class="plugin-mark" aria-hidden="true">
+                    <svg viewBox="0 0 20 20">
+                      <rect x="3" y="3" width="5" height="5" rx="1"></rect>
+                      <rect x="12" y="3" width="5" height="5" rx="1"></rect>
+                      <rect x="3" y="12" width="5" height="5" rx="1"></rect>
+                      <path d="M12 12h2v2h2v2h-2v2h-2v-2h-2v-2h2z"></path>
+                    </svg>
+                  </span>
+                  <span class="plugin-copy">
+                    <span class="plugin-name">
+                      <span>二维码</span>
+                      <span class="plugin-version">v1.0.0</span>
+                    </span>
+                    <span class="plugin-detail-line"
+                      >离线生成、识别与导出 · 1 个工具 · 最后更新 10 月 28 日</span
+                    >
+                  </span>
+                  <span class="plugin-state">
+                    <span class="status ready">已启用</span>
+                    <span class="plugin-count">1 / 1 工具</span>
+                  </span>
+                </button>
+
+                <button class="plugin-row" type="button">
+                  <span class="plugin-mark" aria-hidden="true">
+                    <svg viewBox="0 0 20 20">
+                      <path d="M5.2 4.2h8.5a1.5 1.5 0 0 1 1.5 1.5v8.5H6.7a1.5 1.5 0 0 1-1.5-1.5z"></path>
+                      <path d="M8 7.5 5.8 9.7 8 12M11.2 7.5l2.2 2.2-2.2 2.2"></path>
+                    </svg>
+                  </span>
+                  <span class="plugin-copy">
+                    <span class="plugin-name">
+                      <span>JSON 格式化</span>
+                      <span class="plugin-version">v0.4.2</span>
+                    </span>
+                    <span class="plugin-detail-line"
+                      >格式、比较与浏览 JSON / YAML / XML · 2 个工具 · 最后更新 10 月 27 日</span
+                    >
+                  </span>
+                  <span class="plugin-state">
+                    <span class="status ready">已启用</span>
+                    <span class="plugin-count">2 / 2 工具</span>
+                  </span>
+                </button>
+
+                <button class="plugin-row" type="button">
+                  <span class="plugin-mark" aria-hidden="true">
+                    <svg viewBox="0 0 20 20">
+                      <path d="M4 4.5h12v11H4z"></path>
+                      <path d="M4 7.2h12M7.2 4.5v11"></path>
+                    </svg>
+                  </span>
+                  <span class="plugin-copy">
+                    <span class="plugin-name">
+                      <span>便签</span>
+                      <span class="plugin-version">v0.1.0</span>
+                    </span>
+                    <span class="plugin-detail-line"
+                      >快速记录并保存在本机 · 1 个工具 · 最后更新 10 月 24 日</span
+                    >
+                  </span>
+                  <span class="plugin-state">
+                    <span class="status ready">已启用</span>
+                    <span class="plugin-count">1 / 1 工具</span>
+                  </span>
+                </button>
+              </div>
+
+              <aside class="inspector" aria-labelledby="plugin-detail-title">
+                <header class="inspector-head">
+                  <span class="plugin-mark" aria-hidden="true">
+                    <svg viewBox="0 0 20 20">
+                      <rect x="3" y="3" width="5" height="5" rx="1"></rect>
+                      <rect x="12" y="3" width="5" height="5" rx="1"></rect>
+                      <rect x="3" y="12" width="5" height="5" rx="1"></rect>
+                      <path d="M12 12h2v2h2v2h-2v2h-2v-2h-2v-2h2z"></path>
+                    </svg>
+                  </span>
+                  <div class="inspector-copy">
+                    <h2 class="inspector-title" id="plugin-detail-title">二维码</h2>
+                    <p class="inspector-sub">Kitova · v1.0.0 · 本地模块</p>
+                  </div>
+                  <span class="status ready">已启用</span>
+                </header>
+
+                <div class="inspector-body">
+                  <div class="meta-grid">
+                    <div class="meta-block">
+                      <div class="meta-label">安装位置</div>
+                      <div class="meta-value">本机插件库</div>
+                    </div>
+                    <div class="meta-block">
+                      <div class="meta-label">运行方式</div>
+                      <div class="meta-value">独立工具窗</div>
+                    </div>
+                    <div class="meta-block">
+                      <div class="meta-label">最近更新</div>
+                      <div class="meta-value num">2026-10-28</div>
+                    </div>
+                    <div class="meta-block">
+                      <div class="meta-label">工具数量</div>
+                      <div class="meta-value num">1 个</div>
+                    </div>
+                  </div>
+
+                  <h3 class="block-title">提供的工具</h3>
+                  <div class="feature-list">
+                    <div class="feature-item">
+                      <span class="tool-icon" aria-hidden="true">
+                        <svg viewBox="0 0 20 20">
+                          <rect x="3" y="3" width="5" height="5"></rect>
+                          <rect x="12" y="3" width="5" height="5"></rect>
+                          <rect x="3" y="12" width="5" height="5"></rect>
+                          <path d="M12 12h2v2h2v2h-2v2h-2v-2h-2v-2h2z"></path>
+                        </svg>
+                      </span>
+                      <span class="feature-copy">
+                        <span class="feature-name">二维码</span>
+                        <span class="feature-desc">生成、识别、导出与历史记录</span>
+                      </span>
+                      <span class="status ready">可用</span>
+                    </div>
+                  </div>
+
+                  <h3 class="block-title spaced">访问范围</h3>
+                  <div class="permission-list">
+                    <div class="permission">调用本机二维码引擎</div>
+                    <div class="permission">读取和写入本机历史记录</div>
+                    <div class="permission">把导出的图片写入剪贴板</div>
+                  </div>
+                </div>
+
+                <footer class="inspector-foot">
+                  <button class="button" type="button">打开插件</button>
+                  <button class="button ghost" type="button">查看清单</button>
+                  <button class="button danger" type="button">停用</button>
+                </footer>
+              </aside>
+            </section>
+          </div>
+        </main>
+      </div>
+    </div>
+  </body>
+</html>

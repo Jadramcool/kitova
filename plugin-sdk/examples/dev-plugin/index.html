@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>开发示例</title>
+    <!-- Kitova 宿主注入的脚本（保留命名空间，勿复制进插件目录）：
+         · actions.js —— 动作通道（宿主打开/聚焦本窗口时通知要跑哪个功能） -->
+    <script src="/dev-demo/__kitova/actions.js"></script>
+    <style>
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      body {
+        font-family: "Segoe UI", "微软雅黑", sans-serif;
+        background: #f8fafc; color: #0f172a; padding: 18px;
+      }
+      h1 { font-size: 17px; margin-bottom: 4px; }
+      .sub { font-size: 12px; color: #64748b; margin-bottom: 14px; }
+      .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px; margin-bottom: 12px; }
+      .card h2 { font-size: 13px; color: #334155; margin-bottom: 8px; }
+      p { font-size: 12.5px; color: #475569; line-height: 1.7; }
+      code { font-family: Consolas, monospace; background: #f1f5f9; padding: 1px 5px; border-radius: 4px; }
+      pre { background: #0f172a; color: #7dd3fc; font-size: 12px; border-radius: 8px; padding: 10px; margin-top: 8px; white-space: pre-wrap; }
+      button {
+        font: inherit; font-size: 12px; padding: 4px 10px; border-radius: 6px;
+        border: 1px solid #cbd5e1; background: #fff; color: #334155; cursor: pointer;
+      }
+      button:hover { background: #eff6ff; border-color: #93c5fd; }
+    </style>
+  </head>
+  <body>
+    <!-- ============ 窗口模式：module / action / 独立打开 ============ -->
+    <div id="window-view" hidden>
+      <h1>🛠 开发示例</h1>
+      <div class="sub">
+        这个插件不在 appdata 里，而是直接从仓库的
+        <code>plugin-sdk/examples/dev-plugin/</code> 加载
+      </div>
+
+      <div class="card">
+        <h2>它演示了什么</h2>
+        <p>
+          设置 <code>KITOVA_PLUGIN_DIR</code> 后，宿主会把这个目录和已安装目录
+          <b>一起扫描</b>，所以你可以在仓库里直接开发、保存即生效，不必复制到 appdata。
+        </p>
+      </div>
+
+      <div class="card">
+        <h2>能力桥：身份由窗口 label 推导</h2>
+        <p>
+          插件窗口不走 iframe，直接用 <code>invoke</code> 调宿主能力桥命令；
+          宿主按窗口 label（<code>plugin-dev-demo</code>）判定身份，前端无法冒充。
+          下面按钮读的是插件 KV 里的计数（<code>storage_load</code>）。
+        </p>
+        <p style="margin-top: 8px">
+          <button id="read-cnt">读取插件 KV 计数</button>
+          <code id="wcnt" style="margin-left: 6px">–</code>
+        </p>
+      </div>
+
+      <div class="card">
+        <h2>动作通道：从工具箱点过来</h2>
+        <p>
+          在「工具箱」里点这个插件的 <b>「打个招呼」</b>，宿主会打开（或聚焦）
+          本窗口，并通过 <code>/dev-demo/__kitova/actions.js</code> 通知页面跑对应功能。
+          窗口本来开着时<b>不会重新加载</b>，页面状态不丢。
+        </p>
+        <pre id="action-log">尚未收到动作 —— 去工具箱点「打个招呼」试试</pre>
+      </div>
+
+      <div class="card">
+        <h2>它声明了两个功能</h2>
+        <p>
+          打开主面板的「工具箱」可以看到：<br />
+          👋 <b>打个招呼</b>（action）· 🪟 <b>开发示例完整界面</b>（module）
+        </p>
+      </div>
+
+      <div class="card">
+        <h2>环境自检</h2>
+        <pre id="env">检测中…</pre>
+      </div>
+    </div>
+
+    <script>
+      const tauri = window.__TAURI__;
+      const invoke = tauri ? tauri.core.invoke : null;
+
+      function fail(where, e) {
+        const msg = e && e.message ? e.message : String(e);
+        console.warn(`[dev-plugin] ${where}:`, msg);
+      }
+
+      document.getElementById("window-view").hidden = false;
+
+      // 动作通道：宿主在工具箱点「打个招呼」时，会打开（或聚焦）本窗口并通知这里。
+      // 注意此刻页面可能已经开着 —— 桥不会重新加载页面。
+      if (window.KitovaAction) {
+        window.KitovaAction.onRun(async (featureId) => {
+          if (featureId !== "ping") return;
+          try {
+            await invoke("notify", {
+              title: "开发示例",
+              body: "action 通道打通了：宿主把窗口叫起来，页面收到功能 ID 并跑了自己的逻辑",
+            });
+            document.getElementById("action-log").textContent =
+              `最近一次收到动作：${featureId}（已发通知）`;
+          } catch (e) {
+            fail("action:ping", e);
+          }
+        });
+      }
+
+      // module 功能入口：同一插件有多个 module 时，宿主会通过 feature 通道切换。
+      if (window.KitovaFeature) {
+        window.KitovaFeature.onOpen((featureId) => {
+          document.getElementById("action-log").textContent =
+            `最近一次打开功能：${featureId}（同一入口不重载页面）`;
+        });
+      }
+
+      document.getElementById("read-cnt").onclick = async () => {
+        if (!invoke) return;
+        try {
+          const data = (await invoke("storage_load")) || {};
+          document.getElementById("wcnt").textContent = String(data.count ?? 0);
+        } catch (e) {
+          console.warn("storage_load:", e);
+        }
+      };
+
+      const lines = [];
+      lines.push(tauri ? "✅ 宿主已注入 __TAURI__" : "❌ 未检测到 __TAURI__（请用宿主打开这个插件）");
+      lines.push("插件窗口 label 决定身份，前端无法伪造");
+      document.getElementById("env").textContent = lines.join("\n");
+    </script>
+  </body>
+</html>

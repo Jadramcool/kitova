@@ -1,0 +1,41 @@
+{
+  "$schema": "../../../schema/plugin.schema.json",
+  "id": "flutter-packager",
+  "name": "Flutter 调试工作台",
+  "version": "1.1.0",
+  "description": "面向 Flutter 工程的运行、调试、热重载、后台构建、测试、Git 与 Android / iOS / Windows 打包工作台",
+  "entry": "index.html",
+  "permissions": [
+    "native",
+    "storage",
+    "clipboard:write"
+  ],
+  "window": {
+    "width": 1360,
+    "height": 860,
+    "minWidth": 1080,
+    "minHeight": 720,
+    "decorations": false,
+    "chrome": "host",
+    "resizable": true
+  },
+  "native": {
+    "command": "native/flutter-sidecar.exe",
+    "args": []
+  },
+  "features": [
+    {
+      "id": "workspace",
+      "kind": "module",
+      "name": "Flutter 调试工作台",
+      "icon": "",
+      "description": "Flutter 项目、设备、DAP 会话、热重载、调试、构建任务、测试与打包",
+      "entry": "index.html",
+      "permissions": [
+        "native",
+        "storage",
+        "clipboard:write"
+      ]
+    }
+  ]
+}

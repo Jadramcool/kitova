@@ -1,0 +1,409 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Kitova UI v2 · 工作台</title>
+    <link rel="stylesheet" href="./assets/ui.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="titlebar">
+        <div class="brand" aria-label="Kitova">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24">
+              <path
+                d="M3.8 4.8h3.1l2.3 10.1 2.4-8.5h1.8l2.4 8.5 2.3-10.1h3.1L17.7 19h-3.2L12 10.9 9.5 19H6.3z"
+                fill="currentColor"
+              />
+            </svg>
+          </span>
+          <span class="brand-name">Kitova</span>
+          <span class="brand-scope">本地工具台</span>
+        </div>
+
+        <button class="global-find" type="button" aria-label="打开命令面板">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" aria-hidden="true">
+            <circle cx="8.5" cy="8.5" r="5.3"></circle>
+            <path d="m12.4 12.4 4 4"></path>
+          </svg>
+          <span>搜索工具、插件或快捷键</span>
+          <span class="key">Ctrl K</span>
+        </button>
+
+        <div class="titlebar-tools">
+          <span class="status-local">本机 · 12 个工具</span>
+          <button class="window-button" type="button" aria-label="最小化">
+            <svg viewBox="0 0 16 16"><path d="M3.5 8h9" /></svg>
+          </button>
+          <button class="window-button" type="button" aria-label="最大化">
+            <svg viewBox="0 0 16 16"><rect x="3.5" y="3.5" width="9" height="9" rx="1" /></svg>
+          </button>
+          <button class="window-button close" type="button" aria-label="关闭">
+            <svg viewBox="0 0 16 16"><path d="m4.4 4.4 7.2 7.2M11.6 4.4l-7.2 7.2" /></svg>
+          </button>
+        </div>
+      </header>
+
+      <div class="app-body">
+        <aside class="sidebar" aria-label="主导航">
+          <button class="scope-button" type="button">
+            <span class="scope-icon" aria-hidden="true">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor">
+                <rect x="2.7" y="4" width="14.6" height="10.5" rx="1.7"></rect>
+                <path d="M7 17h6M10 14.5V17"></path>
+              </svg>
+            </span>
+            <span class="scope-copy">
+              <span class="scope-title">这台电脑</span>
+              <span class="scope-meta">Windows · 离线可用</span>
+            </span>
+            <svg class="chevron" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="m4 6 4 4 4-4"></path>
+            </svg>
+          </button>
+
+          <div class="nav-group">
+            <p class="nav-label">工作区</p>
+            <nav class="nav">
+              <a class="nav-item active" href="./workbench.html" aria-current="page">
+                <svg viewBox="0 0 20 20" aria-hidden="true">
+                  <rect x="2.5" y="3" width="15" height="4" rx="1"></rect>
+                  <rect x="2.5" y="8.5" width="6.2" height="8.5" rx="1"></rect>
+                  <rect x="11.3" y="8.5" width="6.2" height="8.5" rx="1"></rect>
+                </svg>
+                <span>工作台</span>
+              </a>
+              <a class="nav-item" href="./workbench.html#tools">
+                <svg viewBox="0 0 20 20" aria-hidden="true">
+                  <path d="M3 6.5h6M13 6.5h4M3 13.5h3M10 13.5h7"></path>
+                  <circle cx="11" cy="6.5" r="2"></circle>
+                  <circle cx="8" cy="13.5" r="2"></circle>
+                </svg>
+                <span>工具库</span>
+                <span class="nav-count">12</span>
+              </a>
+              <a class="nav-item" href="./plugins.html">
+                <svg viewBox="0 0 20 20" aria-hidden="true">
+                  <path d="M7.3 3.2v2.1a2.2 2.2 0 1 0 5.4 0V3.2h2.5a1 1 0 0 1 1 1v3h-2.1a2.2 2.2 0 1 0 0 5.4h2.1v3.2a1 1 0 0 1-1 1h-3v-2.1a2.2 2.2 0 1 0-5.4 0v2.1h-3a1 1 0 0 1-1-1v-3h2.1a2.2 2.2 0 1 0 0-5.4H3.8v-3a1 1 0 0 1 1-1z"></path>
+                </svg>
+                <span>插件</span>
+                <span class="nav-count">3</span>
+              </a>
+              <a class="nav-item" href="./workbench.html#market">
+                <svg viewBox="0 0 20 20" aria-hidden="true">
+                  <path d="M3 6.2 10 3l7 3.2v7.6L10 17l-7-3.2z"></path>
+                  <path d="m3 6.2 7 3.2 7-3.2M10 9.4V17"></path>
+                </svg>
+                <span>插件市场</span>
+              </a>
+            </nav>
+          </div>
+
+          <div class="nav-group">
+            <p class="nav-label">系统</p>
+            <nav class="nav">
+              <a class="nav-item" href="./components.html">
+                <svg viewBox="0 0 20 20" aria-hidden="true">
+                  <rect x="3" y="3" width="5.5" height="5.5" rx="1"></rect>
+                  <rect x="11.5" y="3" width="5.5" height="5.5" rx="1"></rect>
+                  <rect x="3" y="11.5" width="5.5" height="5.5" rx="1"></rect>
+                  <circle cx="14.3" cy="14.3" r="2.8"></circle>
+                </svg>
+                <span>界面基线</span>
+              </a>
+              <a class="nav-item" href="./workbench.html#settings">
+                <svg viewBox="0 0 20 20" aria-hidden="true">
+                  <path d="M3 5h3M10 5h7M3 10h7M14 10h3M3 15h5M12 15h5"></path>
+                  <circle cx="8" cy="5" r="1.8"></circle>
+                  <circle cx="12" cy="10" r="1.8"></circle>
+                  <circle cx="10" cy="15" r="1.8"></circle>
+                </svg>
+                <span>设置</span>
+              </a>
+            </nav>
+          </div>
+
+          <div class="sidebar-spacer"></div>
+          <div class="sidebar-foot">
+            <strong>随叫随到</strong>
+            <span>全局命令入口</span>
+            <span class="key-row"><span class="key">Ctrl</span><span class="key">K</span></span>
+          </div>
+        </aside>
+
+        <main class="workspace-sheet">
+          <div class="sheet-scroll">
+            <header class="page-head">
+              <div class="page-heading">
+                <h1 class="page-title">工作台</h1>
+                <p class="page-subtitle">12 个工具已就绪，全部在本机运行。按 Ctrl K 直接搜索或执行。</p>
+              </div>
+              <div class="page-actions">
+                <button class="button" type="button">
+                  <svg viewBox="0 0 16 16" aria-hidden="true">
+                    <path d="M8 3v10M3 8h10"></path>
+                  </svg>
+                  添加工具
+                </button>
+                <button class="button primary" type="button">
+                  打开命令面板
+                  <svg viewBox="0 0 16 16" aria-hidden="true">
+                    <path d="M3 8h9M8.5 4.5 12 8l-3.5 3.5"></path>
+                  </svg>
+                </button>
+              </div>
+            </header>
+
+            <section class="workbench-top" aria-label="快速启动">
+              <div class="panel launch-panel">
+                <h2 class="panel-title">立即运行</h2>
+                <div class="command-box">
+                  <svg viewBox="0 0 20 20" aria-hidden="true">
+                    <circle cx="8.5" cy="8.5" r="5"></circle>
+                    <path d="m12.2 12.2 4.3 4.3"></path>
+                  </svg>
+                  <input
+                    type="search"
+                    aria-label="搜索工具"
+                    placeholder="输入工具名，回车运行…"
+                  />
+                  <span class="key">Enter</span>
+                  <button class="button primary small" type="button">运行</button>
+                </div>
+
+                <div class="quick-tools">
+                  <button class="quick-tool" type="button">
+                    <span class="tool-icon" aria-hidden="true">
+                      <svg viewBox="0 0 20 20">
+                        <path d="M10 3v14M5.5 7.5 10 3l4.5 4.5"></path>
+                      </svg>
+                    </span>
+                    <span class="quick-copy">
+                      <span class="quick-name">置顶窗口</span>
+                      <span class="quick-desc">让最近使用的窗口保持最前</span>
+                    </span>
+                    <span class="key">C A K</span>
+                  </button>
+                  <button class="quick-tool" type="button">
+                    <span class="tool-icon" aria-hidden="true">
+                      <svg viewBox="0 0 20 20">
+                        <rect x="5" y="3" width="10" height="14" rx="2"></rect>
+                        <path d="M7.5 6.5h5M7.5 9.5h5M7.5 12.5h3"></path>
+                      </svg>
+                    </span>
+                    <span class="quick-copy">
+                      <span class="quick-name">剪贴板历史</span>
+                      <span class="quick-desc">找回刚刚复制过的内容</span>
+                    </span>
+                    <span class="key">C ⇧ V</span>
+                  </button>
+                  <button class="quick-tool" type="button">
+                    <span class="tool-icon" aria-hidden="true">
+                      <svg viewBox="0 0 20 20">
+                        <path d="m6.5 6-3 4 3 4M13.5 6l3 4-3 4M11.5 4l-3 12"></path>
+                      </svg>
+                    </span>
+                    <span class="quick-copy">
+                      <span class="quick-name">脚本运行</span>
+                      <span class="quick-desc">保留命令输出，方便再次执行</span>
+                    </span>
+                    <span class="key">C ⇧ J</span>
+                  </button>
+                  <button class="quick-tool" type="button">
+                    <span class="tool-icon" aria-hidden="true">
+                      <svg viewBox="0 0 20 20">
+                        <rect x="3" y="3" width="5" height="5"></rect>
+                        <rect x="12" y="3" width="5" height="5"></rect>
+                        <rect x="3" y="12" width="5" height="5"></rect>
+                        <path d="M12 12h2v2h2v2h-2v2h-2v-2h-2v-2h2z"></path>
+                      </svg>
+                    </span>
+                    <span class="quick-copy">
+                      <span class="quick-name">二维码</span>
+                      <span class="quick-desc">生成、识别与导出，全程离线</span>
+                    </span>
+                    <span class="key">打开</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="panel">
+                <div class="panel-head">
+                  <h2 class="panel-title">最近使用</h2>
+                  <span class="panel-meta">本机</span>
+                </div>
+                <div class="recent-list">
+                  <div class="recent-item">
+                    <span class="tool-icon" aria-hidden="true">
+                      <svg viewBox="0 0 20 20">
+                        <path d="M10 3v14M5.5 7.5 10 3l4.5 4.5"></path>
+                      </svg>
+                    </span>
+                    <div class="recent-main">
+                      <div class="recent-name">置顶窗口</div>
+                      <div class="recent-detail">Visual Studio Code · 已置顶</div>
+                    </div>
+                    <time class="recent-time">2 分钟前</time>
+                  </div>
+                  <div class="recent-item">
+                    <span class="tool-icon" aria-hidden="true">
+                      <svg viewBox="0 0 20 20">
+                        <rect x="5" y="3" width="10" height="14" rx="2"></rect>
+                        <path d="M7.5 7h5M7.5 10h5M7.5 13h3"></path>
+                      </svg>
+                    </span>
+                    <div class="recent-main">
+                      <div class="recent-name">剪贴板历史</div>
+                      <div class="recent-detail">已复制：package.json</div>
+                    </div>
+                    <time class="recent-time">18 分钟前</time>
+                  </div>
+                  <div class="recent-item">
+                    <span class="tool-icon" aria-hidden="true">
+                      <svg viewBox="0 0 20 20">
+                        <rect x="3" y="3" width="5" height="5"></rect>
+                        <rect x="12" y="3" width="5" height="5"></rect>
+                        <rect x="3" y="12" width="5" height="5"></rect>
+                        <path d="M12 12h2v2h2v2h-2v2h-2v-2h-2v-2h2z"></path>
+                      </svg>
+                    </span>
+                    <div class="recent-main">
+                      <div class="recent-name">二维码</div>
+                      <div class="recent-detail">已保存 qr-kitova.png</div>
+                    </div>
+                    <time class="recent-time">昨天</time>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <section id="tools" aria-labelledby="all-tools-title">
+              <div class="section-head">
+                <div>
+                  <h2 class="section-title" id="all-tools-title">所有工具</h2>
+                  <span class="section-sub">按来源与类型排列</span>
+                </div>
+                <div class="section-actions" aria-label="工具筛选">
+                  <button class="filter-chip active" type="button">全部 12</button>
+                  <button class="filter-chip" type="button">动作 7</button>
+                  <button class="filter-chip" type="button">组件 5</button>
+                  <button class="button small icon-only" type="button" aria-label="更多筛选">
+                    <svg viewBox="0 0 16 16" aria-hidden="true">
+                      <path d="M3 5h10M5.5 8h5M7 11h2"></path>
+                    </svg>
+                  </button>
+                </div>
+              </div>
+
+              <div class="tool-ledger">
+                <div class="ledger-head" aria-hidden="true">
+                  <span>工具</span>
+                  <span>类型</span>
+                  <span>来源</span>
+                  <span>快捷键</span>
+                  <span></span>
+                </div>
+
+                <div class="ledger-row">
+                  <div class="tool-cell">
+                    <span class="tool-icon" aria-hidden="true">
+                      <svg viewBox="0 0 20 20">
+                        <path d="M10 3v14M5.5 7.5 10 3l4.5 4.5"></path>
+                      </svg>
+                    </span>
+                    <div class="tool-copy">
+                      <div class="tool-name">置顶窗口</div>
+                      <div class="tool-desc">把当前窗口保持在其他窗口上方</div>
+                    </div>
+                  </div>
+                  <span class="ledger-cell">动作</span>
+                  <span class="ledger-cell">系统工具</span>
+                  <span class="ledger-cell mono">Ctrl+Alt+K</span>
+                  <button class="button small row-action" type="button">运行</button>
+                </div>
+
+                <div class="ledger-row">
+                  <div class="tool-cell">
+                    <span class="tool-icon" aria-hidden="true">
+                      <svg viewBox="0 0 20 20">
+                        <path d="M6.5 6 3 10l3.5 4M13.5 6 17 10l-3.5 4M11.5 4l-3 12"></path>
+                      </svg>
+                    </span>
+                    <div class="tool-copy">
+                      <div class="tool-name">脚本运行</div>
+                      <div class="tool-desc">运行常用命令并保留最近一次输出</div>
+                    </div>
+                  </div>
+                  <span class="ledger-cell">组件</span>
+                  <span class="ledger-cell">系统工具</span>
+                  <span class="ledger-cell mono">Ctrl+Shift+J</span>
+                  <button class="button small row-action" type="button">打开</button>
+                </div>
+
+                <div class="ledger-row">
+                  <div class="tool-cell">
+                    <span class="tool-icon" aria-hidden="true">
+                      <svg viewBox="0 0 20 20">
+                        <rect x="5" y="3" width="10" height="14" rx="2"></rect>
+                        <path d="M7.5 7h5M7.5 10h5M7.5 13h3"></path>
+                      </svg>
+                    </span>
+                    <div class="tool-copy">
+                      <div class="tool-name">剪贴板历史</div>
+                      <div class="tool-desc">搜索、固定并恢复最近复制的内容</div>
+                    </div>
+                  </div>
+                  <span class="ledger-cell">组件</span>
+                  <span class="ledger-cell">系统工具</span>
+                  <span class="ledger-cell mono">Ctrl+Shift+V</span>
+                  <button class="button small row-action" type="button">打开</button>
+                </div>
+
+                <div class="ledger-row">
+                  <div class="tool-cell">
+                    <span class="tool-icon" aria-hidden="true">
+                      <svg viewBox="0 0 20 20">
+                        <rect x="3" y="3" width="5" height="5"></rect>
+                        <rect x="12" y="3" width="5" height="5"></rect>
+                        <rect x="3" y="12" width="5" height="5"></rect>
+                        <path d="M12 12h2v2h2v2h-2v2h-2v-2h-2v-2h2z"></path>
+                      </svg>
+                    </span>
+                    <div class="tool-copy">
+                      <div class="tool-name">二维码</div>
+                      <div class="tool-desc">离线生成、识别二维码并导出 PNG / SVG</div>
+                    </div>
+                  </div>
+                  <span class="ledger-cell">模块</span>
+                  <span class="ledger-cell">Kitova</span>
+                  <span class="ledger-cell">未设置</span>
+                  <button class="button small row-action accent-outline" type="button">打开</button>
+                </div>
+
+                <div class="ledger-row">
+                  <div class="tool-cell">
+                    <span class="tool-icon" aria-hidden="true">
+                      <svg viewBox="0 0 20 20">
+                        <path d="M10 3.2a2.8 2.8 0 0 1 2.8 2.8v4.2H7.2V6A2.8 2.8 0 0 1 10 3.2Z"></path>
+                        <path d="M5 10.2h10v5.2a1.4 1.4 0 0 1-1.4 1.4H6.4A1.4 1.4 0 0 1 5 15.4z"></path>
+                      </svg>
+                    </span>
+                    <div class="tool-copy">
+                      <div class="tool-name">密码生成器</div>
+                      <div class="tool-desc">按规则生成随机密码，不写入磁盘</div>
+                    </div>
+                  </div>
+                  <span class="ledger-cell">动作</span>
+                  <span class="ledger-cell">Kitova</span>
+                  <span class="ledger-cell">未设置</span>
+                  <button class="button small row-action" type="button">运行</button>
+                </div>
+              </div>
+            </section>
+          </div>
+        </main>
+      </div>
+    </div>
+  </body>
+</html>

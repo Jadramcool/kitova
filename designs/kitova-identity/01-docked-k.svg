@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="Docked K">
+  <g fill="none" stroke="currentColor" stroke-width="13" stroke-linecap="round">
+    <path d="M29 18v64"/>
+    <path d="M44 50 70 24"/>
+    <path d="M44 50 70 76"/>
+  </g>
+  <circle cx="44" cy="50" r="5" fill="var(--logo-accent, #65D2E4)"/>
+</svg>

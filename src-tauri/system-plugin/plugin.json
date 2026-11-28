@@ -1,0 +1,77 @@
+{
+  "id": "system",
+  "name": "系统工具",
+  "version": "0.7.0",
+  "apiVersion": 1,
+  "system": true,
+  "description": "宿主自带的系统能力：窗口置顶 / 隐藏 / 唤回、剪贴板历史、脚本运行、速记、计时器、系统信息。免授权、随应用分发。",
+  "entry": "index.html",
+  "permissions": ["clipboard:read"],
+  "features": [
+    {
+      "id": "pin-window",
+      "kind": "action",
+      "name": "置顶窗口",
+      "icon": "\ue840",
+      "description": "把最近用过的外部窗口置顶 / 取消置顶",
+      "host": true
+    },
+    {
+      "id": "hide-window",
+      "kind": "action",
+      "name": "隐藏窗口",
+      "icon": "\ued1a",
+      "description": "隐藏最近用过的外部窗口",
+      "host": true
+    },
+    {
+      "id": "restore-window",
+      "kind": "action",
+      "name": "唤回窗口",
+      "icon": "\ue72b",
+      "description": "唤出最近隐藏的窗口",
+      "host": true
+    },
+    {
+      "id": "clipboard-history",
+      "kind": "widget",
+      "name": "剪贴板历史",
+      "icon": "\ue77f",
+      "description": "最近复制过的内容",
+      "host": true,
+      "permissions": ["clipboard:read"]
+    },
+    {
+      "id": "script-runner",
+      "kind": "module",
+      "name": "脚本运行",
+      "icon": "\ue756",
+      "description": "运行 Python、Node.js 与 PowerShell 脚本并查看输出",
+      "host": true
+    },
+    {
+      "id": "quick-note",
+      "kind": "module",
+      "name": "速记",
+      "icon": "\ue70b",
+      "description": "全局热键唤起的便签，支持文字、贴图与语音输入",
+      "host": true
+    },
+    {
+      "id": "timer",
+      "kind": "module",
+      "name": "计时器",
+      "icon": "\ue916",
+      "description": "番茄钟、倒计时与秒表，到点发送 Windows 通知",
+      "host": true
+    },
+    {
+      "id": "sysinfo",
+      "kind": "module",
+      "name": "系统信息",
+      "icon": "\uea80",
+      "description": "实时查看 CPU、内存、显卡、网络与磁盘状态",
+      "host": true
+    }
+  ]
+}

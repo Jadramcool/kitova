@@ -1,0 +1,77 @@
+{
+  "$schema": "../../../schema/plugin.schema.json",
+  "id": "text-kit",
+  "name": "文本工具",
+  "version": "1.0.0",
+  "description": "本地文本编码、解析、生成与命名转换工具集",
+  "entry": "index.html",
+  "permissions": ["clipboard:write"],
+  "window": {
+    "width": 1040,
+    "height": 720,
+    "minWidth": 800,
+    "minHeight": 560,
+    "decorations": false,
+    "chrome": "host",
+    "resizable": true
+  },
+  "features": [
+    {
+      "id": "workspace",
+      "kind": "module",
+      "name": "文本工具",
+      "icon": "\ue943",
+      "description": "编码、解析、生成与命名转换",
+      "entry": "index.html",
+      "permissions": ["clipboard:write"]
+    },
+    {
+      "id": "base64-decode",
+      "kind": "action",
+      "name": "Base64 解码",
+      "icon": "\ue943",
+      "description": "打开 Base64 解码功能",
+      "permissions": ["clipboard:write"]
+    },
+    {
+      "id": "url-decode",
+      "kind": "action",
+      "name": "URL 解码",
+      "icon": "\ue943",
+      "description": "打开 URL 解码功能",
+      "permissions": ["clipboard:write"]
+    },
+    {
+      "id": "jwt-decode",
+      "kind": "action",
+      "name": "JWT 解析",
+      "icon": "\ue943",
+      "description": "打开 JWT 解析功能（不校验签名）",
+      "permissions": ["clipboard:write"]
+    },
+    {
+      "id": "timestamp-to-date",
+      "kind": "action",
+      "name": "时间戳转日期",
+      "icon": "\ue943",
+      "description": "打开时间戳转日期功能",
+      "permissions": ["clipboard:write"]
+    },
+    {
+      "id": "generate-uuid",
+      "kind": "action",
+      "name": "生成 UUID",
+      "icon": "\ue943",
+      "description": "生成 UUID v4 并复制到剪贴板",
+      "permissions": ["clipboard:write"]
+    },
+    {
+      "id": "sha256",
+      "kind": "action",
+      "name": "SHA-256",
+      "icon": "\ue943",
+      "description": "打开 SHA-256 摘要功能",
+      "permissions": ["clipboard:write"]
+    }
+  ]
+}

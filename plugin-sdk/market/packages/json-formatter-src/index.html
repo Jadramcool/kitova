@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>JSON 工具</title>
+  <link rel="stylesheet" href="css/app.css" />
+  <script>
+    document.documentElement.dataset.theme = matchMedia("(prefers-color-scheme: dark)").matches
+      ? "dark"
+      : "light";
+  </script>
+</head>
+<body>
+  <div class="app-shell">
+  <main class="app-main">
+    <section class="view" id="view-edit">
+      <div class="edit-toolbar">
+        <button class="btn primary" id="btnFormat" type="button" title="格式化所有空白（Ctrl+Enter）">
+          <span class="btn-ico" aria-hidden="true">&#xe943;</span>格式化
+        </button>
+        <button class="btn ghost" id="btnMinify" type="button" title="压缩成一行">压缩</button>
+        <button class="btn ghost" id="btnCopy" type="button" title="选中节点时复制该节点，否则复制全文">
+          <span class="btn-ico" aria-hidden="true">&#xe8c8;</span>复制
+        </button>
+        <div class="menu-wrap">
+          <button
+            class="btn ghost"
+            id="btnExport"
+            type="button"
+            aria-haspopup="menu"
+            aria-expanded="false"
+          >
+            导出<span class="chevron" aria-hidden="true">&#xe70d;</span>
+          </button>
+          <div class="menu" id="exportMenu" hidden>
+            <div class="menu-title">下载文件</div>
+            <button data-export="json">JSON（美化）</button>
+            <button data-export="min">JSON（压缩）</button>
+            <button data-export="csv">CSV</button>
+            <button data-export="xml">XML</button>
+            <button data-export="yaml">YAML</button>
+            <button data-export="txt">纯文本</button>
+            <div class="menu-title">复制到剪贴板</div>
+            <button data-copy="json">复制为 JSON（美化）</button>
+            <button data-copy="min">复制为 JSON（压缩）</button>
+            <button data-copy="xml">复制为 XML</button>
+            <button data-copy="yaml">复制为 YAML</button>
+            <button data-copy="csv">复制为 CSV</button>
+            <button data-copy="escape">复制为转义字符串</button>
+          </div>
+        </div>
+        <div class="menu-wrap">
+          <button
+            class="btn ghost"
+            id="btnMore"
+            type="button"
+            aria-haspopup="menu"
+            aria-expanded="false"
+          >
+            更多<span class="chevron" aria-hidden="true">&#xe70d;</span>
+          </button>
+          <div class="menu" id="moreMenu" hidden>
+            <div class="menu-title">编辑</div>
+            <button id="btnSample" data-act="sample">示例数据</button>
+            <button id="btnValidate" data-act="validate">校验</button>
+            <button id="btnPaste" data-act="paste">粘贴</button>
+            <button id="btnEscape" data-act="escape">转义</button>
+            <button id="btnUnescape" data-act="unescape">去转义</button>
+            <button id="btnClear" data-act="clear">清空</button>
+            <div class="menu-title">从文件或其它格式导入</div>
+            <button data-act="open-file">打开本地文件…</button>
+            <button data-act="import-xml">XML → JSON</button>
+            <button data-act="import-yaml">YAML → JSON</button>
+            <button data-act="import-csv">CSV → JSON</button>
+            <div class="menu-title">从树中取值</div>
+            <button data-act="copy-value">复制所选值</button>
+            <button data-act="copy-path">复制所选路径</button>
+            <div class="menu-title">存储</div>
+            <button id="btnHistory" data-act="history">快照…</button>
+            <button data-act="snapshot">记录当前快照</button>
+            <div class="menu-title">帮助</div>
+            <button data-act="help">快捷键与关于…</button>
+          </div>
+        </div>
+        <span class="toolbar-spacer"></span>
+        <span class="byte-pill"><span>大小</span><b id="byteInfo">0 B</b></span>
+        <span class="sb-right">
+          <select class="sel" id="selIndent" title="缩进">
+            <option value="2">2 空格</option>
+            <option value="4">4 空格</option>
+            <option value="tab">Tab</option>
+          </select>
+          <label class="chk"><input type="checkbox" id="chkSort" /> 排序键</label>
+          <span class="zoom" title="拖动调节字号，双击恢复自动">
+            <span class="zoom-mark">A</span>
+            <input type="range" id="rngFont" min="11" max="22" step="1" aria-label="字号" />
+            <span class="zoom-mark zoom-big">A</span>
+            <span class="zoom-val" id="fontVal">14</span>
+          </span>
+        </span>
+      </div>
+
+      <div class="panes" id="split">
+        <div class="pane pane-src" id="paneSrc">
+          <div class="pane-head">
+            <span class="pane-eyebrow">源数据</span>
+            <span class="pane-note">JSON / JSONC / 文本</span>
+            <span class="pane-spacer"></span>
+            <label class="chk"><input type="checkbox" id="chkLineNo" checked /> 行号</label>
+          </div>
+          <div class="src-wrap">
+            <pre class="gutter" id="lineNo" aria-hidden="true">1</pre>
+            <textarea
+              id="input"
+              spellcheck="false"
+              aria-label="JSON 源数据"
+              placeholder="粘贴 JSON、XML、YAML 或 CSV 数据…"
+            ></textarea>
+            <div class="editor-empty" aria-hidden="true">
+              <span class="editor-empty-ico">&#xe8a5;</span>
+              <strong>从一个有效文档开始</strong>
+              <span>在左侧粘贴内容，或从「更多」打开本地文件。</span>
+              <span class="editor-hint">
+                <span class="kbd">Ctrl</span><span class="kbd">Enter</span> 格式化
+              </span>
+            </div>
+          </div>
+        </div>
+        <div class="splitter" id="splitter" title="拖动调整左右宽度"></div>
+        <div class="pane pane-tree">
+          <div class="pane-head tree-head">
+            <span class="pane-eyebrow">结构</span>
+            <label class="tree-search" for="treeSearch">
+              <span aria-hidden="true">&#xe721;</span>
+              <input
+                id="treeSearch"
+                placeholder="搜索键或值"
+                aria-label="搜索键或值"
+                autocomplete="off"
+                spellcheck="false"
+              />
+            </label>
+            <select class="sel" id="selLevel" title="折叠到第几层">
+              <option value="0">全部展开</option>
+              <option value="1">1 层</option>
+              <option value="2">2 层</option>
+              <option value="3">3 层</option>
+              <option value="4">4 层</option>
+              <option value="6">6 层</option>
+            </select>
+            <label class="chk" title="格式化为 \\uXXXX 形式">
+              <input type="checkbox" id="chkEscape" /> 保留转义
+            </label>
+            <span class="pane-actions">
+              <button class="tool-action" id="btnExpand" type="button" title="展开所有节点">
+                展开
+              </button>
+              <button class="tool-action" id="btnCollapse" type="button" title="折叠所有节点">
+                折叠
+              </button>
+            </span>
+          </div>
+          <div class="scroll mono tree-scroll" id="treeBox">
+            <div class="tree-empty">
+              <span class="tree-empty-ico" aria-hidden="true">&#xe8a5;</span>
+              <strong>树形结果会显示在这里</strong>
+              <span>输入有效 JSON 后，可逐层展开、搜索并复制任意节点。</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </section>
+
+    <section class="view" id="view-diff" hidden>
+      <div class="diff-inputs">
+        <div class="diff-side">
+          <div class="side-head">
+            <span class="pane-eyebrow">左侧版本</span>
+            <button class="mini" type="button" data-fill="a">使用编辑内容</button>
+          </div>
+          <textarea id="diffA" spellcheck="false" placeholder="粘贴左侧 JSON 或文本…"></textarea>
+        </div>
+        <div class="diff-side">
+          <div class="side-head">
+            <span class="pane-eyebrow">右侧版本</span>
+            <button class="mini" type="button" data-fill="b">使用编辑内容</button>
+          </div>
+          <textarea id="diffB" spellcheck="false" placeholder="粘贴右侧 JSON 或文本…"></textarea>
+        </div>
+      </div>
+      <div class="diff-toolbar">
+        <button class="btn primary" id="btnDiffJson" type="button">比对结构</button>
+        <button class="btn ghost" id="btnDiffText" type="button">比对文本</button>
+        <button class="btn ghost" id="btnSwap" type="button">交换左右</button>
+        <span class="toolbar-spacer"></span>
+        <span class="hint" id="diffHint">Ctrl+Enter 比对</span>
+      </div>
+      <div class="diff-result">
+        <div class="result-head">
+          <span class="pane-eyebrow">差异结果</span>
+          <span class="result-note">结构比对按路径列出新增、删除与修改</span>
+        </div>
+        <div class="scroll mono diff-box" id="diffBox">
+          <div class="empty">选择比对方式后，差异会显示在这里</div>
+        </div>
+      </div>
+    </section>
+  </main>
+  </div>
+
+  <div
+    class="dialog"
+    id="historyDialog"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="historyDialogTitle"
+    hidden
+  >
+    <div class="dialog-body">
+      <div class="dialog-head">
+        <div>
+          <span class="dialog-title" id="historyDialogTitle">快照</span>
+          <span class="dialog-note">保存在本机，最多 20 条</span>
+        </div>
+        <button class="icon-btn" id="btnCloseHistory" type="button" aria-label="关闭">
+          <span aria-hidden="true">&#xe8bb;</span>
+        </button>
+      </div>
+      <div class="dialog-toolbar">
+        <button class="btn primary" id="btnSnapshot" type="button">记录当前快照</button>
+        <label class="chk"><input type="checkbox" id="chkAuto" checked /> 自动保存草稿</label>
+        <span class="toolbar-spacer"></span>
+        <button class="btn ghost danger-ghost" id="btnWipe" type="button">清空存储</button>
+      </div>
+      <div class="scroll list" id="snapList"></div>
+    </div>
+  </div>
+
+  <div class="menu ctx-menu" id="ctxMenu" hidden></div>
+
+  <input type="file" id="fileOpen" accept=".json,.txt,.jsonc,.log,.csv,.yaml,.yml,.xml" hidden />
+
+  <div
+    class="dialog"
+    id="helpDialog"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="helpDialogTitle"
+    hidden
+  >
+    <div class="dialog-body dialog-body-narrow">
+      <div class="dialog-head">
+        <div>
+          <span class="dialog-title" id="helpDialogTitle">快捷键与关于</span>
+          <span class="dialog-note">全部处理都在本机完成</span>
+        </div>
+        <button class="icon-btn" id="btnCloseHelp" type="button" aria-label="关闭">
+          <span aria-hidden="true">&#xe8bb;</span>
+        </button>
+      </div>
+      <div class="scroll help" id="helpBody"></div>
+    </div>
+  </div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

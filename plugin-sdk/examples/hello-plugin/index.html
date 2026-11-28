@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>Hello 插件</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: "Segoe UI", "微软雅黑", sans-serif; background: #f8fafc; padding: 18px; color: #0f172a; }
+    h1 { font-size: 17px; margin-bottom: 4px; }
+    .sub { font-size: 12px; color: #64748b; margin-bottom: 16px; }
+    .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px; margin-bottom: 12px; }
+    .card h2 { font-size: 13px; color: #334155; margin-bottom: 10px; }
+    button { background: #1d6edc; color: #fff; border: 0; border-radius: 7px; padding: 7px 13px; font-size: 12.5px; cursor: pointer; margin-right: 8px; }
+    button.gray { background: #64748b; }
+    button:hover { opacity: .9; }
+    pre { background: #0f172a; color: #7dd3fc; font-size: 12px; border-radius: 8px; padding: 10px; margin-top: 10px; min-height: 20px; white-space: pre-wrap; word-break: break-all; }
+    .row { display: flex; align-items: center; margin-bottom: 8px; }
+    input { flex: 1; border: 1px solid #cbd5e1; border-radius: 7px; padding: 7px 10px; font-size: 12.5px; }
+    #env { font-size: 11px; color: #94a3b8; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <h1>🧩 Hello 插件</h1>
+  <div class="sub">演示 Kitova 插件 API —— 全局对象 window.__TAURI__ 已由宿主注入</div>
+
+  <div class="card">
+    <h2>1. 宿主命令（invoke，自动绑定本插件身份）</h2>
+    <div class="row">
+      <button onclick="loadStore()">读取我的存储</button>
+      <button class="gray" onclick="saveStore()">写入 {count+1}</button>
+      <button class="gray" onclick="clearStore()">清空</button>
+    </div>
+    <pre id="storeOut">（尚未读取）</pre>
+  </div>
+
+  <div class="card">
+    <h2>2. 剪贴板 / 通知（官方插件 API）</h2>
+    <div class="row">
+      <input id="clipText" value="来自 Kitova 插件的剪贴板内容" />
+      <button onclick="writeClip()">写入</button>
+      <button class="gray" onclick="readClip()">读取</button>
+    </div>
+    <button onclick="notify()">发送系统通知</button>
+    <pre id="clipOut">（剪贴板输出）</pre>
+  </div>
+
+  <div class="card">
+    <h2>3. 快捷面板输入（一次性能力桥）</h2>
+    <p class="sub">在快捷面板中粘贴内容后启动「快捷输入演示」，这里会显示摘要。完整文件以 Base64 返回。</p>
+    <pre id="quickOut">（尚未收到快捷输入）</pre>
+  </div>
+
+  <div id="env"></div>
+
+  <script>
+    const { invoke } = window.__TAURI__.core;
+
+    // ---------- 1. KV 存储（宿主按窗口身份自动隔离到 hello 插件） ----------
+    let store = {};
+
+    async function loadStore() {
+      store = await invoke("storage_load");
+      document.getElementById("storeOut").textContent = JSON.stringify(store, null, 2);
+    }
+
+    async function saveStore() {
+      store.count = (store.count || 0) + 1;
+      store.savedAt = new Date().toLocaleString();
+      await invoke("storage_save", { data: store });
+      await loadStore();
+    }
+
+    async function clearStore() {
+      store = {};
+      await invoke("storage_save", { data: store });
+      await loadStore();
+    }
+
+    // ---------- 2. 剪贴板 / 通知（经宿主能力桥，按权限强制校验） ----------
+    async function writeClip() {
+      await invoke("clipboard_write", { text: document.getElementById("clipText").value });
+      out("已写入剪贴板 ✅");
+    }
+    async function readClip() {
+      const t = await invoke("clipboard_read");
+      out(t || "（剪贴板为空）");
+    }
+    async function notify() {
+      await invoke("notify", {
+        title: "Hello 插件",
+        body: "这是来自插件的系统通知"
+      });
+      out("通知已发送 ✅");
+    }
+    function out(s) { document.getElementById("clipOut").textContent = s; }
+
+    window.KitovaQuickInput?.onAvailable(async ({ id }) => {
+      try {
+        const payload = await invoke("quick_input_take", { id });
+        document.getElementById("quickOut").textContent = JSON.stringify(
+          {
+            types: payload.types,
+            text: payload.text,
+            json: payload.json,
+            files: payload.files.map((file) => ({
+              name: file.name,
+              mime: file.mime,
+              size: file.size,
+            })),
+          },
+          null,
+          2,
+        );
+      } catch (error) {
+        document.getElementById("quickOut").textContent = "读取失败：" + String(error);
+      }
+    });
+
+    // 环境自检
+    window.addEventListener("DOMContentLoaded", () => {
+      const env = document.getElementById("env");
+      if (window.__TAURI__) {
+        env.textContent = "✅ 宿主已注入 __TAURI__（withGlobalTauri）";
+      } else {
+        env.textContent = "❌ 未检测到 __TAURI__ —— 请通过宿主打开本插件";
+      }
+    });
+  </script>
+</body>
+</html>

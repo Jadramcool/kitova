@@ -1,0 +1,39 @@
+{
+  "$schema": "../../../schema/plugin.schema.json",
+  "id": "json-formatter",
+  "name": "JSON 工具",
+  "version": "1.0.0",
+  "description": "JSON 解析、格式化、树形折叠、比对与导出（CSV/XML/YAML），带右键复制菜单与长时存储",
+  "entry": "index.html",
+  "permissions": [
+    "storage",
+    "clipboard:read",
+    "clipboard:write",
+    "quick-input:read"
+  ],
+  "window": {
+    "width": 1080,
+    "height": 720,
+    "minWidth": 900,
+    "minHeight": 600,
+    "decorations": false,
+    "chrome": "host",
+    "resizable": true
+  },
+  "features": [
+    {
+      "id": "format-json",
+      "kind": "action",
+      "name": "JSON 格式化",
+      "icon": "\ue943",
+      "description": "打开 JSON 工具并载入快捷面板中的文本或 JSON",
+      "permissions": [
+        "storage",
+        "clipboard:read",
+        "clipboard:write",
+        "quick-input:read"
+      ],
+      "quickInput": ["text", "json"]
+    }
+  ]
+}

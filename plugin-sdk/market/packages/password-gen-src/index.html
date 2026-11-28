@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>密码生成器</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: "Segoe UI", "微软雅黑", sans-serif; background: #f5f3ff; padding: 16px; color: #4c1d95; }
+    h1 { font-size: 16px; margin-bottom: 12px; }
+    .card { background: #fff; border: 1px solid #ddd6fe; border-radius: 10px; padding: 14px; margin-bottom: 12px; }
+    .row { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; font-size: 13px; }
+    .row label:first-child { width: 70px; flex-shrink: 0; }
+    input[type="range"] { flex: 1; }
+    input[type="checkbox"] { accent-color: #7c3aed; }
+    #lenVal { font-weight: 700; width: 24px; text-align: center; }
+    #pwd {
+      width: 100%; font-family: Consolas, monospace; font-size: 15px;
+      background: #0f172a; color: #c4b5fd; border: 0; border-radius: 8px;
+      padding: 12px; word-break: break-all; min-height: 46px;
+    }
+    .strength { font-size: 11.5px; color: #6b7280; margin-top: 6px; }
+    button {
+      background: #7c3aed; color: #fff; border: 0; border-radius: 7px;
+      padding: 7px 14px; font-size: 12.5px; cursor: pointer;
+    }
+    button:hover { opacity: .9; }
+    button.gray { background: #6b7280; }
+    .btns { display: flex; gap: 8px; margin-top: 10px; }
+    .toast { font-size: 11.5px; color: #15803d; margin-left: 8px; }
+  </style>
+</head>
+<body>
+  <h1>🔐 密码生成器</h1>
+
+  <div class="card">
+    <div class="row">
+      <label>长度</label>
+      <input type="range" id="len" min="8" max="64" value="16" />
+      <span id="lenVal">16</span>
+    </div>
+    <div class="row"><label>大写 A-Z</label><input type="checkbox" id="upper" checked /></div>
+    <div class="row"><label>小写 a-z</label><input type="checkbox" id="lower" checked /></div>
+    <div class="row"><label>数字 0-9</label><input type="checkbox" id="digits" checked /></div>
+    <div class="row"><label>符号 !@#</label><input type="checkbox" id="symbols" checked /></div>
+  </div>
+
+  <div id="pwd">点击"生成密码"</div>
+  <div class="strength" id="strength"></div>
+  <div class="btns">
+    <button onclick="gen()">🎲 生成密码</button>
+    <button class="gray" onclick="copyPwd()">📋 复制</button>
+    <span class="toast" id="toast"></span>
+  </div>
+
+  <script>
+    const { invoke } = window.__TAURI__.core;
+    let current = "";
+
+    const SETS = {
+      upper: "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+      lower: "abcdefghijklmnopqrstuvwxyz",
+      digits: "0123456789",
+      symbols: "!@#$%^&*()-_=+[]{};:,.<>?"
+    };
+
+    function getOpts() {
+      return {
+        length: Number(document.getElementById("len").value),
+        upper: document.getElementById("upper").checked,
+        lower: document.getElementById("lower").checked,
+        digits: document.getElementById("digits").checked,
+        symbols: document.getElementById("symbols").checked
+      };
+    }
+
+    function randInt(max) {
+      const arr = new Uint32Array(1);
+      crypto.getRandomValues(arr);
+      return arr[0] % max;
+    }
+
+    function estimateEntropy(len, setSize) {
+      if (setSize <= 1) return 0;
+      return Math.round(len * Math.log2(setSize));
+    }
+
+    function gen() {
+      const o = getOpts();
+      let pool = "";
+      const chosen = [];
+      for (const [k, set] of Object.entries(SETS)) {
+        if (o[k]) { pool += set; chosen.push(set); }
+      }
+      if (!pool) { toast("请至少选择一种字符集"); return; }
+
+      // 保证每种选中字符集至少出现一次
+      let chars = chosen.map(set => set[randInt(set.length)]);
+      while (chars.length < o.length) chars.push(pool[randInt(pool.length)]);
+      // 洗牌
+      for (let i = chars.length - 1; i > 0; i--) {
+        const j = randInt(i + 1);
+        [chars[i], chars[j]] = [chars[j], chars[i]];
+      }
+      current = chars.join("");
+      document.getElementById("pwd").textContent = current;
+
+      const bits = estimateEntropy(o.length, pool.length);
+      const level = bits >= 100 ? "极强 💪" : bits >= 70 ? "强 ✅" : bits >= 50 ? "中等 ⚠" : "弱 ❌";
+      document.getElementById("strength").textContent = `熵约 ${bits} bit · ${level}`;
+      toast("");
+      invoke("storage_save", { data: { settings: o } });
+    }
+
+    async function copyPwd() {
+      if (!current) { toast("请先生成密码"); return; }
+      await invoke("clipboard_write", { text: current });
+      toast("已复制到剪贴板 ✅");
+    }
+
+    function toast(msg) { document.getElementById("toast").textContent = msg; }
+
+    document.getElementById("len").addEventListener("input", e => {
+      document.getElementById("lenVal").textContent = e.target.value;
+    });
+
+    window.addEventListener("DOMContentLoaded", async () => {
+      const store = await invoke("storage_load");
+      const s = store.settings || {};
+      if (s.length) {
+        document.getElementById("len").value = s.length;
+        document.getElementById("lenVal").textContent = s.length;
+      }
+      for (const k of ["upper", "lower", "digits", "symbols"]) {
+        if (typeof s[k] === "boolean") document.getElementById(k).checked = s[k];
+      }
+      gen();
+    });
+  </script>
+</body>
+</html>

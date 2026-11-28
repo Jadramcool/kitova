@@ -1,0 +1,930 @@
+//! 插件管理：`plugin://` 协议资源服务、目录热重载、授权命令。
+//!
+//! 这里只保留**需要 Tauri 运行时**的部分：
+//! - 扫描 / 根目录 → 已下沉到 [`crate::registry::scan`]
+//! - 授权记录的读写 → 已下沉到 [`crate::registry::auth`]
+//! - 打开插件窗口 + 主线程守卫 → 已拆到 [`crate::plugin_window`]
+//!
+//! 这样做的收益是依赖方向变干净：注册表不再需要反过来调用本模块，
+//! 本模块也不再被能力层 / 热键服务 / 看板反向依赖。
+
+use serde::Serialize;
+use std::borrow::Cow;
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use tauri::{AppHandle, Manager, Runtime, WebviewWindow};
+
+use crate::core::plugin::{valid_plugin_id, PluginMeta};
+use crate::registry::scan;
+use crate::registry::{auth, PluginRegistry};
+
+// ---------------- 插件目录热重载 ----------------
+
+/// 监控**全部**插件根目录变更（增删改），抖动合并后：
+/// 重注册热键 → 向所有窗口广播 `plugins-changed` 事件（前端自动刷新列表）。
+///
+/// 开发目录也在监控范围内 —— 配合 [`scan::DEV_DIR_ENV`] 才能做到
+/// 「在仓库里改代码，宿主自动重载」，而不是每次都复制到 appdata。
+pub fn start_plugins_watcher(app: AppHandle) {
+    std::thread::spawn(move || {
+        use notify::{RecursiveMode, Watcher};
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let roots = scan::plugin_roots(&app);
+        if roots.is_empty() {
+            eprintln!("[Kitova] 没有可监控的插件目录");
+            return;
+        }
+
+        let (tx, rx) = mpsc::channel();
+        let mut watcher = match notify::recommended_watcher(tx) {
+            Ok(w) => w,
+            Err(e) => {
+                eprintln!("[Kitova] 创建文件监控失败: {e}");
+                return;
+            }
+        };
+
+        let mut watching = 0usize;
+        for root in roots {
+            let scan::PluginRoot { dir, kind } = root;
+            match watcher.watch(&dir, RecursiveMode::Recursive) {
+                Ok(()) => {
+                    watching += 1;
+                    eprintln!(
+                        "[Kitova] 插件目录监控已启动（{}）: {}",
+                        kind.label(),
+                        dir.display()
+                    );
+                }
+                // 系统 / 开发目录不存在是常见的（尚未物化 / 还没建），只提示不中断
+                Err(e) if kind != scan::RootKind::Installed => {
+                    eprintln!(
+                        "[Kitova] 跳过{}插件目录监控 {}: {e}",
+                        kind.label(),
+                        dir.display()
+                    );
+                }
+                Err(e) => {
+                    eprintln!("[Kitova] 监控插件目录失败 {}: {e}", dir.display());
+                    return;
+                }
+            }
+        }
+        if watching == 0 {
+            eprintln!("[Kitova] 没有任何插件目录进入监控");
+            return;
+        }
+
+        loop {
+            if crate::shutdown::is_shutting_down() {
+                eprintln!("[Kitova] 插件目录监控已停止（宿主退出）");
+                return;
+            }
+            // 用带超时的 recv 而不是阻塞 recv：给它一个检查退出标志的机会。
+            // 阻塞版只能随进程一起消失，退出期间还可能去读正在回收的注册表。
+            match rx.recv_timeout(Duration::from_millis(500)) {
+                Ok(_first) => {
+                    // 抖动合并：700ms 内的后续事件视为同一次变更
+                    while rx.recv_timeout(Duration::from_millis(700)).is_ok() {}
+                    std::thread::sleep(Duration::from_millis(250)); // 等文件写完
+
+                    eprintln!("[Kitova] 检测到插件目录变更，重新加载...");
+                    match app.state::<PluginRegistry>().refresh(&app) {
+                        Ok(n) => eprintln!("[Kitova] 插件注册表已刷新：{n} 个插件"),
+                        Err(e) => eprintln!("[Kitova] 插件注册表刷新失败: {e}"),
+                    }
+                    if let Err(e) = crate::service::hotkey::register_all(&app) {
+                        eprintln!("[Kitova] 热键重注册失败: {e}");
+                    }
+                    crate::plugin_window::reconcile_plugin_windows(&app);
+                    crate::bus::plugins_changed(&app, app.state::<PluginRegistry>().len());
+                }
+                // 到这里说明 watcher 已被丢弃、通道永久断开 —— 再循环就是每 2 秒
+                // 一次的空转，而且热重载本来也不会恢复了。结束线程并把原因说清楚。
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                // 到这里说明 watcher 已被丢弃、通道永久断开 —— 再循环就是空转，
+                // 而且热重载本来也不会恢复了。结束线程并把原因说清楚。
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    eprintln!("[Kitova] 插件目录监控已断开，热重载停止");
+                    return;
+                }
+            }
+        }
+    });
+}
+
+// ---------------- Tauri commands ----------------
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginListItem {
+    #[serde(flatten)]
+    plugin: PluginMeta,
+    disabled: bool,
+}
+
+#[tauri::command]
+pub fn list_plugins(app: AppHandle) -> Result<Vec<PluginListItem>, String> {
+    let disabled = crate::store::plugin_state::disabled_ids(&app);
+    Ok(app
+        .state::<PluginRegistry>()
+        .list()
+        .into_iter()
+        .map(|plugin| {
+            let disabled = !plugin.system && disabled.iter().any(|id| id == &plugin.id);
+            PluginListItem { plugin, disabled }
+        })
+        .collect())
+}
+
+/// 授权插件：把清单声明的权限写入授权记录
+#[tauri::command]
+pub fn grant_plugin(app: AppHandle, id: String) -> Result<Vec<String>, String> {
+    if !valid_plugin_id(&id) {
+        return Err(format!("非法插件 ID '{id}'"));
+    }
+    let registry = app.state::<PluginRegistry>();
+    let meta = registry
+        .get(&id)
+        .ok_or_else(|| format!("未找到插件 '{id}'"))?;
+    if meta.system {
+        return Err("系统插件由宿主提供，无需授权".into());
+    }
+    let mut auth_map = auth::load_auth(&app)?;
+    auth_map.insert(id.clone(), meta.permissions.clone());
+    auth::save_auth(&app, &auth_map)?;
+    registry.set_granted(&id, meta.permissions.clone());
+
+    // 授权后热键可能变化，立即刷新注册
+    if let Err(e) = crate::service::hotkey::register_all(&app) {
+        eprintln!("[Kitova] 授权后热键刷新失败: {e}");
+    }
+    crate::bus::plugins_changed(&app, registry.len());
+    Ok(meta.permissions)
+}
+
+/// 插件级启用 / 停用。禁用保留授权与功能开关，只停止运行面。
+#[tauri::command]
+pub fn set_plugin_enabled(app: AppHandle, id: String, enabled: bool) -> Result<(), String> {
+    if !valid_plugin_id(&id) {
+        return Err(format!("非法插件 ID '{id}'"));
+    }
+    let registry = app.state::<PluginRegistry>();
+    let meta = registry
+        .get(&id)
+        .ok_or_else(|| format!("未找到插件 '{id}'"))?;
+    if meta.system {
+        return Err("系统插件随宿主运行，不能单独停用".into());
+    }
+
+    crate::store::plugin_state::set_disabled(&app, &id, !enabled)?;
+    if !enabled {
+        close_plugin_runtime(&app, &id);
+    }
+    if let Err(e) = crate::service::hotkey::register_all(&app) {
+        eprintln!("[Kitova] 插件启用状态变更后热键刷新失败: {e}");
+    }
+    crate::bus::plugins_changed(&app, registry.len());
+    crate::bus::toolbox_changed(&app, crate::store::toolbox::load(&app).total_disabled());
+    Ok(())
+}
+
+/// 关闭插件窗口并立即回收 sidecar（窗口事件也会回收一次，重复调用是安全的）。
+fn close_plugin_runtime<R: Runtime>(app: &AppHandle<R>, id: &str) {
+    crate::plugin_window::close_plugin_window(app, id);
+}
+
+/// 撤销授权（下次打开需重新授权）。
+///
+/// 系统插件不参与授权链路，因此不可撤销 —— 它本来就不需要同意，
+/// 「撤销」只会得到一个人为制造的坏状态。
+#[tauri::command]
+pub fn revoke_plugin(app: AppHandle, id: String) -> Result<(), String> {
+    if app
+        .state::<PluginRegistry>()
+        .get(&id)
+        .map(|m| m.system)
+        .unwrap_or(false)
+    {
+        return Err("系统插件由宿主提供，不可撤销".into());
+    }
+    let mut auth_map = auth::load_auth(&app)?;
+    auth_map.remove(&id);
+    auth::save_auth(&app, &auth_map)?;
+    app.state::<PluginRegistry>().set_granted(&id, Vec::new());
+
+    // 若插件窗口 / sidecar 还活着，立即回收
+    close_plugin_runtime(&app, &id);
+
+    // 撤销后热键立即失效
+    if let Err(e) = crate::service::hotkey::register_all(&app) {
+        eprintln!("[Kitova] 撤销授权后热键刷新失败: {e}");
+    }
+    crate::bus::plugins_changed(&app, app.state::<PluginRegistry>().len());
+    Ok(())
+}
+
+/// 从已安装插件目录卸载插件。
+///
+/// - 系统插件 / 开发目录插件拒绝卸载；
+/// - 先关闭窗口、回收 sidecar，再删除目录；
+/// - 授权记录同步清除；
+/// - 默认保留 `toolbox.json` 与插件存储；用户选择不保留时才删除。
+#[tauri::command]
+pub fn remove_plugin(app: AppHandle, id: String, keep_data: bool) -> Result<String, String> {
+    if !valid_plugin_id(&id) {
+        return Err(format!("非法插件 ID '{id}'"));
+    }
+    let meta = app
+        .state::<PluginRegistry>()
+        .get(&id)
+        .ok_or_else(|| format!("未找到插件 '{id}'"))?;
+    if meta.system {
+        return Err("系统插件随宿主分发，不能卸载".into());
+    }
+    if meta.dev {
+        return Err("这是开发目录插件，请从 KITOVA_PLUGIN_DIR 对应的源码目录移除".into());
+    }
+
+    let dest = scan::plugins_dir(&app)?.join(&id);
+    close_plugin_runtime(&app, &id);
+
+    if dest.exists() {
+        fs::remove_dir_all(&dest)
+            .map_err(|e| format!("删除插件目录失败 {}: {e}", dest.display()))?;
+    }
+
+    let mut auth_map = auth::load_auth(&app)?;
+    if auth_map.remove(&id).is_some() {
+        auth::save_auth(&app, &auth_map)?;
+    }
+    if let Err(e) = crate::store::plugin_state::set_disabled(&app, &id, false) {
+        eprintln!("[Kitova] 清理插件停用记录失败: {e}");
+    }
+
+    let mut cleanup_error = None;
+    if !keep_data {
+        if let Err(e) = crate::capability::storage::remove_plugin_data(&app, &id) {
+            cleanup_error = Some(e);
+        }
+        if let Err(e) = crate::store::toolbox::update(&app, |prefs| prefs.clear_plugin(&id)) {
+            cleanup_error.get_or_insert(e);
+        }
+    }
+
+    let registry = app.state::<PluginRegistry>();
+    registry.refresh(&app)?;
+    if let Err(e) = crate::service::hotkey::register_all(&app) {
+        eprintln!("[Kitova] 卸载后热键刷新失败: {e}");
+    }
+    crate::bus::plugins_changed(&app, registry.len());
+    crate::bus::toolbox_changed(&app, crate::store::toolbox::load(&app).total_disabled());
+    if let Some(error) = cleanup_error {
+        return Err(format!(
+            "插件「{}」已卸载，但部分数据清理失败：{error}",
+            meta.name
+        ));
+    }
+    Ok(if keep_data {
+        format!("已卸载插件「{}」，插件数据已保留", meta.name)
+    } else {
+        format!("已卸载插件「{}」，插件数据已删除", meta.name)
+    })
+}
+
+/// 仅主窗口可调。
+///
+/// **ACL 已经挡住插件窗口**：`open_plugins_dir` 只授权给 `default.json` 覆盖的
+/// 宿主窗口（`main` / `quick`），插件窗口调用会拿到
+/// `Command 'open_plugins_dir' not allowed by ACL`（见 docs/ARCHITECTURE.md §4.1）。
+///
+/// 这里的 label 检查是**第二层冗余**，保留成本只有三行，但能兜住两类意外：
+/// 有人把 `allow-open-plugins-dir` 加进 `plugin.json`，或加了通配 capability。
+#[tauri::command]
+pub fn open_plugins_dir(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("该命令仅限主窗口调用".into());
+    }
+    let dir = scan::plugins_dir(&app)?;
+    use tauri_plugin_opener::OpenerExt;
+    app.opener()
+        .open_path(dir.to_string_lossy(), None::<&str>)
+        .map_err(|e| e.to_string())
+}
+
+// ---------------- plugin:// 协议服务 ----------------
+
+fn mime_of(path: &Path) -> &'static str {
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase()
+        .as_str()
+    {
+        "html" | "htm" => "text/html; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "json" => "application/json",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "svg" => "image/svg+xml",
+        "ico" => "image/x-icon",
+        "woff" => "font/woff",
+        "woff2" => "font/woff2",
+        "ttf" => "font/ttf",
+        "txt" => "text/plain; charset=utf-8",
+        "map" => "application/json",
+        _ => "application/octet-stream",
+    }
+}
+
+/// 动作通道脚本：插件页面引一行 `<script src="/__kitova/actions.js"></script>`
+/// 即获得 `KitovaAction.onRun(cb)`。
+///
+/// 为什么由宿主提供而不是让插件自己写：**两个入口的差异不该泄漏给插件作者**。
+/// 「宿主打开窗口要它执行某动作」有两种情形 ——
+/// 窗口是新建的（动作随 URL 的 `kt_action` 一起来）还是已经开着（宿主直接派发事件）。
+/// 插件只关心「有人要我跑这个功能」，把两种入口统一收在这里。
+///
+/// 与窗口注入的初始化脚本同一套路：动态生成、宿主升级即全体跟上，
+/// 路径在保留命名空间 `__kitova/` 下。
+const ACTION_BRIDGE_JS: &str = r#"/* Kitova 功能通道（宿主动态提供，勿自行缓存版本） */
+(function () {
+  "use strict";
+  function createChannel(eventName, queryKey) {
+    var handlers = [];
+    var queue = [];
+    function dispatch(id) {
+      if (typeof id !== "string" || !id) return;
+      if (!handlers.length) {
+        // 处理函数还没注册：先存着，注册时补发（页面自己决定何时注册）
+        queue.push(id);
+        return;
+      }
+      for (var i = 0; i < handlers.length; i++) {
+        try {
+          handlers[i](id);
+        } catch (e) {
+          console.error("[Kitova] 功能处理失败:", e);
+        }
+      }
+    }
+    // 入口一：新建窗口 / 导航后，宿主把功能 ID 写进 URL
+    try {
+      var first = new URLSearchParams(location.search).get(queryKey);
+      if (first) dispatch(first);
+    } catch (e) {
+      /* 老浏览器没有 URLSearchParams 就算了，事件入口仍然可用 */
+    }
+    // 入口二：窗口已经开着 —— 宿主直接派发事件（不重新加载，插件状态不丢）
+    window.addEventListener(eventName, function (e) {
+      if (e && e.detail) dispatch(e.detail.id);
+    });
+    return {
+      onOpen: function (cb) {
+        if (typeof cb !== "function") return;
+        handlers.push(cb);
+        while (queue.length) {
+          try {
+            cb(queue.shift());
+          } catch (e) {
+            console.error("[Kitova] 功能处理失败:", e);
+          }
+        }
+      },
+    };
+  }
+
+  var action = createChannel("kitova:action", "kt_action");
+  var feature = createChannel("kitova:feature", "kt_feature");
+  window.KitovaAction = {
+    /** 注册 action 处理函数；注册之前到达的动作会补发 */
+    onRun: action.onOpen,
+  };
+  window.KitovaFeature = {
+    /** 注册 module feature 切换处理函数；注册之前的打开请求会补发 */
+    onOpen: feature.onOpen,
+  };
+})();
+"#;
+
+/// 快捷面板输入通知通道。
+///
+/// 只通知“有一份输入可取”，不把内容直接塞进 URL 或事件载荷。插件收到 id 后
+/// 通过 `quick_input_take` 能力桥按权限、功能和窗口身份一次性取走。
+const QUICK_INPUT_BRIDGE_JS: &str = r#"/* Kitova 快捷面板输入通道（宿主动态提供） */
+(function () {
+  "use strict";
+  var handlers = [];
+  var queue = [];
+  function deliver(value) {
+    var id = value && typeof value.id === "string" ? value.id : "";
+    if (!id) return;
+    if (!handlers.length) {
+      queue.push(id);
+      return;
+    }
+    for (var i = 0; i < handlers.length; i++) {
+      try {
+        handlers[i]({ id: id });
+      } catch (e) {
+        console.error("[Kitova] 快捷输入处理失败:", e);
+      }
+    }
+  }
+  try {
+    var first = new URLSearchParams(location.search).get("kt_input");
+    if (first) deliver({ id: first });
+  } catch (e) {
+    /* URLSearchParams 不可用时，Host Shell 的事件入口仍可用 */
+  }
+  window.addEventListener("kitova:input", function (event) {
+    deliver(event && event.detail);
+  });
+  window.KitovaQuickInput = {
+    /** 注册快捷输入处理函数；注册前到达的输入会补发。 */
+    onAvailable: function (cb) {
+      if (typeof cb !== "function") return;
+      handlers.push(cb);
+      while (queue.length) {
+        try {
+          cb({ id: queue.shift() });
+        } catch (e) {
+          console.error("[Kitova] 快捷输入处理失败:", e);
+        }
+      }
+    },
+  };
+})();
+"#;
+
+/// Host Chrome 通道：插件内容向宿主 Shell 提交标题栏页签、Footer 模型和关闭请求。
+///
+/// 由 `plugin://` 响应自动注入到每个 HTML 页面，插件无需复制脚本或直接操作宿主 DOM。
+const CHROME_BRIDGE_JS: &str = r#"/* Kitova Host Chrome（宿主动态提供） */
+(function () {
+  "use strict";
+  var tabHandlers = [];
+  var inShell = window.parent && window.parent !== window;
+
+  function post(type, payload) {
+    if (!inShell) return;
+    window.parent.postMessage(
+      { source: "kitova-plugin", type: type, payload: payload || null },
+      "*",
+    );
+  }
+
+  window.addEventListener("message", function (event) {
+    var data = event && event.data;
+    if (event.source !== window.parent || !data || data.source !== "kitova-host") return;
+    var id = data.payload && data.payload.id;
+    if (typeof id !== "string" || !id) return;
+    if (data.type === "action" || data.type === "feature" || data.type === "input") {
+      window.dispatchEvent(
+        new CustomEvent("kitova:" + data.type, { detail: { id: id } }),
+      );
+      return;
+    }
+    if (data.type !== "tab") return;
+    for (var i = 0; i < tabHandlers.length; i++) {
+      try {
+        tabHandlers[i](id);
+      } catch (e) {
+        console.error("[Kitova] 标题栏页签切换失败:", e);
+      }
+    }
+  });
+
+  window.KitovaChrome = {
+    /** 提交完整 Chrome 状态；宿主只接受结构化数据，不执行 HTML。 */
+    setState: function (state) {
+      post("state", state);
+    },
+    /** 监听宿主标题栏页签点击。 */
+    onTab: function (handler) {
+      if (typeof handler === "function") tabHandlers.push(handler);
+    },
+    /** 请求宿主关闭插件窗口，让插件仍可先保存自己的状态。 */
+    requestClose: function () {
+      post("request", { action: "close" });
+    },
+  };
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", function () {
+      post("ready");
+    }, { once: true });
+  } else {
+    post("ready");
+  }
+})();
+"#;
+
+/// 插件右键菜单能力：接管 WebView2 默认菜单，并暴露
+/// `window.KitovaContextMenu.use/show/close` 给插件。
+const CONTEXT_MENU_BRIDGE_JS: &str = include_str!("../plugin-context-menu.js");
+
+fn inject_script_once(mut html: String, script_path: &str) -> String {
+    if html.contains(script_path) {
+        return html;
+    }
+    let tag = format!(r#"<script src="{script_path}"></script>"#);
+    let lower = html.to_ascii_lowercase();
+    for marker in ["</head>", "</body>"] {
+        if let Some(index) = lower.rfind(marker) {
+            html.insert_str(index, &tag);
+            return html;
+        }
+    }
+    html.push_str(&tag);
+    html
+}
+
+fn inject_runtime_bridges(html: String, plugin_id: &str) -> String {
+    let context_path = format!("/{plugin_id}/__kitova/context-menu.js");
+    let chrome_path = format!("/{plugin_id}/__kitova/chrome.js");
+    let input_path = format!("/{plugin_id}/__kitova/quick-input.js");
+    inject_script_once(
+        inject_script_once(inject_script_once(html, &context_path), &chrome_path),
+        &input_path,
+    )
+}
+
+/// 返回保留命名空间中的宿主桥脚本。
+fn builtin_bridge_asset(path: &str) -> Option<&'static str> {
+    match path {
+        "__kitova/actions.js" => Some(ACTION_BRIDGE_JS),
+        "__kitova/chrome.js" => Some(CHROME_BRIDGE_JS),
+        "__kitova/quick-input.js" => Some(QUICK_INPUT_BRIDGE_JS),
+        "__kitova/context-menu.js" => Some(CONTEXT_MENU_BRIDGE_JS),
+        _ => None,
+    }
+}
+
+fn response(status: u16, body: Vec<u8>, mime: &str) -> tauri::http::Response<Cow<'static, [u8]>> {
+    response_with_csp(status, body, mime, plugin_csp(false, false))
+}
+
+fn response_for_plugin(
+    status: u16,
+    body: Vec<u8>,
+    mime: &str,
+    plugin_id: &str,
+) -> tauri::http::Response<Cow<'static, [u8]>> {
+    response_with_csp(
+        status,
+        body,
+        mime,
+        plugin_csp(
+            plugin_id == "flutter-packager",
+            plugin_id == "image-toolkit",
+        ),
+    )
+}
+
+fn response_with_csp(
+    status: u16,
+    body: Vec<u8>,
+    mime: &str,
+    csp: String,
+) -> tauri::http::Response<Cow<'static, [u8]>> {
+    tauri::http::Response::builder()
+        .status(status)
+        .header("Content-Type", mime)
+        .header("Access-Control-Allow-Origin", "*")
+        .header("Content-Security-Policy", csp)
+        .body(Cow::Owned(body))
+        .unwrap_or_else(|_| tauri::http::Response::new(Cow::<[u8]>::Borrowed(b"")))
+}
+
+fn plugin_csp(allow_loopback_frames: bool, allow_blob_images: bool) -> String {
+    // 插件页面 CSP：默认只允许同源资源；脚本允许内联（插件为简单 HTML 模式）；
+    // connect-src 放行 Tauri IPC（invoke 走宿主能力桥）。Flutter 工作台额外允许
+    // 嵌入本机 DevTools；其他插件继续保持仅同源 frame。
+    let img_src = if allow_blob_images {
+        "img-src 'self' data: blob:"
+    } else {
+        "img-src 'self' data:"
+    };
+    let frame_src = if allow_loopback_frames {
+        format!(
+            "frame-src 'self' http://127.0.0.1:* http://localhost:*; \
+        script-src 'self' 'unsafe-inline'; \
+        style-src 'self' 'unsafe-inline'; \
+        {img_src}; \
+        font-src 'self' data:; \
+        connect-src ipc: http://ipc.localhost"
+        )
+    } else {
+        format!(
+            "frame-src 'self'; \
+        script-src 'self' 'unsafe-inline'; \
+        style-src 'self' 'unsafe-inline'; \
+        {img_src}; \
+        font-src 'self' data:; \
+        connect-src ipc: http://ipc.localhost"
+        )
+    };
+    format!("default-src 'self'; {frame_src}")
+}
+
+/// 解析 `plugin://localhost/{插件ID}/{文件路径}` 请求路径。
+///
+/// 返回 Err(HTTP 状态码) 表示拒绝：403=非法 ID，404=路径格式错误。
+/// 独立成纯函数以便单元测试（这是安全边界）。
+fn split_request_path(raw_path: &str) -> Result<(String, String), u16> {
+    let decoded = percent_encoding::percent_decode_str(raw_path)
+        .decode_utf8_lossy()
+        .to_string();
+    let trimmed = decoded.trim_start_matches('/');
+
+    let (id, rel) = trimmed
+        .split_once('/')
+        .filter(|(id, _)| !id.is_empty())
+        .ok_or(404u16)?;
+    if !valid_plugin_id(id) {
+        return Err(403);
+    }
+    if rel.is_empty() {
+        return Err(404);
+    }
+    Ok((id.to_string(), rel.to_string()))
+}
+
+/// 当前窗口是否就是该插件自己的窗口。
+///
+/// 这是 `plugin://` 静态资源的第二道身份校验：即使某个页面猜到另一个插件的
+/// 路径，也不能从自己的窗口读取它的文件。
+fn request_allowed_for_window(webview_label: &str, plugin_id: &str) -> bool {
+    webview_label == format!("plugin-{plugin_id}")
+}
+
+/// 在**指定插件目录**内解析资源路径。
+///
+/// 返回 Err(HTTP 状态码)：404=穿越 / 不存在 / 不是文件。
+/// 独立成纯函数以便单元测试（穿越防护是安全边界，必须有测试覆盖）。
+/// 插件目录的规范化结果缓存。
+///
+/// 每个静态资源请求都要把插件目录 canonicalize 一次（路径解析 + 若干 syscall），
+/// 而它在一次运行内是稳定的。**目标文件仍然每次规范化** —— 那才是穿越防护的依据，
+/// 缓存它等于放弃对符号链接的检查。
+fn canon_dirs() -> &'static Mutex<HashMap<PathBuf, PathBuf>> {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, PathBuf>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn canonical_plugin_dir(plugin_dir: &Path) -> Result<PathBuf, u16> {
+    // 锁中毒不该让所有资源请求永久失败：取回内层继续用
+    let mut cache = canon_dirs().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(hit) = cache.get(plugin_dir) {
+        return Ok(hit.clone());
+    }
+    let canon = plugin_dir.canonicalize().map_err(|_| 404u16)?;
+    cache.insert(plugin_dir.to_path_buf(), canon.clone());
+    Ok(canon)
+}
+
+fn resolve_plugin_asset(plugin_dir: &Path, rel: &str) -> Result<PathBuf, u16> {
+    let target = plugin_dir.join(rel);
+    let canon_target = target.canonicalize().map_err(|_| 404u16)?;
+    let canon_dir = canonical_plugin_dir(plugin_dir)?;
+    if !canon_target.starts_with(&canon_dir) || !canon_target.is_file() {
+        return Err(404);
+    }
+    Ok(canon_target)
+}
+
+/// 插件 ID → 它**实际所在**的目录（注册表为准）。
+///
+/// 不能用「已安装目录 + ID」拼路径：插件可能来自开发目录
+/// （`KITOVA_PLUGIN_DIR`）或系统插件根，拼错目录会让这些插件的
+/// `plugin://` 资源全部 404 —— 表现为「窗口打开了但页面空白」。
+///
+/// 走注册表的 `plugin_dir` 专用访问器（只克隆一个 `PathBuf`），
+/// 而不是 `get(id)` 再取 `.dir`（那会把整个 `PluginMeta` 连同 features 一起克隆）。
+fn plugin_dir_of<R: Runtime>(app: &AppHandle<R>, id: &str) -> Option<PathBuf> {
+    app.state::<PluginRegistry>().plugin_dir(id)
+}
+
+pub fn serve_plugin_asset<R: Runtime>(
+    ctx: tauri::UriSchemeContext<'_, R>,
+    request: tauri::http::Request<Vec<u8>>,
+) -> tauri::http::Response<Cow<'static, [u8]>> {
+    let app: &AppHandle<R> = ctx.app_handle();
+
+    if request.uri().host() != Some("localhost") {
+        return response(403, b"invalid plugin host".to_vec(), "text/plain");
+    }
+
+    let (id, rel) = match split_request_path(request.uri().path()) {
+        Ok(parts) => parts,
+        Err(status) => {
+            return response(
+                status,
+                format!("denied ({status})").into_bytes(),
+                "text/plain",
+            )
+        }
+    };
+    if !request_allowed_for_window(ctx.webview_label(), &id) {
+        return response(403, b"window/plugin mismatch".to_vec(), "text/plain");
+    }
+
+    let Some(plugin_dir) = plugin_dir_of(app, &id) else {
+        return response(404, b"unknown plugin".to_vec(), "text/plain");
+    };
+
+    // 宿主内置资源优先于插件文件：`__kitova/` 是唯一保留命名空间。
+    if let Some(bridge) = builtin_bridge_asset(&rel) {
+        return response(
+            200,
+            bridge.as_bytes().to_vec(),
+            "text/javascript; charset=utf-8",
+        );
+    }
+
+    let canon_file = match resolve_plugin_asset(&plugin_dir, &rel) {
+        Ok(f) => f,
+        Err(status) => {
+            return response(
+                status,
+                format!("denied ({status})").into_bytes(),
+                "text/plain",
+            )
+        }
+    };
+
+    match fs::read(&canon_file) {
+        Ok(bytes) => {
+            let mime = mime_of(&canon_file);
+            let body = if mime == "text/html; charset=utf-8" {
+                match String::from_utf8(bytes) {
+                    Ok(html) => inject_runtime_bridges(html, &id).into_bytes(),
+                    Err(error) => error.into_bytes(),
+                }
+            } else {
+                bytes
+            };
+            response_for_plugin(200, body, mime, &id)
+        }
+        Err(e) => response(500, format!("read failed: {e}").into_bytes(), "text/plain"),
+    }
+}
+
+// ---------------- 单元测试（安全边界必须覆盖） ----------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn touch(path: &Path) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, b"test-content").unwrap();
+    }
+
+    // ---------- plugin:// 协议路径解析与穿越防护 ----------
+
+    #[test]
+    fn request_path_splits_id_and_relative_path() {
+        assert_eq!(
+            split_request_path("/hello/index.html"),
+            Ok(("hello".to_string(), "index.html".to_string()))
+        );
+        assert_eq!(
+            split_request_path("/hello/js/app.js"),
+            Ok(("hello".to_string(), "js/app.js".to_string()))
+        );
+        assert_eq!(split_request_path("/"), Err(404));
+        assert_eq!(split_request_path("/hello"), Err(404));
+        assert_eq!(split_request_path("/hello/"), Err(404));
+        assert_eq!(split_request_path("/HELLO/index.html"), Err(403));
+        assert_eq!(split_request_path("/../secret/key.txt"), Err(403));
+        assert_eq!(
+            split_request_path("/hello/index%2Ehtml"),
+            Ok(("hello".to_string(), "index.html".to_string()))
+        );
+        assert_eq!(
+            split_request_path("/hello/%2E%2E/secret/key.txt"),
+            Ok(("hello".to_string(), "../secret/key.txt".to_string()))
+        );
+    }
+
+    #[test]
+    fn runtime_bridges_are_injected_once_before_head() {
+        let html = "<html><head><title>x</title></head><body></body></html>";
+        let injected = inject_runtime_bridges(html.to_string(), "qrcode");
+        assert_eq!(injected.matches("/qrcode/__kitova/chrome.js").count(), 1);
+        assert_eq!(
+            injected.matches("/qrcode/__kitova/context-menu.js").count(),
+            1
+        );
+        assert_eq!(
+            injected.matches("/qrcode/__kitova/quick-input.js").count(),
+            1
+        );
+        assert!(injected.contains(
+            "/qrcode/__kitova/context-menu.js\"></script><script src=\"/qrcode/__kitova/chrome.js\"></script><script src=\"/qrcode/__kitova/quick-input.js\"></script></head>"
+        ));
+
+        let twice = inject_runtime_bridges(injected.clone(), "qrcode");
+        assert_eq!(twice, injected);
+    }
+
+    #[test]
+    fn asset_request_only_comes_from_matching_plugin_window() {
+        assert!(request_allowed_for_window("plugin-hello", "hello"));
+        assert!(request_allowed_for_window(
+            "plugin-clip-board_2",
+            "clip-board_2"
+        ));
+        assert!(!request_allowed_for_window("plugin-other", "hello"));
+        assert!(!request_allowed_for_window("main", "hello"));
+        assert!(!request_allowed_for_window("plugin-hello-suffix", "hello"));
+    }
+
+    #[test]
+    fn asset_resolution_serves_normal_files() {
+        let tmp = std::env::temp_dir().join("kitova-test-assets-1");
+        let _ = fs::remove_dir_all(&tmp);
+        let dir = tmp.join("plugins").join("hello");
+        touch(&dir.join("index.html"));
+        touch(&dir.join("js").join("app.js"));
+
+        let f = resolve_plugin_asset(&dir, "index.html").unwrap();
+        assert!(f.ends_with("index.html"));
+        assert!(resolve_plugin_asset(&dir, "js/app.js").is_ok());
+        // 注册表里的目录可以不是「已安装目录 + ID」——开发目录 / 系统插件根同理
+        assert!(resolve_plugin_asset(&dir, "./index.html").is_ok());
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn asset_resolution_blocks_traversal() {
+        let tmp = std::env::temp_dir().join("kitova-test-assets-2");
+        let _ = fs::remove_dir_all(&tmp);
+        let dir = tmp.join("plugins").join("hello");
+        touch(&dir.join("index.html"));
+        touch(&tmp.join("plugins").join("secret").join("key.txt"));
+
+        // ../ 逃出插件目录 → 拒绝
+        assert_eq!(resolve_plugin_asset(&dir, "../secret/key.txt"), Err(404));
+        assert_eq!(
+            resolve_plugin_asset(&dir, "js/../../secret/key.txt"),
+            Err(404)
+        );
+        // URL 编码的穿越（在 split 之前已解码，这里直接给解码后的形式）
+        assert_eq!(
+            resolve_plugin_asset(&dir, "%2E%2E/secret/key.txt"),
+            Err(404)
+        );
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn asset_resolution_rejects_missing_and_directories() {
+        let tmp = std::env::temp_dir().join("kitova-test-assets-3");
+        let _ = fs::remove_dir_all(&tmp);
+        let dir = tmp.join("plugins").join("hello");
+        touch(&dir.join("index.html"));
+
+        assert_eq!(resolve_plugin_asset(&dir, "nope.js"), Err(404));
+        assert_eq!(resolve_plugin_asset(&dir, "js"), Err(404)); // 目录不是文件
+        assert_eq!(
+            resolve_plugin_asset(&tmp.join("plugins").join("ghost"), "index.html"),
+            Err(404)
+        );
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn only_flutter_plugin_can_frame_loopback_devtools() {
+        let flutter = plugin_csp(true, false);
+        assert!(flutter.contains("frame-src 'self' http://127.0.0.1:* http://localhost:*"));
+        assert!(!flutter.contains("connect-src http://127.0.0.1"));
+
+        let generic = plugin_csp(false, false);
+        assert!(generic.contains("frame-src 'self';"));
+        assert!(!generic.contains("http://127.0.0.1:*"));
+    }
+
+    #[test]
+    fn only_image_plugins_can_load_blob_images() {
+        let image = plugin_csp(false, true);
+        assert!(image.contains("img-src 'self' data: blob:;"));
+        assert!(image.contains("frame-src 'self';"));
+
+        let generic = plugin_csp(false, false);
+        assert!(generic.contains("img-src 'self' data:;"));
+        assert!(!generic.contains("data: blob:"));
+    }
+}

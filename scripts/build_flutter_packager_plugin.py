@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""Build the Flutter Packager plugin: Vue bundle + native sidecar + ZIP."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import pathlib
+import shutil
+import subprocess
+import sys
+import zipfile
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+SRC = ROOT / "plugin-sdk" / "market" / "packages" / "flutter-packager-src"
+DIST = SRC / "dist"
+SIDECAR = SRC / "native" / "flutter-sidecar"
+PACKAGES = ROOT / "plugin-sdk" / "market" / "packages"
+INDEX = ROOT / "plugin-sdk" / "market" / "index.json"
+
+
+def run(cmd: list[str]) -> None:
+    print("+", " ".join(cmd))
+    subprocess.run(cmd, cwd=ROOT, check=True)
+
+
+def main() -> int:
+    manifest = json.loads((SRC / "plugin.json").read_text(encoding="utf-8"))
+    version = manifest["version"]
+    run(
+        [
+            "cargo",
+            "build",
+            "--release",
+            "--offline",
+            "--manifest-path",
+            str(SIDECAR / "Cargo.toml"),
+        ]
+    )
+    run(
+        [
+            "node",
+            str(ROOT / "node_modules" / "vite" / "bin" / "vite.js"),
+            "build",
+            "--config",
+            str(SRC / "vite.config.ts"),
+        ]
+    )
+
+    shutil.copy2(SRC / "plugin.json", DIST / "plugin.json")
+    published = json.loads((DIST / "plugin.json").read_text(encoding="utf-8"))
+    published.pop("$schema", None)
+    (DIST / "plugin.json").write_text(
+        json.dumps(published, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    native_dir = DIST / "native"
+    native_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(
+        SIDECAR / "target" / "release" / "flutter-sidecar.exe",
+        native_dir / "flutter-sidecar.exe",
+    )
+
+    archive = PACKAGES / f"flutter-packager-{version}.zip"
+    if archive.exists():
+        archive.unlink()
+    for stale in PACKAGES.glob("flutter-packager-*.zip"):
+        if stale != archive:
+            stale.unlink()
+    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+        for path in sorted(DIST.rglob("*")):
+            if path.is_file():
+                zf.write(path, path.relative_to(DIST).as_posix())
+
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    index = json.loads(INDEX.read_text(encoding="utf-8"))
+    entry = {
+        "id": published["id"],
+        "name": published["name"],
+        "version": version,
+        "description": published["description"],
+        "author": "Kitova",
+        "download": f"packages/{archive.name}",
+        "sha256": digest,
+    }
+    plugins = [item for item in index.get("plugins", []) if item.get("id") != published["id"]]
+    plugins.append(entry)
+    index["plugins"] = plugins
+    INDEX.write_text(json.dumps(index, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    print(f"built {archive} ({archive.stat().st_size} bytes)")
+    print(f"sha256 {digest}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

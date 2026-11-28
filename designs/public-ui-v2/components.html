@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Kitova UI v2 · 界面基线</title>
+    <link rel="stylesheet" href="./assets/ui.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="titlebar">
+        <div class="brand" aria-label="Kitova">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24">
+              <path
+                d="M3.8 4.8h3.1l2.3 10.1 2.4-8.5h1.8l2.4 8.5 2.3-10.1h3.1L17.7 19h-3.2L12 10.9 9.5 19H6.3z"
+                fill="currentColor"
+              />
+            </svg>
+          </span>
+          <span class="brand-name">Kitova</span>
+          <span class="brand-scope">本地工具台</span>
+        </div>
+        <button class="global-find" type="button" aria-label="打开命令面板">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" aria-hidden="true">
+            <circle cx="8.5" cy="8.5" r="5.3"></circle>
+            <path d="m12.4 12.4 4 4"></path>
+          </svg>
+          <span>搜索工具、插件或快捷键</span>
+          <span class="key">Ctrl K</span>
+        </button>
+        <div class="titlebar-tools">
+          <span class="status-local">设计基线 · v2</span>
+          <button class="window-button" type="button" aria-label="最小化">
+            <svg viewBox="0 0 16 16"><path d="M3.5 8h9" /></svg>
+          </button>
+          <button class="window-button" type="button" aria-label="最大化">
+            <svg viewBox="0 0 16 16"><rect x="3.5" y="3.5" width="9" height="9" rx="1" /></svg>
+          </button>
+          <button class="window-button close" type="button" aria-label="关闭">
+            <svg viewBox="0 0 16 16"><path d="m4.4 4.4 7.2 7.2M11.6 4.4l-7.2 7.2" /></svg>
+          </button>
+        </div>
+      </header>
+
+      <div class="app-body">
+        <aside class="sidebar" aria-label="主导航">
+          <button class="scope-button" type="button">
+            <span class="scope-icon" aria-hidden="true">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor">
+                <rect x="2.7" y="4" width="14.6" height="10.5" rx="1.7"></rect>
+                <path d="M7 17h6M10 14.5V17"></path>
+              </svg>
+            </span>
+            <span class="scope-copy">
+              <span class="scope-title">这台电脑</span>
+              <span class="scope-meta">Windows · 离线可用</span>
+            </span>
+            <svg class="chevron" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="m4 6 4 4 4-4"></path>
+            </svg>
+          </button>
+
+          <div class="nav-group">
+            <p class="nav-label">工作区</p>
+            <nav class="nav">
+              <a class="nav-item" href="./workbench.html">
+                <svg viewBox="0 0 20 20" aria-hidden="true">
+                  <rect x="2.5" y="3" width="15" height="4" rx="1"></rect>
+                  <rect x="2.5" y="8.5" width="6.2" height="8.5" rx="1"></rect>
+                  <rect x="11.3" y="8.5" width="6.2" height="8.5" rx="1"></rect>
+                </svg>
+                <span>工作台</span>
+              </a>
+              <a class="nav-item" href="./workbench.html#tools">
+                <svg viewBox="0 0 20 20" aria-hidden="true">
+                  <path d="M3 6.5h6M13 6.5h4M3 13.5h3M10 13.5h7"></path>
+                  <circle cx="11" cy="6.5" r="2"></circle>
+                  <circle cx="8" cy="13.5" r="2"></circle>
+                </svg>
+                <span>工具库</span>
+              </a>
+              <a class="nav-item" href="./plugins.html">
+                <svg viewBox="0 0 20 20" aria-hidden="true">
+                  <path d="M7.3 3.2v2.1a2.2 2.2 0 1 0 5.4 0V3.2h2.5a1 1 0 0 1 1 1v3h-2.1a2.2 2.2 0 1 0 0 5.4h2.1v3.2a1 1 0 0 1-1 1h-3v-2.1a2.2 2.2 0 1 0-5.4 0v2.1h-3a1 1 0 0 1-1-1v-3h2.1a2.2 2.2 0 1 0 0-5.4H3.8v-3a1 1 0 0 1 1-1z"></path>
+                </svg>
+                <span>插件</span>
+              </a>
+            </nav>
+          </div>
+
+          <div class="nav-group">
+            <p class="nav-label">系统</p>
+            <nav class="nav">
+              <a class="nav-item active" href="./components.html" aria-current="page">
+                <svg viewBox="0 0 20 20" aria-hidden="true">
+                  <rect x="3" y="3" width="5.5" height="5.5" rx="1"></rect>
+                  <rect x="11.5" y="3" width="5.5" height="5.5" rx="1"></rect>
+                  <rect x="3" y="11.5" width="5.5" height="5.5" rx="1"></rect>
+                  <circle cx="14.3" cy="14.3" r="2.8"></circle>
+                </svg>
+                <span>界面基线</span>
+              </a>
+              <a class="nav-item" href="./workbench.html#settings">
+                <svg viewBox="0 0 20 20" aria-hidden="true">
+                  <path d="M3 5h3M10 5h7M3 10h7M14 10h3M3 15h5M12 15h5"></path>
+                  <circle cx="8" cy="5" r="1.8"></circle>
+                  <circle cx="12" cy="10" r="1.8"></circle>
+                  <circle cx="10" cy="15" r="1.8"></circle>
+                </svg>
+                <span>设置</span>
+              </a>
+            </nav>
+          </div>
+
+          <div class="sidebar-spacer"></div>
+          <div class="sidebar-foot">
+            <strong>公共 UI v2</strong>
+            <span>静态设计稿 · 第一轮</span>
+            <span>4 个窗口 / 1 套组件</span>
+          </div>
+        </aside>
+
+        <main class="workspace-sheet">
+          <div class="sheet-scroll">
+            <header class="page-head">
+              <div class="page-heading">
+                <h1 class="page-title">界面基线</h1>
+                <p class="page-subtitle">
+                  冷静的钢灰外壳、白色工作纸面、单一氧化蓝识别色。颜色用于状态与动作，结构靠排版和层级表达。
+                </p>
+              </div>
+              <div class="page-actions">
+                <button class="button" type="button">查看设计说明</button>
+                <button class="button primary" type="button">审阅工作台</button>
+              </div>
+            </header>
+
+            <div class="foundation-grid">
+              <section class="specimen col-5" aria-labelledby="colour-title">
+                <h2 class="specimen-title" id="colour-title">颜色</h2>
+                <p class="specimen-note">接近 3% 的颜色预算。强调色只用于选中和主任务。</p>
+                <div class="token-row">
+                  <div class="token">
+                    <div class="token-swatch token-frame"></div>
+                    <div class="token-name">外壳</div>
+                    <div class="token-value">#EDF1F3</div>
+                  </div>
+                  <div class="token">
+                    <div class="token-swatch token-sheet"></div>
+                    <div class="token-name">纸面</div>
+                    <div class="token-value">#FFFFFF</div>
+                  </div>
+                  <div class="token">
+                    <div class="token-swatch token-text"></div>
+                    <div class="token-name">正文</div>
+                    <div class="token-value">#131719</div>
+                  </div>
+                  <div class="token">
+                    <div class="token-swatch token-accent"></div>
+                    <div class="token-name">氧化蓝</div>
+                    <div class="token-value">#1B6C80</div>
+                  </div>
+                </div>
+              </section>
+
+              <section class="specimen col-7" aria-labelledby="type-title">
+                <h2 class="specimen-title" id="type-title">字体</h2>
+                <p class="specimen-note">Windows 原生字形。界面用 Segoe UI Variable，技术标识用 Cascadia Mono。</p>
+                <div class="type-specimen">
+                  <div class="type-row">
+                    <span class="type-label">页面标题 · 22/650</span>
+                    <span class="type-title">清晰、稳定、可预期</span>
+                  </div>
+                  <div class="type-row">
+                    <span class="type-label">分区标题 · 16/600</span>
+                    <span class="type-section">工具与插件</span>
+                  </div>
+                  <div class="type-row">
+                    <span class="type-label">正文 · 14/400</span>
+                    <span class="type-body">运行工具，查看权限，或者配置一个随手可用的快捷键。</span>
+                  </div>
+                  <div class="type-row">
+                    <span class="type-label">辅助 · 11/400</span>
+                    <span class="type-meta mono">Ctrl K · v0.1.0 · 2026-10-30</span>
+                  </div>
+                </div>
+              </section>
+
+              <section class="specimen col-7" aria-labelledby="controls-title">
+                <h2 class="specimen-title" id="controls-title">控件</h2>
+                <p class="specimen-note">一屏只出现一个实心主操作。其余操作使用描边或文字。</p>
+                <div class="control-specimen">
+                  <button class="button primary" type="button">
+                    打开命令面板
+                    <svg viewBox="0 0 16 16" aria-hidden="true">
+                      <path d="M3 8h9M8.5 4.5 12 8l-3.5 3.5"></path>
+                    </svg>
+                  </button>
+                  <button class="button" type="button">次要操作</button>
+                  <button class="button ghost" type="button">文字操作</button>
+                  <button class="button" type="button" disabled>不可用</button>
+                </div>
+                <div class="divider"></div>
+                <div class="control-specimen">
+                  <div class="field-mini">
+                    <label for="specimen-input">搜索或输入</label>
+                    <input class="text-input" id="specimen-input" value="置顶窗口" />
+                  </div>
+                  <span class="status ready">已启用</span>
+                  <span class="status setup">待授权</span>
+                  <span class="status error">加载失败</span>
+                  <span class="status off">已停用</span>
+                </div>
+              </section>
+
+              <section class="specimen col-5" aria-labelledby="states-title">
+                <h2 class="specimen-title" id="states-title">反馈</h2>
+                <p class="specimen-note">成功、警告、失败都给出下一步；空状态不是终点。</p>
+                <div class="empty-state-mini">
+                  这个分类还没有工具
+                  <div class="empty-next">
+                    <button class="button small" type="button">安装插件</button>
+                  </div>
+                </div>
+                <div class="toast-mini">
+                  <svg class="toast-check" viewBox="0 0 16 16" aria-hidden="true">
+                    <path d="m4 8 2.2 2.2L12 4.5"></path>
+                  </svg>
+                  已保存 qr-kitova.png
+                </div>
+              </section>
+
+              <section class="specimen col-8" aria-labelledby="row-title">
+                <h2 class="specimen-title" id="row-title">工具行的槽位</h2>
+                <p class="specimen-note">每一行都能回答：这是什么、来自哪里、怎么触发、接下来做什么。</p>
+                <div class="anatomy">
+                  <span class="tool-icon" aria-hidden="true">
+                    <svg viewBox="0 0 20 20">
+                      <path d="M10 3v14M5.5 7.5 10 3l4.5 4.5"></path>
+                    </svg>
+                  </span>
+                  <div class="tool-cell">
+                    <div class="tool-copy">
+                      <div class="tool-name">置顶窗口</div>
+                      <div class="tool-desc">把当前窗口保持在其他窗口上方</div>
+                    </div>
+                  </div>
+                  <span class="ledger-cell">系统工具 · 动作</span>
+                  <span class="ledger-cell mono">Ctrl+Alt+K</span>
+                  <button class="button small" type="button">运行</button>
+                </div>
+                <div class="anatomy-label-row" aria-hidden="true">
+                  <span class="anatomy-label anatomy-callout">图标</span>
+                  <span class="anatomy-label">名称与用途</span>
+                  <span class="anatomy-label">来源与类型</span>
+                  <span class="anatomy-label">快捷键</span>
+                  <span class="anatomy-label anatomy-callout">主操作</span>
+                </div>
+              </section>
+
+              <section class="specimen col-4" aria-labelledby="rules-title">
+                <h2 class="specimen-title" id="rules-title">使用边界</h2>
+                <p class="specimen-note">保持公共语言统一，不限制每个模块的内容布局。</p>
+                <ul class="rules-list">
+                  <li>窗口外壳与工作纸面固定，内容自行分区。</li>
+                  <li>一屏最多一个实心主按钮。</li>
+                  <li>状态同时用文字与形状表达。</li>
+                  <li>不使用装饰渐变、发光或悬浮玻璃。</li>
+                  <li>二维码码面保持用户选择的黑白色。</li>
+                  <li>支持浅色、深色、字号与密度四维组合。</li>
+                </ul>
+              </section>
+            </div>
+          </div>
+        </main>
+      </div>
+    </div>
+  </body>
+</html>

@@ -1,0 +1,84 @@
+{
+  "$schema": "../../../schema/plugin.schema.json",
+  "id": "image-toolkit",
+  "name": "图片工具箱",
+  "version": "1.0.0",
+  "description": "本地批量压缩、格式转换、缩放、裁剪、旋转与水印，支持前后预览和 ZIP 导出",
+  "entry": "index.html",
+  "permissions": [
+    "storage",
+    "quick-input:read"
+  ],
+  "window": {
+    "width": 1180,
+    "height": 760,
+    "minWidth": 900,
+    "minHeight": 620,
+    "decorations": false,
+    "chrome": "host",
+    "resizable": true
+  },
+  "features": [
+    {
+      "id": "workspace",
+      "kind": "module",
+      "name": "图片工具箱",
+      "icon": "",
+      "description": "批量压缩、转换、缩放、裁剪与水印",
+      "entry": "index.html",
+      "permissions": [
+        "storage",
+        "quick-input:read"
+      ],
+      "quickInput": ["images"]
+    },
+    {
+      "id": "convert-images",
+      "kind": "action",
+      "name": "转换图片格式",
+      "icon": "",
+      "description": "打开图片工具箱并转换为 WebP",
+      "permissions": [
+        "storage",
+        "quick-input:read"
+      ],
+      "quickInput": ["images"]
+    },
+    {
+      "id": "resize-images",
+      "kind": "action",
+      "name": "调整图片尺寸",
+      "icon": "",
+      "description": "打开图片工具箱并限制图片长边",
+      "permissions": [
+        "storage",
+        "quick-input:read"
+      ],
+      "quickInput": ["images"]
+    },
+    {
+      "id": "crop-images",
+      "kind": "action",
+      "name": "批量裁剪图片",
+      "icon": "",
+      "description": "打开图片工具箱并启用 1:1 裁剪",
+      "permissions": [
+        "storage",
+        "quick-input:read"
+      ],
+      "quickInput": ["images"]
+    },
+    {
+      "id": "watermark-images",
+      "kind": "action",
+      "name": "添加图片水印",
+      "icon": "",
+      "description": "打开图片工具箱并启用文字水印",
+      "permissions": [
+        "storage",
+        "quick-input:read"
+      ],
+      "quickInput": ["images"]
+    }
+  ]
+}

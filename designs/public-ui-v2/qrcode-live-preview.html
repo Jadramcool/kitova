@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>QrPluginView visual harness</title>
+    <script>
+      let callbackId = 1;
+      const params = new URLSearchParams(location.search);
+      const theme = params.get("theme") === "dark" ? "dark" : "light";
+      document.documentElement.dataset.theme = theme;
+      document.documentElement.style.colorScheme = theme;
+
+      function makeMatrix(size = 29) {
+        const modules = Array.from({ length: size }, () => Array(size).fill(0));
+        const finder = (x0, y0) => {
+          for (let y = 0; y < 7; y += 1) {
+            for (let x = 0; x < 7; x += 1) {
+              const edge = x === 0 || x === 6 || y === 0 || y === 6;
+              const core = x >= 2 && x <= 4 && y >= 2 && y <= 4;
+              modules[y0 + y][x0 + x] = edge || core ? 1 : 0;
+            }
+          }
+        };
+        finder(0, 0);
+        finder(size - 7, 0);
+        finder(0, size - 7);
+        for (let i = 8; i < size - 8; i += 1) {
+          modules[6][i] = i % 2;
+          modules[i][6] = i % 2;
+        }
+        let state = 0x21378132;
+        for (let y = 0; y < size; y += 1) {
+          for (let x = 0; x < size; x += 1) {
+            if ((x < 9 && y < 9) || (x > size - 10 && y < 9) || (x < 9 && y > size - 10)) continue;
+            state ^= state << 13;
+            state ^= state >>> 17;
+            state ^= state << 5;
+            modules[y][x] = state & 1;
+          }
+        }
+        const bytes = new Uint8Array(Math.ceil((size * size) / 8));
+        let bit = 0;
+        for (let y = 0; y < size; y += 1) {
+          for (let x = 0; x < size; x += 1) {
+            if (modules[y][x]) bytes[bit >> 3] |= 0x80 >> (bit & 7);
+            bit += 1;
+          }
+        }
+        let binary = "";
+        for (const value of bytes) binary += String.fromCharCode(value);
+        return {
+          version: 3,
+          ecc: "Q",
+          size,
+          modules: btoa(binary),
+          usedBits: 348,
+          capacityBits: 1384,
+          usedBytes: 43,
+          byteCapacity: 173,
+          autoEcc: true,
+          warnings: [],
+        };
+      }
+
+      const matrix = makeMatrix();
+      const invoke = async (command, args) => {
+        if (command === "native_call") {
+          if (args?.method === "encode") return matrix;
+          if (args?.method === "history_list") return { entries: [] };
+          if (args?.method === "history_add") return { id: 1, added: true };
+          return null;
+        }
+        if (command === "storage_load") return {};
+        if (command === "storage_save" || command === "clipboard_write") return null;
+        if (command === "clipboard_read") return "";
+        if (command === "plugin:window|is_maximized") return false;
+        if (command === "plugin:window|theme") return theme;
+        if (command === "plugin:event|listen") return callbackId++;
+        return null;
+      };
+
+      window.__TAURI__ = { core: { invoke } };
+      window.__TAURI_INTERNALS__ = {
+        metadata: { currentWindow: { label: "plugin-qrcode" } },
+        transformCallback: () => callbackId++,
+        unregisterCallback: () => {},
+        invoke,
+      };
+      window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
+        unregisterListener: () => {},
+      };
+    </script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/designs/public-ui-v2/qrcode-live-preview.ts"></script>
+  </body>
+</html>

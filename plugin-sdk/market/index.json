@@ -1,0 +1,59 @@
+{
+  "apiVersion": 1,
+  "plugins": [
+    {
+      "id": "json-formatter",
+      "name": "JSON 工具",
+      "version": "1.0.0",
+      "description": "JSON 解析、格式化、树形折叠、比对与导出（CSV/XML/YAML），带右键复制菜单与长时存储",
+      "author": "Kitova",
+      "download": "packages/json-formatter-1.0.0.zip",
+      "sha256": "c707f4c4e8a6c5017a71ea6550ba8f4ca8320c5f8b69633a2d7c28e7e9a90e57"
+    },
+    {
+      "id": "image-toolkit",
+      "name": "图片工具箱",
+      "version": "1.0.0",
+      "description": "本地批量压缩、格式转换、缩放、裁剪、旋转与水印，支持前后预览和 ZIP 导出",
+      "author": "Kitova",
+      "download": "packages/image-toolkit-1.0.0.zip",
+      "sha256": "09fab6c60c944192bba951704f87f2cab49345ea7b1fcbef940cacafc15960e2"
+    },
+    {
+      "id": "api-workbench",
+      "name": "API 工作台",
+      "version": "1.0.0",
+      "description": "本地 HTTP 客户端，支持环境变量、请求历史、响应格式化与 cURL 导入导出",
+      "author": "Kitova",
+      "download": "packages/api-workbench-1.0.0.zip",
+      "sha256": "5b719c8912a01321c9be4399863a8af2be5b892b0b101a0fe1d83a79dcabe54c"
+    },
+    {
+      "id": "file-toolkit",
+      "name": "文件工具箱",
+      "version": "1.0.0",
+      "description": "本地批量重命名、SHA-256/512 哈希校验与重复文件查找，支持规则预览和重命名撤销",
+      "author": "Kitova",
+      "download": "packages/file-toolkit-1.0.0.zip",
+      "sha256": "f5151f6a2ab18044d426257a0a47d0dedd8c47ac0ed39eb98b19d6135bc1cba4"
+    },
+    {
+      "id": "flutter-packager",
+      "name": "Flutter 调试工作台",
+      "version": "1.1.0",
+      "description": "面向 Flutter 工程的运行、调试、热重载、后台构建、测试、Git 与 Android / iOS / Windows 打包工作台",
+      "author": "Kitova",
+      "download": "packages/flutter-packager-1.1.0.zip",
+      "sha256": "6beb939c36b457fa13edf0f0490551b0a0a671d63c339375973b4db47c2f8174"
+    },
+    {
+      "id": "network-toolbox",
+      "name": "网络工具箱",
+      "version": "1.4.0",
+      "description": "一键断网、全机上行带宽限速、下载与上传测速、适配器信息与网络体检，所有系统变更均需管理员授权",
+      "author": "Kitova",
+      "download": "packages/network-toolbox-1.4.0.zip",
+      "sha256": "051c222c031c2583da9a844636d357cb4924ef6aee2925b4db3d3ffad68695c7"
+    }
+  ]
+}

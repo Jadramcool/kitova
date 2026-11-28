@@ -1,0 +1,18 @@
+# 构建产物
+dist/
+node_modules/
+target/
+src-tauri/target/
+src-tauri/gen/
+
+# 锁文件（由包管理器生成，不手工格式化）
+package-lock.json
+pnpm-lock.yaml
+src-tauri/Cargo.lock
+
+# 插件 SDK：插件是独立分发包，其源码格式由插件作者决定；
+# 且 market/packages/*.zip 已按内容计算 sha256，改动源码会导致校验不一致。
+plugin-sdk/
+
+# 设计稿：headless Chrome 截出的候选方案（html 只是渲染壳，不是产品代码）
+designs/

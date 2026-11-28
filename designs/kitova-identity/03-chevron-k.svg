@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="Chevron K">
+  <path d="M28 18v64" fill="none" stroke="currentColor" stroke-width="14" stroke-linecap="round"/>
+  <path d="M43 50 72 21v20L51 50l21 9v20Z" fill="currentColor"/>
+  <circle cx="43" cy="50" r="5" fill="var(--logo-accent, #65D2E4)"/>
+</svg>

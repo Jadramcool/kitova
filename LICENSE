@@ -1,0 +1,38 @@
+版权所有 © 2026 jdm。保留所有权利。
+Copyright (c) 2026 jdm. All rights reserved.
+
+本软件及其源代码、文档、设计（下称"本软件"）为**专有软件**，受著作权法及相关法律保护。
+
+未经著作权人事先书面许可，任何人不得：
+
+1. 复制、分发、公开传播本软件或其任何部分；
+2. 修改、演绎、反向工程、反编译或反汇编本软件；
+3. 将本软件或其衍生作品用于商业用途；
+4. 再许可、出售、出租、转让本软件。
+
+本软件按"现状"提供，不附带任何明示或默示的保证，包括但不限于对适销性、
+特定用途适用性和非侵权的保证。在任何情况下，著作权人均不对因使用本软件
+而产生的任何索赔、损害或其他责任承担责任。
+
+---
+
+Copyright (c) 2026 jdm. All rights reserved.
+
+This software and its source code, documentation, and design (the "Software")
+are proprietary and confidential. No permission is granted to use, copy,
+modify, merge, publish, distribute, sublicense, or sell copies of the Software
+without the prior written permission of the copyright holder.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---
+
+关于开源：本项目当前为私有项目，未授予任何开源许可。
+后续若决定开源，请将本文件整体替换为相应开源许可证
+（例如 MIT 或 Apache-2.0），并同步更新 README 的「许可」章节。

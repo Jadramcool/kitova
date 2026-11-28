@@ -1,0 +1,8 @@
+{
+  "id": "note",
+  "name": "速记",
+  "version": "1.0.0",
+  "description": "极简便签：内容保存在插件专属存储中，仅声明 storage 权限",
+  "entry": "index.html",
+  "permissions": ["storage"]
+}

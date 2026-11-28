@@ -1,0 +1,281 @@
+/**
+ * Kitova 设计令牌
+ *
+ * 所有组件只引用这里的变量，不写死颜色/间距/圆角。
+ * 深浅色通过 <html data-theme="dark"> 切换（默认跟随系统）。
+ */
+
+/* ---------- 系统图标字体的显式 @font-face 声明 ----------
+ *
+ * 为什么不用 `local("Segoe Fluent Icons")` 直接引用：
+ *
+ * 系统图标字体在 OS/2 表里把**字形框（em box）设得比字身（em square）大**。
+ * 直接 `font: 18px "Segoe MDL2 Assets"` 时，浏览器按它声明的 em box 排版，
+ * 一个 18px 的图标实际会占 ~24px 高、行盒被顶到 ~29px —— 于是图标在卡片里
+ * 看着偏大、基线也不齐。
+ *
+ * 包一层自定义 family 后 `size-adjust: 75%` 把两者拉回 1:1（1.3333 × 0.75 = 1），
+ * 图标就按字号计量：`font-size: 18px` 的图标实际画在 18px 的框里。
+ *
+ * 两条 `local()` 让浏览器在**不联网**的情况下直接取本机字体：
+ * Win11 命中 Fluent Icons，Win10 命中 MDL2 Assets，都没有则整条规则静默失效，
+ * 回落到 `--kt-font-icon` 里同样排好的本地字体名 —— 不会把界面弄坏。
+ */
+@font-face {
+  font-family: "Kitova Segoe Icons";
+  src: local("Segoe Fluent Icons"), local("Segoe MDL2 Assets");
+  size-adjust: 75%;
+}
+
+@font-face {
+  font-family: "Kitova UI";
+  src:
+    local("Segoe UI Variable Text"), local("Segoe UI Variable"), local("Segoe UI"),
+    local("Microsoft YaHei UI");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+:root {
+  /* 物理分辨率缩放：由 src/lib/displayScale.ts 写入；不要按窗口宽度判断屏幕尺寸 */
+  --kt-screen-scale: 1;
+
+  /* ---------- 间距（4px 栅格） ---------- */
+  --kt-space-1: 4px;
+  --kt-space-2: 8px;
+  --kt-space-3: 12px;
+  --kt-space-4: 16px;
+  --kt-space-5: 20px;
+  --kt-space-6: 24px;
+  --kt-space-8: 32px;
+
+  /* ---------- 圆角 ---------- */
+  --kt-radius-xs: 4px;
+  --kt-radius-sm: 6px;
+  --kt-radius-md: 8px;
+  --kt-radius-lg: 12px;
+  --kt-radius-xl: 16px;
+  --kt-radius-full: 999px;
+
+  /* ---------- 阴影 ---------- */
+  --kt-shadow-card: 0 1px 2px rgba(16, 20, 23, 0.04);
+  /* 卡片 hover 抬起 1px 时用的那一档：只比默认多一层扩散，不做「浮空」特效 */
+  --kt-shadow-card-hover: 0 6px 18px rgba(16, 20, 23, 0.09);
+  --kt-shadow-pop: 0 10px 28px rgba(16, 20, 23, 0.14);
+  --kt-shadow-board: 0 12px 32px rgba(0, 0, 0, 0.24);
+
+  /* ---------- 字体 ----------
+     字号用 **rem**（基准 = 根字号 16px）：设置页的「界面字号」改的是根字号，
+     整套文字与图标随之缩放，而间距/圆角/阴影（px）保持不变。
+     换算：0.6875rem=11px · 0.75rem=12px · 0.8125rem=13px · 0.875rem=14px
+          1rem=16px · 1.25rem=20px                                           */
+  --kt-font: "Kitova UI", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+  --kt-font-mono: Consolas, "Cascadia Mono", monospace;
+  /* 系统图标字体显式自托管（不装也能用，但装上才可控 —— 见下方 @font-face 说明） */
+  --kt-font-icon: "Kitova Segoe Icons", "Segoe Fluent Icons", "Segoe MDL2 Assets";
+  --kt-fs-xs: 0.75rem;
+  --kt-fs-sm: 0.8125rem;
+  --kt-fs-md: 0.875rem;
+  --kt-fs-lg: 0.9375rem;
+  --kt-fs-xl: 1rem;
+  --kt-fs-2xl: 1.375rem;
+  --kt-lh: 1.5;
+
+  /* ---------- 图标尺寸 ----------
+     界面里的图标是 emoji / 符号，靠 font-size 定尺寸。单独成组，避免和正文字号
+     混在一起（改字号时误伤图标）。同样用 rem，跟着「界面字号」一起缩放。 */
+  --kt-icon-sm: 0.9375rem; /* 15px 行内小图标、侧栏分类、快速启动条目 */
+  --kt-icon-md: 1.125rem; /* 18px 列表行图标、品牌标记 */
+  --kt-icon-lg: 1.375rem; /* 22px 主题选项、空状态小图 */
+  --kt-icon-xl: 2rem; /* 32px 空状态大图 */
+  --kt-icon-ctl: 1.25rem; /* 20px 标题栏窗口按钮的符号（线性 SVG） */
+
+  /* ---------- 动效 ---------- */
+  --kt-dur-fast: 120ms;
+  --kt-dur: 200ms;
+  --kt-dur-slow: 250ms;
+  --kt-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* ---------- 层级 ---------- */
+  --kt-z-sticky: 10;
+  --kt-z-board: 100;
+  --kt-z-popup: 1000;
+  --kt-z-toast: 2000;
+
+  /* ---------- 语义色（浅色主题） ----------
+     用色纪律（新增颜色前请先读）：
+       accent  只用于「主操作」与「当前选中」（按钮、选中项、左侧强调条）
+       running 只用于「运行中 / 执行中」状态
+       warning 只用于「需要用户处理」（待授权、热键冲突）
+       danger  只用于「破坏性操作」与「加载失败」
+       success 只用于「已完成 / 已验证」
+       其余一切（文字、边框、面、分组标题、已停用）一律用中性灰阶
+     禁止：彩色分组标题、彩色图标底、用状态色做装饰 —— 会把真正需要行动的信号淹没。 */
+  --kt-bg: #edf1f3;
+  --kt-surface: #ffffff;
+  --kt-surface-2: #f6f8f8;
+  --kt-surface-hover: #f1f4f4;
+  --kt-border: #e4e8ea;
+  --kt-border-strong: #ced4d7;
+  --kt-text: #131719;
+  --kt-text-dim: #535c61;
+  --kt-text-muted: #626b70;
+  --kt-text-inverse: #ffffff;
+
+  --kt-accent: #1b6c80;
+  --kt-accent-hover: #15596a;
+  --kt-accent-soft: #e7f2f4;
+  --kt-accent-fg: #ffffff;
+
+  --kt-danger: #b4232c;
+  --kt-danger-soft: #fcecee;
+  --kt-success: #247b50;
+  --kt-success-soft: #e8f5ed;
+  --kt-warning: #8a4d08;
+  --kt-warning-soft: #fff4dd;
+  /* 「运行中」：工具箱必须能表达「点了有没有反应」。
+     不复用 accent —— accent 已经表示「选中 / 主操作」。用较深的中性灰蓝作为
+     短暂状态色，并与 warning / danger 的暖色信号保持距离。 */
+  --kt-running: #4f5c62;
+  --kt-running-soft: #e8edef;
+
+  /* ---------- 布局尺寸 ---------- */
+  /* 主窗口三段式：最窄图标轨道 + 视图内二级分类栏 + 内容区 */
+  --kt-rail-w: 56px;
+  --kt-side-w: 224px;
+  /* 旧版视图骨架的列宽上限；列表 / 卡片页已改为铺满内容区（见 base.css .pane-inner） */
+  --kt-content-max: 1100px;
+  /* 密列表统一行高（工具箱 / 插件 / 市场共用，保证跨视图节奏一致） */
+  --kt-row-h: 54px;
+
+  /* ---------- 工具卡片（当前只有工具箱在用）----------
+     见 docs/UI.md 与 base.css 的 .tcard：min 尺寸只给下限，内容多了自然长高
+     （同排由 grid 拉到一样高）。
+
+     2026-10 从 208×132 放大到 300×216：卡片现在有四个槽位（标题 / 三行描述 /
+     实现方与所需能力 / 通栏操作条），窄卡装不下这么多信息，只能靠拉高
+     换「一屏少一张、每张看得懂」—— 工具箱是「挑一个」，不是「扫一批」。
+
+     图标 48px（原 36px）：图标是卡片上唯一的图形锚点，放大到 48 后
+     「置顶 / 剪贴板 / 脚本」这类差别才能在一瞥里分出来。 */
+  --kt-tool-min-w: 320px;
+  --kt-tool-min-h: 200px;
+  --kt-tool-pad: 16px;
+  --kt-tool-ico: 48px;
+  /* 右上角图标按钮：28px 命中区不随「紧凑档」缩水（密度只压排版，不压手指） */
+  --kt-tool-act: 28px;
+
+  /* ---------- 看板 widget 网格 ----------
+     与 layout.rs 的尺寸模型对齐：height(1/2/3) × 64px + 12px 间距。
+     这里只是把既有数值**命名化**，不改数值 —— 改了会错位既有看板布局。 */
+  --kt-widget-unit: 64px;
+  --kt-widget-gap: 12px;
+
+  /* ---------- 快捷键胶囊 ---------- */
+  --kt-kbd-bg: var(--kt-surface-2);
+  --kt-kbd-border: var(--kt-border);
+  --kt-kbd-fg: var(--kt-text-dim);
+
+  /* ---------- 窗口外壳：标题栏 + 左侧图标轨道 ----------
+     随主题走，不再是「永远深色的品牌底」——固定深色在浅色主题里像嵌了一块黑板。
+     浅色：比内容背景略深一档的冷灰；深色：比内容背景略亮一档，读作「抬起的一条」。 */
+  /* 外壳 → 分类栏 → 内容 是一道三级梯度（#e6eaec → #edf1f3 → #f6f8f8），
+     三级都能区分开，又都还是「浅色」。 */
+  --kt-chrome-bg: #edf1f3;
+  --kt-chrome-border: #d9e0e3;
+  --kt-chrome-fg: #535c61;
+  --kt-chrome-fg-dim: #626b70;
+  --kt-chrome-fg-strong: #131719;
+  --kt-chrome-hover-bg: #e3e8ea;
+  /* 当前页：白色块 + 氧化蓝图标，不用彩色整行填充。 */
+  --kt-chrome-active-bg: #ffffff;
+  --kt-chrome-active-fg: #1b6c80;
+  /* 标题栏上的关闭键悬停色（Windows 习惯的警示红） */
+  --kt-chrome-close-hover: #e81123;
+
+  /* ---------- 视图内二级分类栏 ----------
+     主侧栏属于应用外壳，二级分类栏属于当前页面。两者不共用同一块灰面：
+     主栏沿用 --kt-chrome-bg，靠右边界与内容隔开；二级栏在白纸内退成浅灰，
+     从「去哪里」过渡到「当前页筛选什么」，层级比单纯加一条线更清楚。 */
+  --kt-side-bg: #f6f8f8;
+  --kt-side-border: #e8ecee;
+  --kt-side-fg: #535c61;
+  --kt-side-hover-bg: #e3e8ea;
+  --kt-side-active-bg: #ffffff;
+  --kt-side-active-fg: #1b6c80;
+  --kt-side-head-fg: #626b70;
+
+  /* ---------- 看板专用（半透明悬浮面板） ---------- */
+  --kt-board-bg: rgba(13, 15, 16, 0.92);
+  --kt-board-border: rgba(180, 185, 187, 0.2);
+  --kt-board-text: #f3f5f5;
+  --kt-board-text-dim: #b4b9bb;
+  --kt-board-widget-bg: rgba(21, 24, 26, 0.94);
+  --kt-board-widget-border: rgba(180, 185, 187, 0.16);
+}
+
+html[data-theme="dark"] {
+  --kt-bg: #0b0d0e;
+  --kt-surface: #15181a;
+  --kt-surface-2: #1a1e20;
+  --kt-surface-hover: #22272a;
+  --kt-border: #2a2f32;
+  --kt-border-strong: #3b4448;
+  --kt-text: #f3f5f5;
+  --kt-text-dim: #b5bbbe;
+  --kt-text-muted: #969da0;
+  --kt-text-inverse: #0b0d0e;
+
+  --kt-accent: #66b4c5;
+  --kt-accent-hover: #82c9d7;
+  --kt-accent-soft: rgba(102, 180, 197, 0.16);
+  --kt-accent-fg: #081012;
+
+  /* 深色使用纯中性灰阶，不使用蓝色或石板色的「伪深色」。 */
+  --kt-chrome-bg: #15181a;
+  --kt-chrome-border: #2a2f32;
+  --kt-chrome-fg: #b5bbbe;
+  --kt-chrome-fg-dim: #969da0;
+  --kt-chrome-fg-strong: #f3f5f5;
+  --kt-chrome-hover-bg: #22272a;
+  --kt-chrome-active-bg: #252b2e;
+  --kt-chrome-active-fg: #8bd0df;
+
+  --kt-side-bg: #1a1e20;
+  --kt-side-border: #2a2f32;
+  --kt-side-fg: #b5bbbe;
+  --kt-side-hover-bg: #22272a;
+  --kt-side-active-bg: #252b2e;
+  --kt-side-active-fg: #8bd0df;
+  --kt-side-head-fg: #969da0;
+
+  /* 深色下语义色本身也必须换亮值；只换 -soft 背景会让错误/警告文字失去对比度。 */
+  --kt-danger: #ef6b76;
+  --kt-success: #5fc48c;
+  --kt-warning: #d6a04a;
+  --kt-running: #9aa6ab;
+  --kt-danger-soft: rgba(239, 107, 118, 0.14);
+  --kt-success-soft: rgba(73, 177, 122, 0.14);
+  --kt-warning-soft: rgba(204, 142, 48, 0.16);
+  --kt-running-soft: rgba(180, 185, 187, 0.12);
+  /* 深色下阴影要更实一点才看得出「抬起」，但不能亮成一块光 */
+  --kt-shadow-card-hover: 0 6px 18px rgba(0, 0, 0, 0.45);
+  --kt-shadow-pop: 0 10px 28px rgba(0, 0, 0, 0.55);
+}
+
+/* ---------- 界面密度：紧凑 ----------
+   挂在 <html data-density> 上（与 data-theme 同一套路，见 composables/useDensity.ts）。
+
+   只覆盖**尺寸**令牌，不动结构、不动颜色：行高、卡片最小高、内边距、行距。
+   于是「字号」与「密度」正交 —— 用户可以在「大字 + 紧凑」下用，互不干扰。
+
+   与 data-theme 的区别：主题变的是颜色（有深浅两套值），密度变的是尺寸
+   （只有舒适一套默认值 + 这个紧凑覆盖块），所以不需要第二组默认值。 */
+html[data-density="compact"] {
+  --kt-row-h: 44px;
+  --kt-tool-min-h: 184px;
+  --kt-tool-pad: 12px;
+  --kt-space-3: 10px;
+  --kt-icon-md: 1rem;
+}

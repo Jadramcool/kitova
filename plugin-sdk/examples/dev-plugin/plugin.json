@@ -1,0 +1,27 @@
+{
+  "id": "dev-demo",
+  "name": "开发示例",
+  "version": "0.2.0",
+  "description": "演示开发目录（KITOVA_PLUGIN_DIR）：动作（动作通道）+ 完整界面（独立窗口直调能力桥）",
+  "entry": "index.html",
+  "permissions": ["storage", "notification", "clipboard:read"],
+  "features": [
+    {
+      "id": "ping",
+      "kind": "action",
+      "name": "打个招呼",
+      "icon": "👋",
+      "description": "执行后发一条系统通知（演示 action）",
+      "permissions": ["notification"]
+    },
+    {
+      "id": "full",
+      "kind": "module",
+      "name": "开发示例完整界面",
+      "icon": "🪟",
+      "description": "在独立窗口中打开的完整界面（演示 module：直调 storage_load / notify）",
+      "entry": "index.html",
+      "permissions": ["storage", "notification"]
+    }
+  ]
+}

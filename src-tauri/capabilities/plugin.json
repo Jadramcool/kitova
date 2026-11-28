@@ -1,0 +1,24 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "plugin-base",
+  "description": "插件窗口能力：核心 IPC + 窗口自控（拖拽/置顶/最小化/最大化/关闭）+ **仅能力桥这 7 个自定义命令**。其余自定义命令（grant_plugin / revoke_plugin / market_install / set_config / run_feature / quick_input_stage 等）插件窗口一律调不到——ACL 默认拒绝。这 7 个命令内部还会按插件 manifest 声明做二次校验（PluginContext::require）。清单见 commands.txt，一致性由 src/acl.rs 的测试保证",
+  "windows": ["plugin-*"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-close",
+    "core:window:allow-destroy",
+    "core:window:allow-is-maximized",
+    "core:window:allow-is-always-on-top",
+    "core:window:allow-set-always-on-top",
+    "allow-storage-load",
+    "allow-storage-save",
+    "allow-clipboard-read",
+    "allow-clipboard-write",
+    "allow-quick-input-take",
+    "allow-notify",
+    "allow-native-call"
+  ]
+}

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>系统信息</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: "Segoe UI", "微软雅黑", sans-serif; background: #f0fdf4; padding: 16px; color: #14532d; }
+    h1 { font-size: 16px; margin-bottom: 4px; }
+    .sub { font-size: 12px; color: #6b7280; margin-bottom: 14px; }
+    button {
+      background: #15803d; color: #fff; border: 0; border-radius: 7px;
+      padding: 7px 14px; font-size: 12.5px; cursor: pointer; margin-right: 8px;
+    }
+    button:hover { opacity: .9; }
+    pre {
+      background: #0f172a; color: #86efac; font-size: 12px;
+      border-radius: 8px; padding: 12px; margin-top: 10px;
+      min-height: 40px; white-space: pre-wrap; word-break: break-all;
+    }
+    .err { color: #fca5a5; }
+  </style>
+</head>
+<body>
+  <h1>🖥 系统信息</h1>
+  <div class="sub">通过宿主 native_call 调用 Rust 编译的原生 sidecar 子进程（JSON-RPC over stdio）</div>
+
+  <button onclick="call('ping')">ping</button>
+  <button onclick="call('info')">获取系统信息</button>
+  <input id="echoText" value="你好 sidecar" style="border:1px solid #86efac;border-radius:6px;padding:6px 10px;font-size:12.5px" />
+  <button onclick="call('echo', { text: document.getElementById('echoText').value })">echo</button>
+
+  <pre id="out">（尚未调用）</pre>
+
+  <script>
+    const { invoke } = window.__TAURI__.core;
+
+    async function call(method, params = {}) {
+      const out = document.getElementById("out");
+      out.textContent = "调用中…";
+      try {
+        const result = await invoke("native_call", { method, params });
+        out.textContent = JSON.stringify(result, null, 2);
+      } catch (e) {
+        out.innerHTML = `<span class="err">${String(e).replace(/</g, "&lt;")}</span>`;
+      }
+    }
+  </script>
+</body>
+</html>

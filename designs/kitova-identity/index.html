@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>Kitova — 品牌图形探索</title>
+  <style>
+    :root { color-scheme: light; --ink:#172229; --muted:#667278; --line:#dfe5e7; --paper:#f4f7f7; --accent:#65d2e4; }
+    * { box-sizing:border-box; }
+    body { margin:0; color:var(--ink); background:var(--paper); font-family:"Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI",system-ui,sans-serif; }
+    body::before { content:""; position:fixed; inset:0; pointer-events:none; opacity:.35; background:radial-gradient(circle at 82% 12%, rgba(101,210,228,.18), transparent 28%), linear-gradient(135deg, rgba(255,255,255,.7), transparent 52%); }
+    main { position:relative; width:min(1180px, calc(100% - 48px)); margin:0 auto; padding:72px 0 96px; }
+    header { display:grid; grid-template-columns:1fr auto; align-items:end; gap:32px; padding-bottom:34px; border-bottom:1px solid var(--line); }
+    .eyebrow { margin:0 0 14px; color:var(--muted); font-size:12px; letter-spacing:.22em; text-transform:uppercase; }
+    h1 { margin:0; font-size:clamp(48px,8vw,96px); font-weight:250; letter-spacing:-.065em; line-height:.88; }
+    .intro { max-width:360px; margin:0; color:var(--muted); font-size:14px; line-height:1.85; }
+    .grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:18px; margin-top:38px; }
+    .card { min-height:330px; padding:28px; background:rgba(255,255,255,.78); border:1px solid var(--line); border-radius:24px; display:flex; flex-direction:column; }
+    .mark { width:132px; height:132px; margin:0 auto 30px; color:var(--ink); }
+    .mark img { display:block; width:100%; height:100%; }
+    .id { color:var(--muted); font-family:Consolas,monospace; font-size:11px; letter-spacing:.13em; }
+    h2 { margin:10px 0 10px; font-size:19px; font-weight:600; letter-spacing:-.02em; }
+    p { margin:0; color:var(--muted); font-size:13px; line-height:1.75; }
+    .chosen { margin-top:42px; padding:42px; border-radius:30px; color:#f4f8fa; background:#12191d; display:grid; grid-template-columns:240px 1fr; gap:44px; align-items:center; }
+    .chosen img { width:220px; height:220px; display:block; }
+    .chosen h2 { margin:8px 0 14px; font-size:30px; color:#fff; }
+    .chosen p { color:#b5bbbe; max-width:620px; }
+    .sizes { display:flex; align-items:end; gap:24px; margin-top:30px; }
+    .sizes img { display:block; width:var(--s); height:var(--s); }
+    .legend { display:flex; flex-wrap:wrap; gap:18px; margin-top:18px; color:#969da0; font-size:12px; }
+    .legend span { display:inline-flex; align-items:center; gap:7px; }
+    .dot { width:6px; height:6px; border-radius:50%; background:var(--accent); box-shadow:0 0 0 4px rgba(101,210,228,.1); }
+    footer { margin-top:32px; padding-top:18px; border-top:1px solid var(--line); color:var(--muted); font-size:11px; letter-spacing:.12em; text-transform:uppercase; }
+    @media (max-width:900px) { header,.chosen { grid-template-columns:1fr; } .grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+    @media (max-width:620px) { main { width:min(100% - 28px,1180px); padding-top:42px; } .grid { grid-template-columns:1fr; } .chosen { padding:28px; } .chosen img { width:160px; height:160px; } }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <p class="eyebrow">Kitova · Brand Identity</p>
+      <h1>Your kit.<br/>Your tools.</h1>
+    </div>
+    <p class="intro">图形从字母 K 出发，用四个可拆分模块表达“工具套件”，中心青色节点代表快捷键唤起与插件入坞。目标是几何、克制、能在 16px 图标尺寸下保持可识别。</p>
+  </header>
+
+  <section class="grid" aria-label="Logo variants">
+    <article class="card"><div class="mark"><img src="./01-docked-k.svg" alt="Docked K"/></div><span class="id">01 / DOCKED K</span><h2>停靠式 K</h2><p>一条主轴加两条支臂，像工具停靠到工作台。最容易在极小尺寸下识别。</p></article>
+    <article class="card"><div class="mark"><img src="./02-modular-k.svg" alt="Modular K"/></div><span class="id">02 / MODULAR K</span><h2>模块化 K</h2><p>四段独立模块围绕中心节点组成 K，对应可安装、可组合的插件工具集。</p></article>
+    <article class="card"><div class="mark"><img src="./03-chevron-k.svg" alt="Chevron K"/></div><span class="id">03 / CHEVRON K</span><h2>前进式 K</h2><p>明显的速度感和方向感，适合强调快速唤起，但比模块方案更偏运动品牌。</p></article>
+    <article class="card"><div class="mark"><img src="./04-grid-k.svg" alt="Grid K"/></div><span class="id">04 / GRID K</span><h2>网格 K</h2><p>用离散块面暗示工具格与插件槽位，但缩小后容易显得碎。</p></article>
+    <article class="card"><div class="mark"><img src="./05-loop-k.svg" alt="Orbit K"/></div><span class="id">05 / ORBIT K</span><h2>轨道 K</h2><p>加入环形轨道与远端节点，强调连接与扩展，但识别成本高于模块方案。</p></article>
+    <article class="card"><div class="mark"><img src="./06-cutout-k.svg" alt="Cutout K"/></div><span class="id">06 / CUTOUT K</span><h2>负空间 K</h2><p>更像完整的应用图标，适合深色底板；作为透明品牌字标时适应性较弱。</p></article>
+  </section>
+
+  <section class="chosen">
+    <img src="../../src/assets/brand/kitova-app.svg" alt="采用后的 Kitova 应用图标"/>
+    <div>
+      <span class="id">SELECTED / 02 MODULAR K</span>
+      <h2>模块化 K 是最终方向</h2>
+      <p>它同时表达了 Kitova 的字母身份和产品结构：工具不是一个整块，而是可以按工作流装配的模块。中心节点不是装饰，它代表用户通过一个入口把工具召入当前工作。</p>
+      <div class="sizes" aria-label="Size tests">
+        <img style="--s:112px" src="../../src/assets/brand/kitova-app.svg" alt="112px"/>
+        <img style="--s:48px" src="../../src/assets/brand/kitova-app.svg" alt="48px"/>
+        <img style="--s:32px" src="../../src/assets/brand/kitova-app.svg" alt="32px"/>
+        <img style="--s:20px" src="../../src/assets/brand/kitova-app.svg" alt="20px"/>
+      </div>
+      <div class="legend"><span><i class="dot"></i>中心节点 = 快捷键 / 入坞</span><span>四段模块 = 工具 / 插件</span><span>钢灰底板 = 桌面宿主</span></div>
+    </div>
+  </section>
+
+  <footer>Kitova Brand System · SVG-first · 16px to 1024px · No external runtime assets</footer>
+</main>
+</body>
+</html>

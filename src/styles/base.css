@@ -1,0 +1,1207 @@
+/**
+ * 基础样式：重置 + 统一页面骨架 + 基础组件
+ *
+ * 各视图统一用这里的 .view / .view-head / .btn / .card / .empty，
+ * 具体样式再用 scoped 补充，避免每个视图各写一套。
+ */
+
+/* ---------- 重置 ---------- */
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+}
+
+/* 根字号 = 界面字号的基准：设置页「界面字号」调的就是它。
+   100% = 16px（WebView2 默认），字号/图标用 rem，间距/圆角用 px —— 放大只放大文字。 */
+html {
+  font-size: calc(16px * var(--kt-screen-scale, 1));
+}
+
+body {
+  font-family: var(--kt-font);
+  font-size: var(--kt-fs-md);
+  line-height: var(--kt-lh);
+  color: var(--kt-text);
+  background: var(--kt-bg);
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+a {
+  color: var(--kt-accent);
+  text-decoration: none;
+}
+
+code {
+  font-family: var(--kt-font-mono);
+  font-size: 0.9em;
+  background: var(--kt-surface-2);
+  padding: 1px 5px;
+  border-radius: var(--kt-radius-xs);
+}
+
+/* 细滚动条 */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--kt-border-strong);
+  border: 3px solid transparent;
+  background-clip: content-box;
+  border-radius: var(--kt-radius-full);
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--kt-text-muted);
+  background-clip: content-box;
+}
+
+/* ---------- 页面骨架 ---------- */
+
+/* 视图根容器：页头固定，正文滚动 */
+.view {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.view-head {
+  flex-shrink: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--kt-space-4);
+  padding: var(--kt-space-5) var(--kt-space-6) var(--kt-space-4);
+  border-bottom: 1px solid var(--kt-border);
+}
+
+.view-heading {
+  flex: 1;
+  min-width: 0;
+}
+.view-title {
+  font-size: var(--kt-fs-2xl);
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  line-height: 1.2;
+}
+.view-sub {
+  margin-top: var(--kt-space-1);
+  font-size: var(--kt-fs-sm);
+  color: var(--kt-text-dim);
+}
+.view-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--kt-space-2);
+  flex-shrink: 0;
+}
+
+.view-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: var(--kt-space-5) var(--kt-space-6);
+}
+.view-inner {
+  max-width: var(--kt-content-max);
+}
+
+/* ---------- 按钮 ---------- */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px var(--kt-space-3);
+  font-size: var(--kt-fs-sm);
+  border-radius: var(--kt-radius-md);
+  border: 1px solid transparent;
+  background: var(--kt-accent);
+  color: var(--kt-accent-fg);
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background var(--kt-dur-fast) var(--kt-ease),
+    border-color var(--kt-dur-fast) var(--kt-ease),
+    color var(--kt-dur-fast) var(--kt-ease);
+}
+.btn:hover:not(:disabled) {
+  background: var(--kt-accent-hover);
+}
+.btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* 次要操作：比主按钮更轻，避免密列表里两个实心按钮抢注意力 */
+.btn.ghost {
+  background: transparent;
+  border-color: var(--kt-border);
+  color: var(--kt-text);
+}
+.btn.ghost:hover:not(:disabled) {
+  background: var(--kt-surface-hover);
+  border-color: var(--kt-border-strong);
+}
+
+/* 次要主操作：主按钮的弱化版（如工具箱的「执行」） */
+.btn.subtle-primary {
+  background: transparent;
+  border-color: var(--kt-accent);
+  color: var(--kt-accent);
+}
+.btn.subtle-primary:hover:not(:disabled) {
+  background: var(--kt-accent-soft);
+}
+
+.btn.on {
+  background: transparent;
+  border-color: var(--kt-accent);
+  color: var(--kt-accent);
+}
+
+/* ---------- 表单 ---------- */
+.input {
+  height: 34px;
+  padding: 0 var(--kt-space-3);
+  font-size: var(--kt-fs-sm);
+  background: var(--kt-surface);
+  color: var(--kt-text);
+  border: 1px solid var(--kt-border);
+  border-radius: var(--kt-radius-md);
+  outline: none;
+  transition: border-color var(--kt-dur-fast) var(--kt-ease);
+}
+.input::placeholder {
+  color: var(--kt-text-muted);
+}
+.input:focus {
+  border-color: var(--kt-accent);
+}
+
+/* 带图标的搜索框 */
+.search {
+  position: relative;
+}
+.search .input {
+  padding-left: 30px;
+  width: 100%;
+}
+.search::before {
+  content: "\e721";
+  font-family: var(--kt-font-icon);
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: var(--kt-fs-xs);
+  opacity: 0.6;
+  pointer-events: none;
+}
+
+/* ---------- 卡片 ---------- */
+.card {
+  background: var(--kt-surface);
+  border: 1px solid var(--kt-border);
+  border-radius: var(--kt-radius-lg);
+  padding: var(--kt-space-5);
+}
+
+/* 分区标题 */
+.section-title {
+  display: flex;
+  align-items: center;
+  gap: var(--kt-space-2);
+  /* 上方留白给「上一组的最后一行」，下方留白给「本组第一行」——
+     前者必须更大，否则分组层级看不出来 */
+  margin: var(--kt-space-5) 0 var(--kt-space-3);
+  font-size: var(--kt-fs-sm);
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--kt-text-muted);
+  text-transform: none;
+}
+.section-title:first-child {
+  margin-top: 0;
+}
+.section-title .count {
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--kt-text-muted);
+}
+
+/* ---------- 双栏：左分类 + 右内容（工具箱 / 插件 / 市场 / 设置共用） ---------- */
+.split {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+.side {
+  width: var(--kt-side-w);
+  flex-shrink: 0;
+  overflow-y: auto;
+  padding: var(--kt-space-3) var(--kt-space-2);
+  background: var(--kt-side-bg);
+  border-right: 1px solid var(--kt-side-border);
+}
+
+.side-group {
+  padding: var(--kt-space-4) 10px var(--kt-space-2);
+  font-size: var(--kt-fs-sm);
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--kt-side-head-fg);
+  text-transform: none;
+}
+.side-group:first-child {
+  padding-top: var(--kt-space-1);
+}
+
+.side-item {
+  display: flex;
+  align-items: center;
+  gap: var(--kt-space-2);
+  width: 100%;
+  padding: 9px 10px;
+  font-size: var(--kt-fs-md);
+  text-align: left;
+  color: var(--kt-side-fg);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--kt-radius-md);
+  cursor: pointer;
+  transition:
+    background var(--kt-dur-fast) var(--kt-ease),
+    color var(--kt-dur-fast) var(--kt-ease),
+    border-color var(--kt-dur-fast) var(--kt-ease);
+}
+.side-item:hover {
+  background: var(--kt-side-hover-bg);
+  color: var(--kt-text);
+}
+.side-item.active {
+  background: var(--kt-side-active-bg);
+  color: var(--kt-side-active-fg);
+  border-color: var(--kt-border);
+  font-weight: 600;
+}
+
+.side-ico {
+  flex-shrink: 0;
+  width: 18px;
+  /* 与功能区图标同族：分类图标也用图标字体码位（避免 emoji 掉出尺寸体系） */
+  font-family: var(--kt-font-icon);
+  font-size: var(--kt-icon-sm);
+  line-height: 1;
+  text-align: center;
+}
+.side-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.side-count {
+  flex-shrink: 0;
+  font-size: var(--kt-fs-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--kt-text-muted);
+}
+.side-item.active .side-count {
+  color: var(--kt-side-active-fg);
+}
+
+/* 右侧内容区（分类栏已占位，故左侧不再留大内边距） */
+.pane {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.pane-body {
+  flex: 1;
+  overflow-y: auto;
+  /* 底部多留一点：页脚提示文字不该贴着窗口边缘 */
+  padding: var(--kt-space-4) var(--kt-space-5) var(--kt-space-6);
+}
+.pane-inner {
+  /* 铺满内容区：全屏 / 宽窗口时行必须占满宽度。
+     此前封顶 `--kt-content-max`（1100px），窗口一宽右侧就空出一大片，
+     看起来像没渲染完。列表行、卡片网格都跟着内容区走。 */
+  max-width: none;
+}
+
+/* ---------- 列表：一行一项 ----------
+   行距与行内留白是全应用统一的节奏：8px 行距 + 12px 上下留白。
+   早期是 2px 行距 + 相邻 1px 分隔线，行与行糊成一片（像表格），
+   扫视时找不到行界；现在靠间距分组，不再画分隔线。 */
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kt-space-2);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--kt-space-3);
+  min-height: var(--kt-row-h);
+  /* 左边留出 3px 给「已启用」强调条，同时保持各状态内边距一致 */
+  padding: var(--kt-space-3) var(--kt-space-3) var(--kt-space-3) var(--kt-space-4);
+  background: var(--kt-surface);
+  border: 1px solid transparent;
+  border-radius: var(--kt-radius-md);
+  position: relative;
+  /* 收紧圆角，让左侧强调条贴合边缘而不是被切在圆角外 */
+  overflow: hidden;
+  transition:
+    background var(--kt-dur-fast) var(--kt-ease),
+    border-color var(--kt-dur-fast) var(--kt-ease),
+    box-shadow var(--kt-dur-fast) var(--kt-ease);
+}
+.row:hover {
+  background: var(--kt-surface-hover);
+  box-shadow: var(--kt-shadow-card);
+  border-color: var(--kt-border-strong);
+  z-index: 1;
+}
+
+/* 选中 / 已启用：左侧强调色条 + 浅色底，扫视时一眼分辨 */
+.row.on {
+  background: var(--kt-accent-soft);
+}
+.row:not(.on) {
+  border-color: var(--kt-border);
+}
+.row.on::before {
+  content: "";
+  position: absolute;
+  left: 1px;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 0 var(--kt-radius-full) var(--kt-radius-full) 0;
+  background: var(--kt-accent);
+}
+
+/* 需要用户处理的行（如待授权）：同构但用警示色，和「已启用」区分开 */
+.row.attention {
+  background: var(--kt-warning-soft);
+}
+.row.attention::before {
+  content: "";
+  position: absolute;
+  left: 1px;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 0 var(--kt-radius-full) var(--kt-radius-full) 0;
+  background: var(--kt-warning);
+}
+
+.row-ico {
+  flex-shrink: 0;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  font-family: var(--kt-font-icon);
+  font-size: var(--kt-icon-md);
+  line-height: 1;
+  border-radius: var(--kt-radius-sm);
+  background: var(--kt-surface-2);
+}
+.row-ico:has(> .tool-pictogram[data-icon-key]) {
+  font-size: 26px;
+  background: transparent;
+}
+
+/* ToolIcon 的图片资产在任意父级字号下都锁定为 1em，避免按 256px 原图溢出。 */
+.tool-pictogram[data-icon-key] {
+  width: 1em;
+  height: 1em;
+  max-width: 1em;
+  max-height: 1em;
+  overflow: hidden;
+}
+.tool-pictogram[data-icon-key] img {
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--kt-space-1);
+}
+.row-name {
+  display: flex;
+  align-items: center;
+  gap: var(--kt-space-2);
+  font-size: var(--kt-fs-md);
+  font-weight: 600;
+  line-height: 1.35;
+}
+.row-name > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.row-desc {
+  font-size: var(--kt-fs-sm);
+  line-height: 1.5;
+  color: var(--kt-text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.row-meta {
+  flex-shrink: 0;
+  font-size: var(--kt-fs-xs);
+  color: var(--kt-text-muted);
+}
+.row-actions {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--kt-space-2);
+}
+
+/* ---------- 小标签 ---------- */
+.tag {
+  flex-shrink: 0;
+  font-size: var(--kt-fs-xs);
+  line-height: 1.6;
+  padding: 0 7px;
+  border: 1px solid var(--kt-border);
+  border-radius: var(--kt-radius-xs);
+  color: var(--kt-text-muted);
+}
+.tag.on {
+  color: var(--kt-accent);
+  border-color: var(--kt-accent);
+}
+.tag.warn {
+  color: var(--kt-warning);
+  border-color: var(--kt-warning);
+}
+.tag.ok {
+  color: var(--kt-success);
+  border-color: var(--kt-success);
+}
+.tag.err {
+  color: var(--kt-danger);
+  border-color: var(--kt-danger);
+}
+
+/* ---------- 状态点 ---------- */
+.dot {
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  border-radius: var(--kt-radius-full);
+  background: var(--kt-text-muted);
+}
+.dot.ok {
+  background: var(--kt-success);
+}
+.dot.warn {
+  background: var(--kt-warning);
+}
+.dot.err {
+  background: var(--kt-danger);
+}
+
+/* ---------- 按钮尺寸 ---------- */
+.btn.sm {
+  padding: 4px 10px;
+  font-size: var(--kt-fs-xs);
+}
+.btn.icon {
+  padding: 0;
+  width: 28px;
+  height: 28px;
+  font-size: var(--kt-fs-md);
+}
+
+/* ---------- 骨架屏（加载态优于空白闪动） ---------- */
+.skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kt-space-2);
+}
+/* 与真实行的高度接近：骨架换成内容时不该「跳一下」 */
+.skeleton-row {
+  height: 68px;
+  border-radius: var(--kt-radius-md);
+  background: linear-gradient(
+    90deg,
+    var(--kt-surface-2) 25%,
+    var(--kt-surface-hover) 37%,
+    var(--kt-surface-2) 63%
+  );
+  background-size: 400% 100%;
+  animation: kt-shimmer 1.4s ease infinite;
+}
+@keyframes kt-shimmer {
+  from {
+    background-position: 100% 50%;
+  }
+  to {
+    background-position: 0 50%;
+  }
+}
+
+/* ---------- 区块说明（页头下方一行提示） ---------- */
+.hint {
+  margin-bottom: var(--kt-space-3);
+  font-size: var(--kt-fs-sm);
+  color: var(--kt-text-dim);
+}
+.hint:last-child {
+  margin-bottom: 0;
+}
+
+/* ---------- 空状态 ---------- */
+.empty {
+  padding: var(--kt-space-8) var(--kt-space-5);
+  text-align: center;
+  color: var(--kt-text-dim);
+  font-size: var(--kt-fs-sm);
+  background: var(--kt-surface);
+  border: 1px dashed var(--kt-border);
+  border-radius: var(--kt-radius-lg);
+}
+.empty-ico {
+  /* 空态大图标同样用图标字体：emoji 是彩色位图，与线性图标/主题不搭 */
+  font-family: var(--kt-font-icon);
+  font-size: var(--kt-icon-xl);
+  line-height: 1;
+  opacity: 0.5;
+  margin-bottom: var(--kt-space-2);
+}
+.empty-title {
+  font-size: var(--kt-fs-lg);
+  font-weight: 600;
+  color: var(--kt-text);
+  margin-bottom: var(--kt-space-1);
+}
+
+/* ---------- 轻提示 ---------- */
+.toast {
+  position: fixed;
+  right: var(--kt-space-5);
+  bottom: var(--kt-space-5);
+  z-index: var(--kt-z-toast);
+  padding: var(--kt-space-2) var(--kt-space-4);
+  font-size: var(--kt-fs-sm);
+  color: var(--kt-text-inverse);
+  background: var(--kt-text);
+  border-radius: var(--kt-radius-md);
+  box-shadow: var(--kt-shadow-pop);
+}
+.toast.err {
+  background: var(--kt-danger);
+  color: #fff;
+}
+
+/* ============================================================
+   工具的两个形态（.tcard 卡片态 / .trow 行态）
+   ============================================================
+   设计约定：插件、市场条目、看板卡片都是「工具」的不同处境，共用**五个槽位** ——
+   图标 · 名称+类型 · 来源 · 状态 · 动作。两种形态只是同一套槽位的两种排布：
+
+     .tcard  卡片态：工具箱页、看板（用户在「挑工具」，需要描述与动作都可见）
+     .trow   行态：  插件页、市场页、输入面板（用户在「管理一批」，需要高密度）
+
+   状态用**三件套**表达，缺一不可：
+     ① 左侧 3px 边条 —— 滚动中也能靠颜色认出状态
+     ② .tag 文字    —— 颜色说不清的就用词说
+     ③ 主操作       —— 看到状态后立刻能做什么
+
+   六种状态：默认（可用）· .on 已启用 · .off 已停用 · .attn 待授权 · .run 运行中
+   （加载失败用 .err 的行内表现，不加边条色，见 docs/UI.md 状态语义表）
+
+   为什么保留旧的 .row / .fcard：允许一页页迁移，不出现「改到一半两套卡片并存」
+   的中间态。迁移时保证同一页面内不混用即可。
+   ============================================================ */
+
+/* ---------- 工具卡片（卡片态） ---------- */
+.tcard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--kt-space-3);
+  /* 只给下限：描述一行时不撑高，两行时自然长高（同排高度仍对齐） */
+  min-height: var(--kt-tool-min-h);
+  padding: var(--kt-tool-pad);
+  background: var(--kt-surface);
+  border: 1px solid var(--kt-border);
+  border-radius: var(--kt-radius-lg);
+  /* 操作条用负外边距铺到圆角边缘，裁掉方角 */
+  overflow: hidden;
+  transition:
+    border-color var(--kt-dur-fast) var(--kt-ease),
+    background var(--kt-dur-fast) var(--kt-ease),
+    box-shadow var(--kt-dur-fast) var(--kt-ease),
+    transform var(--kt-dur-fast) var(--kt-ease);
+}
+/* hover 抬 1px：卡片从「纸面上的一格」变成「可以拿起来的一张」。
+   只在指针 / 键盘进入时才发生，静态一屏仍然安静。 */
+.tcard:hover {
+  border-color: var(--kt-border-strong);
+  box-shadow: var(--kt-shadow-card-hover);
+  transform: translateY(-1px);
+}
+
+/* ---------- 状态表达（2026-11 改）：不再有左侧 3px 竖条 ----------
+   竖条把卡片切成「状态条 + 内容」两块，在 320px 宽的卡上又重又抢眼；
+   运行中改由底部主操作的加载态表达，卡片本体保持中性。 */
+
+/* 菜单是头部里的绝对定位浮层，卡片本体的 overflow: hidden 会把它裁掉。
+   菜单用 v-if 渲染 —— 只有展开时 DOM 里才有 .tc-menu，:has 因此天然等价于
+   「当前展开了菜单的那张卡」；同时把整张卡抬到相邻卡之上。 */
+.tcard:has(.tc-menu) {
+  overflow: visible;
+  z-index: 5;
+}
+
+/* 三种状态仍靠各自的浅底表达（工具箱当前只用到 .run，其余留给后续页面）：
+   去掉边条后底色本身就是状态信号，不需要再叠一条彩色竖线。 */
+.tcard.on {
+  background: var(--kt-accent-soft);
+}
+.tcard.off {
+  background: var(--kt-surface-2);
+}
+.tcard.attn {
+  background: var(--kt-warning-soft);
+}
+/* 运行中：短暂状态既不染底也不加边条 —— 染底会让界面闪一下。
+   视觉全交给底部主操作按钮的加载态（见 .btn.is-busy）。 */
+
+/* 卡片内部槽位 */
+.tc-head {
+  position: relative; /* .tc-menu 的定位参照 */
+  display: flex;
+  align-items: center;
+  gap: var(--kt-space-3);
+  min-width: 0;
+}
+.tc-ico {
+  flex-shrink: 0;
+  width: var(--kt-tool-ico);
+  height: var(--kt-tool-ico);
+  display: grid;
+  place-items: center;
+  /* 图标字体：清单 icon 是 Segoe 图标码位，见 docs/UI.md §4「图标来源」 */
+  font-family: var(--kt-font-icon);
+  font-size: var(--kt-icon-lg);
+  line-height: 1;
+  color: var(--kt-accent);
+  border: 1px solid var(--kt-border); /* 给图形锚点一个轻边框，白卡上更稳 */
+  border-radius: var(--kt-radius-lg);
+  /* 中性底而不是 accent 软底：浅底卡片（.on/.off/.attn）的底色本身就是
+     强调色，图标再压一层同色会糊成一块；中性底在所有状态下都读得清 */
+  background: var(--kt-surface-2);
+}
+/* 彩色工具图已自带底板：槽位只负责尺寸，不再套第二层灰底 / 描边。 */
+.tc-ico:has(> .tool-pictogram[data-icon-key]) {
+  font-size: calc(var(--kt-tool-ico) - 6px);
+  background: transparent;
+  border-color: transparent;
+}
+.tc-title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+/* 名称与类型标签同一行：标签是名称的注脚，不该单独占一行把标题挤成两行 */
+.tc-line {
+  display: flex;
+  align-items: center;
+  gap: var(--kt-space-2);
+  min-width: 0;
+}
+.tc-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: var(--kt-fs-lg);
+  font-weight: 600;
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 元信息行：类型标签 + 来源 + 版本 */
+.tc-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--kt-space-2);
+  min-width: 0;
+}
+
+/* 来源：让「这工具属于谁」在卡片内部也可见，而不是只靠外部的分组标题。
+   名字可能很长（插件名）；单行省略，完整值进 title */
+.tc-org {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--kt-fs-xs);
+  color: var(--kt-text-muted);
+}
+/* 版本：等宽 + 更轻，读作「来源的注脚」而不是第三个标签；
+   插件没写版本号（内嵌清单兜底失败）时整段不渲染 */
+.tc-ver {
+  flex-shrink: 0;
+  font-family: var(--kt-font-mono);
+  font-size: var(--kt-fs-xs);
+  color: var(--kt-text-muted);
+  opacity: 0.75;
+}
+.tc-meta-divider {
+  flex: 0 0 1px;
+  width: 1px;
+  height: 10px;
+  background: var(--kt-border-strong);
+}
+.tc-impl {
+  flex-shrink: 0;
+  font-size: var(--kt-fs-xs);
+  color: var(--kt-text-muted);
+}
+
+/* ---------- 卡片右上角：⋯ 动作菜单 ----------
+   原来是「移出」一颗纯文字按钮：破坏性动作却一步可达、hover 才现身。
+   现在低频动作（含移出）收进 ⋯ 菜单，移到分隔线下方并用 danger 色。
+   整组默认隐去，避免一屏 9 组按钮把主操作切碎；用 opacity 而不是 display，
+   Tab 与读屏始终能到达，菜单展开时保持可见。 */
+.tc-actions {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--kt-space-1);
+  opacity: 0;
+  transition: opacity var(--kt-dur-fast) var(--kt-ease);
+}
+.tcard:hover .tc-actions,
+.tcard:focus-within .tc-actions,
+.tcard:has(.tc-menu) .tc-actions {
+  opacity: 1;
+}
+.tc-act {
+  flex-shrink: 0;
+  width: var(--kt-tool-act);
+  height: var(--kt-tool-act);
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--kt-radius-sm);
+  background: transparent;
+  color: var(--kt-text-muted);
+  cursor: pointer;
+  transition:
+    background var(--kt-dur-fast) var(--kt-ease),
+    color var(--kt-dur-fast) var(--kt-ease),
+    border-color var(--kt-dur-fast) var(--kt-ease);
+}
+.tc-act svg {
+  width: 16px;
+  height: 16px;
+}
+.tc-act:hover:not(:disabled) {
+  background: var(--kt-surface-2);
+  border-color: var(--kt-border);
+  color: var(--kt-text);
+}
+.tc-act:focus-visible,
+.mi:focus-visible {
+  outline: 2px solid var(--kt-accent);
+  outline-offset: 2px;
+}
+.tc-act:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.tc-act.kebab[aria-expanded="true"] {
+  background: var(--kt-surface-2);
+  border-color: var(--kt-border);
+  color: var(--kt-text);
+}
+
+/* 动作菜单：靠右挂在头部下方。危险项在分隔线之后并用 danger 色，
+   意味着「移出」至少要点两下，误触成本不再是 1 次点击。 */
+.tc-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 7;
+  width: 212px;
+  padding: 5px;
+  background: var(--kt-surface);
+  border: 1px solid var(--kt-border-strong);
+  border-radius: var(--kt-radius-md);
+  box-shadow: var(--kt-shadow-pop);
+}
+.mi {
+  width: 100%;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--kt-radius-sm);
+  background: transparent;
+  color: var(--kt-text-dim);
+  font-size: var(--kt-fs-sm);
+  text-align: left;
+  cursor: pointer;
+}
+.mi svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  opacity: 0.8;
+}
+.mi:hover:not(:disabled),
+.mi:focus-visible {
+  background: var(--kt-surface-2);
+  color: var(--kt-text);
+}
+.mi:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.mi-sep {
+  height: 1px;
+  margin: 5px 4px;
+  background: var(--kt-border);
+}
+.mi.danger {
+  color: var(--kt-danger);
+}
+.mi.danger:hover:not(:disabled),
+.mi.danger:focus-visible {
+  background: var(--kt-danger-soft);
+  color: var(--kt-danger);
+}
+
+/* 描述最多三行：清单里多数文案一两句讲得完，少数（带用法说明的）需要三行。
+   min-height 只留两行：给短文案省下一行，长文案最多自然长到三行；
+   同排参差由 grid 的默认 stretch 拉平。 */
+.tc-desc {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  text-wrap: pretty;
+  font-size: var(--kt-fs-sm);
+  line-height: 1.5;
+  /* 短描述也占两行：同排卡片的事实行才在同一条水平线上 */
+  min-height: 3em;
+  color: var(--kt-text-dim);
+  overflow: hidden;
+}
+/* 事实行：实现方 + 这个功能自己要碰的能力。
+   做成「标签: 值」的胶囊而不是又一行小字，是因为它是**可扫的关键词**
+   （宿主 / 插件页面 / 剪贴板），而不是连贯句子。 */
+.tc-facts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--kt-space-1) var(--kt-space-2);
+}
+.tc-fact {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0 var(--kt-space-2);
+  font-size: var(--kt-fs-xs);
+  line-height: 1.8;
+  color: var(--kt-text-muted);
+  background: var(--kt-surface-2);
+  border: 1px solid var(--kt-border);
+  border-radius: var(--kt-radius-sm);
+}
+.tc-fact-k {
+  flex-shrink: 0;
+  opacity: 0.7;
+}
+.tc-fact-v {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--kt-text-dim);
+}
+/* 需要的能力：虚线边框 + 警示色文字 —— 它是权限，不该和「实现方」长得一样 */
+.tc-fact.perm {
+  border-style: dashed;
+}
+.tc-fact.perm .tc-fact-v {
+  color: var(--kt-warning);
+  white-space: normal;
+}
+
+/* 操作条通栏：负外边距吃掉卡片内边距，让底色与分隔线一路铺到圆角边缘 ——
+   操作区和阅读区因此是两块，而不是最后一行。
+   margin-top: auto 把操作条压到卡片底部：多出来的高度落在「事实行」与
+   操作条之间，而不是把描述和事实撑开 —— 描述与事实是同一组阅读内容 */
+.tc-foot {
+  margin: auto calc(-1 * var(--kt-tool-pad)) calc(-1 * var(--kt-tool-pad));
+  display: flex;
+  align-items: center;
+  gap: var(--kt-space-2);
+  padding: var(--kt-space-2) var(--kt-tool-pad);
+  /* 只留分隔线，不铺底色：白卡上灰带偏脏，浅底卡片（.on/.off/.attn）上
+     更需要一个中性分隔而不是第二种底色 */
+  border-top: 1px solid var(--kt-border);
+}
+.tc-foot .spacer {
+  flex: 1;
+}
+
+/* 卡片 hover 时主操作由描边升为实心：静态一屏保持克制，指针一进来
+   「打开 / 执行」立刻成为卡上唯一的重音，和左边的快捷键芯片拉开层级。
+   只在 .tcard 内生效，其它页面的 .btn.subtle-primary 不受影响。 */
+.tcard:hover .btn.subtle-primary:not(:disabled),
+.tcard:focus-within .btn.subtle-primary:not(:disabled) {
+  background: var(--kt-accent);
+  color: var(--kt-accent-fg);
+}
+.tcard:hover .btn.subtle-primary:hover:not(:disabled),
+.tcard:focus-within .btn.subtle-primary:hover:not(:disabled) {
+  background: var(--kt-accent-hover);
+  border-color: var(--kt-accent-hover);
+}
+
+/* 运行中：被点中的那个主操作自己变成加载态 —— 反馈就在操作发生的位置，
+   不用在卡片边缘另挂一条会闪的竖线，也不用染整卡。 */
+.btn.is-busy {
+  position: relative;
+  padding-left: 26px;
+}
+.btn.is-busy:disabled {
+  opacity: 0.8;
+}
+.btn.is-busy::before {
+  content: "";
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  margin-top: -3px;
+  border-radius: var(--kt-radius-full);
+  background: currentColor;
+  animation: kt-busy-pulse 900ms var(--kt-ease) infinite;
+}
+@keyframes kt-busy-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.8);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tcard,
+  .tcard:hover,
+  .tc-actions,
+  .tc-act,
+  .mi {
+    transition: none;
+    transform: none;
+  }
+  .btn.is-busy::before {
+    animation: none;
+    opacity: 0.85;
+  }
+}
+
+/* ---------- 工具行（行态） ---------- */
+.trow {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--kt-space-3);
+  min-height: var(--kt-row-h);
+  /* 左边留出 3px 给状态边条，同时保持各状态内边距一致 */
+  padding: var(--kt-space-3) var(--kt-space-3) var(--kt-space-3) var(--kt-space-4);
+  background: var(--kt-surface);
+  border: 1px solid var(--kt-border);
+  border-radius: var(--kt-radius-md);
+  overflow: hidden;
+  transition:
+    background var(--kt-dur-fast) var(--kt-ease),
+    border-color var(--kt-dur-fast) var(--kt-ease),
+    box-shadow var(--kt-dur-fast) var(--kt-ease);
+}
+.trow:hover {
+  background: var(--kt-surface-hover);
+  border-color: var(--kt-border-strong);
+  box-shadow: var(--kt-shadow-card);
+  z-index: 1;
+}
+
+/* 状态边条：行态内缩（行高 54px，全高会顶到上下边框） */
+.trow::before {
+  content: "";
+  position: absolute;
+  left: 1px;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 0 var(--kt-radius-full) var(--kt-radius-full) 0;
+  background: transparent;
+}
+.trow.on {
+  background: var(--kt-accent-soft);
+}
+.trow.on::before {
+  background: var(--kt-accent);
+}
+.trow.attn {
+  background: var(--kt-warning-soft);
+}
+.trow.attn::before {
+  background: var(--kt-warning);
+}
+.trow.off {
+  background: var(--kt-surface-2);
+}
+.trow.off::before {
+  background: var(--kt-border-strong);
+}
+
+/* 行内槽位**复用既有的** .row-ico / .row-main / .row-name / .row-desc / .row-actions。
+   不另起一套 .tr-* 名字 —— 它们本来就是「行」的槽位，与容器叫 .row 还是 .trow 无关。
+   好处：迁移一个页面只需改容器类名，不必重命名所有槽位；而 CSS 类名改错**没有编译期
+   报错**，会静默丢样式，所以少一次批量重命名就少一类隐患。 */
+
+/* 加载失败：虚线红框图标 + 名称标红，一眼看出「这个坏了」 */
+.row-ico.err {
+  background: transparent;
+  border: 1px dashed var(--kt-danger);
+}
+.row-name.err > span:first-child {
+  color: var(--kt-danger);
+}
+
+/* ---------- 动作菜单触发器 ----------
+   动作收敛到「1 个主操作 + ⋯ 菜单」：行内按钮一多就必然挤压，
+   而缩小字号硬撑的代价是整页的可读性。 */
+.kebab {
+  flex-shrink: 0;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: var(--kt-radius-sm);
+  background: transparent;
+  color: var(--kt-text-dim);
+  font-size: var(--kt-fs-lg);
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background var(--kt-dur-fast) var(--kt-ease),
+    color var(--kt-dur-fast) var(--kt-ease),
+    border-color var(--kt-dur-fast) var(--kt-ease);
+}
+.kebab:hover {
+  background: var(--kt-surface);
+  border-color: var(--kt-border);
+  color: var(--kt-text);
+}
+
+/* ---------- 快捷键胶囊 ----------
+   原则：快捷键要画在界面上，不能只写在文档里。 */
+.kbd {
+  display: inline-block;
+  font-family: var(--kt-font);
+  font-size: var(--kt-fs-xs);
+  line-height: 1.5;
+  padding: 1px 6px;
+  color: var(--kt-kbd-fg);
+  background: var(--kt-kbd-bg);
+  border: 1px solid var(--kt-kbd-border);
+  border-bottom-width: 2px;
+  border-radius: var(--kt-radius-xs);
+  white-space: nowrap;
+}
+/* 底部提示条：输入面板与列表页的键盘说明 */
+.kbd-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--kt-space-4);
+  flex-shrink: 0;
+  padding: var(--kt-space-2) var(--kt-space-4);
+  font-size: var(--kt-fs-xs);
+  color: var(--kt-text-muted);
+  border-top: 1px solid var(--kt-border);
+}
+.kbd-bar .item {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+/* ---------- 状态色扩展 ---------- */
+.tag.run {
+  color: var(--kt-running);
+  border-color: var(--kt-running);
+}
+.dot.run {
+  background: var(--kt-running);
+}
+
+/* ---------- 带引导的空态 ----------
+   空态不该只说「没有」，要给出下一步。 */
+.empty.guide {
+  padding: var(--kt-space-8) var(--kt-space-5);
+}
+.empty-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--kt-space-2);
+  margin-top: var(--kt-space-4);
+}

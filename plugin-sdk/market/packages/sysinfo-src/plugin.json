@@ -1,0 +1,12 @@
+{
+  "id": "sysinfo",
+  "name": "系统信息",
+  "version": "1.0.0",
+  "description": "查询操作系统、架构、主机、用户与进程信息，并通过原生 sidecar 提供健康检查和回显",
+  "entry": "index.html",
+  "permissions": ["native"],
+  "native": {
+    "command": "native/sysinfo.exe",
+    "args": []
+  }
+}

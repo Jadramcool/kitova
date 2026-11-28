@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light" data-density="comfortable">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ClipboardView visual harness</title>
+    <script>
+      let callbackId = 1;
+      const params = new URLSearchParams(location.search);
+      const state = params.get("state") ?? "ready";
+      const now = Date.now();
+      const entries = [
+        {
+          id: 8,
+          preview: "const copyToClipboard = async (text: string) => { await navigator.clipboard.writeText(text); }",
+          textBytes: 412,
+          truncated: false,
+          pinned: true,
+          source: "Code.exe",
+          hits: 7,
+          kind: "code",
+          copiedAt: now - 4 * 60_000,
+        },
+        {
+          id: 7,
+          preview: "https://kitova.local/docs/plugin-sdk/window-and-capabilities",
+          textBytes: 68,
+          truncated: false,
+          pinned: true,
+          source: "msedge.exe",
+          hits: 3,
+          kind: "link",
+          copiedAt: now - 18 * 60_000,
+        },
+        {
+          id: 6,
+          preview: "ops@kitova.local",
+          textBytes: 19,
+          truncated: false,
+          pinned: false,
+          source: "OUTLOOK.EXE",
+          hits: 1,
+          kind: "email",
+          copiedAt: now - 32 * 60_000,
+        },
+        {
+          id: 5,
+          preview: '{ "name": "Kitova", "version": "0.1.0", "enabled": true, "permissions": ["storage", "clipboard:read"] }',
+          textBytes: 694,
+          truncated: false,
+          pinned: false,
+          source: "Code.exe",
+          hits: 4,
+          kind: "json",
+          copiedAt: now - 95 * 60_000,
+        },
+        {
+          id: 4,
+          preview: "D:\\00Development\\01MyProject\\02projects\\tools\\Kitova\\plugin-sdk\\market\\packages\\qrcode-src",
+          textBytes: 113,
+          truncated: false,
+          pinned: false,
+          source: "explorer.exe",
+          hits: 2,
+          kind: "path",
+          copiedAt: now - 3 * 60 * 60_000,
+        },
+        {
+          id: 3,
+          preview: "#1B6C80",
+          textBytes: 7,
+          truncated: false,
+          pinned: false,
+          source: "Figma.exe",
+          hits: 1,
+          kind: "color",
+          copiedAt: now - 5 * 60 * 60_000,
+        },
+        {
+          id: 2,
+          preview: "感谢确认，插件窗口尺寸已经按照 1080 × 720 调整，最小尺寸保持 900 × 600。后续会把标题栏和内容区一起验收。",
+          textBytes: 222,
+          truncated: false,
+          pinned: false,
+          source: "WeChat.exe",
+          hits: 1,
+          kind: "text",
+          copiedAt: now - 26 * 60 * 60_000,
+        },
+        {
+          id: 1,
+          preview: "npm run check:frontend",
+          textBytes: 23,
+          truncated: false,
+          pinned: false,
+          source: "WindowsTerminal.exe",
+          hits: 5,
+          kind: "code",
+          copiedAt: now - 50 * 60 * 60_000,
+        },
+      ];
+      const texts = {
+        8: "const copyToClipboard = async (text: string) => {\n  await navigator.clipboard.writeText(text);\n};",
+        7: "https://kitova.local/docs/plugin-sdk/window-and-capabilities",
+        6: "ops@kitova.local",
+        5: '{\n  "name": "Kitova",\n  "version": "0.1.0",\n  "enabled": true,\n  "permissions": ["storage", "clipboard:read"]\n}',
+        4: "D:\\00Development\\01MyProject\\02projects\\tools\\Kitova\\plugin-sdk\\market\\packages\\qrcode-src",
+        3: "#1B6C80",
+        2: "感谢确认，插件窗口尺寸已经按照 1080 × 720 调整，最小尺寸保持 900 × 600。后续会把标题栏和内容区一起验收。",
+        1: "npm run check:frontend",
+      };
+
+      window.__TAURI_INTERNALS__ = {
+        metadata: { currentWindow: { label: "clipboard" } },
+        transformCallback: () => callbackId++,
+        unregisterCallback: () => {},
+        invoke: async (cmd, args) => {
+          if (cmd === "clipboard_history_list") {
+            if (state === "error") throw new Error("历史文件暂时无法读取");
+            return {
+              version: 2,
+              revision: 18,
+              entries: state === "empty" ? [] : entries,
+            };
+          }
+          if (cmd === "clipboard_history_text") return texts[args?.id] ?? "";
+          if (cmd === "clipboard_history_copy") return null;
+          if (cmd === "clipboard_history_set_pinned") return null;
+          if (cmd === "clipboard_history_remove") return null;
+          if (cmd === "clipboard_history_clear") return entries.length;
+          if (cmd === "close_clipboard_window") return null;
+          if (cmd === "plugin:event|listen") return callbackId++;
+          if (cmd === "plugin:window|is_maximized") return false;
+          if (cmd === "plugin:window|theme") return "light";
+          return null;
+        },
+      };
+      window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
+        unregisterListener: () => {},
+      };
+    </script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/designs/public-ui-v2/clipboard-preview.ts"></script>
+  </body>
+</html>
