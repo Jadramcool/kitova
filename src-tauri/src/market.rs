@@ -110,6 +110,101 @@ struct MarketIndex {
     plugins: Vec<MarketEntry>,
 }
 
+// ---------------- 内置市场播种 ----------------
+
+fn copy_market_file_if_changed(source: &Path, target: &Path) -> Result<bool, String> {
+    let contents =
+        fs::read(source).map_err(|e| format!("读取内置市场资源失败 {}: {e}", source.display()))?;
+    if fs::read(target)
+        .map(|current| current == contents)
+        .unwrap_or(false)
+    {
+        return Ok(false);
+    }
+    crate::store::atomic::write(target, &contents)?;
+    Ok(true)
+}
+
+/// 把随安装包分发的市场索引和 ZIP 同步到应用数据目录。
+///
+/// 只覆盖内置市场文件，不删除用户在默认目录中额外放置的文件。
+fn sync_bundled_market(source: &Path, destination: &Path) -> Result<usize, String> {
+    let index = source.join("index.json");
+    if !index.is_file() {
+        return Err(format!("内置市场缺少索引: {}", index.display()));
+    }
+
+    let mut changed = usize::from(copy_market_file_if_changed(
+        &index,
+        &destination.join("index.json"),
+    )?);
+
+    let source_packages = source.join("packages");
+    if source_packages.is_dir() {
+        let destination_packages = destination.join("packages");
+        fs::create_dir_all(&destination_packages).map_err(|e| {
+            format!(
+                "创建默认市场插件目录失败 {}: {e}",
+                destination_packages.display()
+            )
+        })?;
+        for entry in fs::read_dir(&source_packages)
+            .map_err(|e| format!("读取内置市场包目录失败 {}: {e}", source_packages.display()))?
+        {
+            let entry = entry.map_err(|e| format!("读取内置市场包失败: {e}"))?;
+            let path = entry.path();
+            let is_zip = path
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"));
+            if path.is_file() && is_zip {
+                let target = destination_packages.join(entry.file_name());
+                if copy_market_file_if_changed(&path, &target)? {
+                    changed += 1;
+                }
+            }
+        }
+    }
+
+    Ok(changed)
+}
+
+fn bundled_market_source<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
+    if let Ok(resource_dir) = app.path().resource_dir() {
+        let candidate = resource_dir.join("market");
+        if candidate.join("index.json").is_file() {
+            return Some(candidate);
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    {
+        let candidate = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("plugin-sdk")
+            .join("market");
+        if candidate.join("index.json").is_file() {
+            return Some(candidate);
+        }
+    }
+
+    None
+}
+
+/// 确保应用数据目录中的默认市场与安装包内置资源一致。
+pub fn ensure_bundled_market<R: Runtime>(app: &AppHandle<R>) -> Result<Option<PathBuf>, String> {
+    let Some(source) = bundled_market_source(app) else {
+        return Ok(None);
+    };
+    let destination = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("取不到应用数据目录: {e}"))?
+        .join("market");
+    sync_bundled_market(&source, &destination)?;
+    Ok(Some(destination))
+}
+
 // ---------------- 市场清单 ----------------
 
 /// 默认市场源：%APPDATA%\app.kitova.desktop\market\index.json（存在时）
@@ -680,6 +775,55 @@ mod tests {
         assert_eq!(merged.sources[1].duplicate_count, 1);
         assert!(!merged.sources[2].ok);
         assert_eq!(merged.sources[2].error.as_deref(), Some("连接失败"));
+    }
+
+    #[test]
+    fn bundled_market_sync_copies_and_refreshes_index_and_packages() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "kitova-bundled-market-test-{}-{nonce}",
+            std::process::id()
+        ));
+        let source = root.join("source");
+        let destination = root.join("destination");
+        fs::create_dir_all(source.join("packages")).unwrap();
+        fs::create_dir_all(&destination).unwrap();
+        fs::write(source.join("index.json"), r#"{"plugins":[]}"#).unwrap();
+        fs::write(source.join("packages").join("demo.zip"), b"first").unwrap();
+        fs::write(source.join("packages").join("notes.txt"), b"ignored").unwrap();
+        fs::write(destination.join("keep.txt"), b"user file").unwrap();
+
+        assert_eq!(sync_bundled_market(&source, &destination).unwrap(), 2);
+        assert_eq!(
+            fs::read_to_string(destination.join("index.json")).unwrap(),
+            r#"{"plugins":[]}"#
+        );
+        assert_eq!(
+            fs::read(destination.join("packages").join("demo.zip")).unwrap(),
+            b"first"
+        );
+        assert!(!destination.join("packages").join("notes.txt").exists());
+        assert_eq!(
+            fs::read_to_string(destination.join("keep.txt")).unwrap(),
+            "user file"
+        );
+
+        fs::write(source.join("index.json"), r#"{"plugins":[{"id":"demo"}]}"#).unwrap();
+        fs::write(source.join("packages").join("demo.zip"), b"second").unwrap();
+        assert_eq!(sync_bundled_market(&source, &destination).unwrap(), 2);
+        assert!(fs::read_to_string(destination.join("index.json"))
+            .unwrap()
+            .contains("demo"));
+        assert_eq!(
+            fs::read(destination.join("packages").join("demo.zip")).unwrap(),
+            b"second"
+        );
+        assert_eq!(sync_bundled_market(&source, &destination).unwrap(), 0);
+
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]

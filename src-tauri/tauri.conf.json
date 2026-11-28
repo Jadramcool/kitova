@@ -36,6 +36,15 @@
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/icon.png"
-    ]
+    ],
+    "windows": {
+      "nsis": {
+        "template": "nsis/installer.nsi"
+      }
+    },
+    "resources": {
+      "../plugin-sdk/market/index.json": "market/index.json",
+      "../plugin-sdk/market/packages/*.zip": "market/packages/"
+    }
   }
 }

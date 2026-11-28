@@ -153,6 +153,13 @@ pub fn run() {
             plugin_window::mark_main_thread();
             registry::scan::ensure_plugins_dir(app.handle());
 
+            // 默认插件市场：安装包内置索引与 ZIP，启动时同步到应用数据目录。
+            match market::ensure_bundled_market(app.handle()) {
+                Ok(Some(dir)) => eprintln!("[Kitova] 默认插件市场已就绪: {}", dir.display()),
+                Ok(None) => eprintln!("[Kitova] 安装包未包含默认插件市场资源"),
+                Err(e) => eprintln!("[Kitova] 默认插件市场初始化失败: {e}"),
+            }
+
             // 系统插件：宿主自带能力的归属插件（清单 + 说明页在编译期内嵌，
             // 启动时物化到 appdata）。必须早于注册表首扫
             match system_plugin::ensure(app.handle()) {
