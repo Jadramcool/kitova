@@ -7,6 +7,25 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.2.0-beta.1] - 2026-11-28
+
+### 新增
+
+- **Windows CI 与发布基础设施**
+  - GitHub Actions 在 `windows-latest` 执行完整 `pnpm run check`
+  - `master` 要求 `Windows / full check` 通过后才能合并
+  - Rust target 与依赖缓存覆盖宿主及所有官方插件 sidecar
+- **Tauri Beta 更新链路**
+  - 加入 `tauri-plugin-updater` 与 NSIS updater 产物
+  - GitHub `release` Environment 保存更新签名密钥
+  - 手动触发的 Beta Release 工作流发布版本化 Pre-release
+  - 固定 `updater-beta` Release 作为可变更新清单入口
+
+### 注意
+
+- 当前发布包未配置 Windows Authenticode 证书，Windows 仍可能显示“未知发布者”。
+- 更新包本身使用 Tauri 更新签名校验，不能与 Authenticode 混为一谈。
+
 ## [Unreleased]
 
 ### 变更

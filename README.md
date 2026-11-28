@@ -1,16 +1,18 @@
 # Kitova — Tauri 2 插件化工具框架
 
+[![Windows CI](https://github.com/Jadramcool/kitova/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/Jadramcool/kitova/actions/workflows/ci.yml)
+
 一个面向 Windows、macOS、Linux 的桌面工具工作台：**Rust 宿主 + Vue3 壳 + Web 插件**。
 插件是纯 Web 技术（HTML/JS，可用 Vue/React 打包产物），通过自定义 `plugin://` 协议加载进独立 WebView 窗口运行。
 
 ## 版本
 
-当前版本：**0.1.0**
+当前版本：**0.2.0-beta.1**
 
 版本号单一来源为 `package.json` 的 `version` 字段，`src-tauri/Cargo.toml` 与 `src-tauri/tauri.conf.json` 与之保持同步；
 前端界面通过 Vite `define` 在构建期注入 `__APP_VERSION__`，不存在硬编码。
 
-> 项目以 Kitova `0.1.0` 作为新的开发基线，变更记录见 [CHANGELOG.md](CHANGELOG.md)。
+> 当前公开版本为未签名 Beta。发布、更新器和签名约束见 [docs/RELEASE.md](docs/RELEASE.md)。
 
 ## 架构
 
@@ -62,6 +64,8 @@ pnpm run check        # 提交前必跑：依赖 / 版本 / 前端 / Rust / 二�
 - `src-tauri/target/release/bundle/nsis/Kitova_<version>_x64-setup.exe`：NSIS 安装程序（向导式安装 + 开始菜单/卸载支持）
 
 > 卸载器默认勾选 **Keep application settings and data**，会保留配置、插件与历史；取消勾选才会删除应用数据。
+
+> Beta 更新使用 Tauri updater 签名，不包含 Windows Authenticode 证书；发布流程见 [docs/RELEASE.md](docs/RELEASE.md)。
 
 安装示例插件：点侧边栏"打开插件目录"→ 把 `plugin-sdk/examples/hello-plugin/` 整个文件夹复制进去 → 回到面板点"刷新插件列表"→ 点"打开插件"。
 

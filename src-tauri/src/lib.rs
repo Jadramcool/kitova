@@ -74,6 +74,7 @@ pub fn run() {
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec!["--minimized"]),
         ))
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(launcher::CatalogState::default())
         .manage(launcher::LauncherIcons::default())
         .manage(NativeManager::new())

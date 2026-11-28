@@ -25,6 +25,7 @@
 
 - [插件开发手册](PLUGIN_DEVELOPMENT.md)
 - [开发状态与待办](DEVELOPMENT.md)
+- [发布与更新](RELEASE.md)
 - [架构设计](ARCHITECTURE.md)
 - [UI 规范](UI.md)
 - [快速上手](GETTING_STARTED.md)
