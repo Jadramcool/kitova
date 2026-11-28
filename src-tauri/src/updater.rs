@@ -377,3 +377,53 @@ pub async fn updater_install(app: AppHandle) -> Result<UpdateStatus, String> {
         Err(error) => Ok(manager.fail_install(generation, bytes, format!("安装更新失败：{error}"))),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn update_status_uses_camel_case_and_kebab_stage() {
+        let value = serde_json::to_value(UpdateStatus {
+            stage: UpdateStage::UpToDate,
+            current_version: "0.2.0-beta.1".into(),
+            ..UpdateStatus::default()
+        })
+        .unwrap();
+
+        assert_eq!(value["stage"], "up-to-date");
+        assert_eq!(value["currentVersion"], "0.2.0-beta.1");
+        assert!(value.get("downloadedBytes").is_some());
+        assert!(value.get("contentLength").is_some());
+    }
+
+    #[test]
+    fn check_lifecycle_reaches_up_to_date_and_error_stages() {
+        let manager = UpdaterManager::default();
+        let generation = manager.begin_check("0.2.0-beta.1").unwrap();
+        assert_eq!(manager.snapshot().unwrap().stage, UpdateStage::Checking);
+
+        manager.finish_check_empty(generation);
+        assert_eq!(manager.snapshot().unwrap().stage, UpdateStage::UpToDate);
+
+        let generation = manager.begin_check("0.2.0-beta.1").unwrap();
+        let status = manager.fail_check(generation, "网络不可用".into());
+        assert_eq!(status.stage, UpdateStage::Error);
+        assert_eq!(status.error.as_deref(), Some("网络不可用"));
+    }
+
+    #[test]
+    fn download_and_install_are_rejected_before_an_update_exists() {
+        let manager = UpdaterManager::default();
+        assert!(manager.begin_download().is_err());
+        assert!(manager.begin_install().is_err());
+    }
+
+    #[test]
+    fn checking_cannot_be_cancelled_mid_flight() {
+        let manager = UpdaterManager::default();
+        manager.begin_check("0.2.0-beta.1").unwrap();
+        assert!(manager.cancel().is_err());
+        assert_eq!(manager.snapshot().unwrap().stage, UpdateStage::Checking);
+    }
+}
