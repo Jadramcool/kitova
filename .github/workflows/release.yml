@@ -103,6 +103,28 @@ jobs:
           "tag=$tag" >> $env:GITHUB_OUTPUT
           Write-Host "Preparing $tag"
 
+      - name: Warm Cargo dependencies for offline plugin tests
+        shell: pwsh
+        run: |
+          $manifests = @(
+            "src-tauri/Cargo.toml",
+            "plugin-sdk/market/packages/api-workbench-src/native/api-sidecar/Cargo.toml",
+            "plugin-sdk/market/packages/file-toolkit-src/native/file-sidecar/Cargo.toml",
+            "plugin-sdk/market/packages/flutter-packager-src/native/flutter-sidecar/Cargo.toml",
+            "plugin-sdk/market/packages/network-toolbox-src/native/network-sidecar/Cargo.toml",
+            "plugin-sdk/market/packages/qrcode-src/native/qr-core/Cargo.toml",
+            "plugin-sdk/market/packages/qrcode-src/native/qr-sidecar/Cargo.toml",
+            "plugin-sdk/market/packages/sysinfo-src/native/sysinfo-sidecar/Cargo.toml"
+          )
+
+          foreach ($manifest in $manifests) {
+            Write-Host "::group::cargo fetch $manifest"
+            cargo fetch --locked --manifest-path $manifest
+            if ($LASTEXITCODE -ne 0) {
+              exit $LASTEXITCODE
+            }
+            Write-Host "::endgroup::"
+          }
       - name: Run project checks
         run: pnpm run check
 
