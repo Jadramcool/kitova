@@ -26,22 +26,22 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
         with:
           version: 11.17.0
           run_install: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 24.18.0
           cache: pnpm
 
       - name: Setup Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: 3.13.2
 
@@ -51,15 +51,19 @@ jobs:
           toolchain: 1.96.1
           components: rustfmt, clippy
 
-      - name: Cache Cargo registry
-        uses: actions/cache@v4
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-
+          workspaces: |
+            src-tauri -> target
+            plugin-sdk/market/packages/api-workbench-src/native/api-sidecar -> target
+            plugin-sdk/market/packages/file-toolkit-src/native/file-sidecar -> target
+            plugin-sdk/market/packages/flutter-packager-src/native/flutter-sidecar -> target
+            plugin-sdk/market/packages/network-toolbox-src/native/network-sidecar -> target
+            plugin-sdk/market/packages/qrcode-src/native/qr-core -> target
+            plugin-sdk/market/packages/qrcode-src/native/qr-sidecar -> target
+            plugin-sdk/market/packages/sysinfo-src/native/sysinfo-sidecar -> target
+          cache-on-failure: true
 
       - name: Print toolchain versions
         shell: pwsh
