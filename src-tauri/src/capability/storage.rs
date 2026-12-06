@@ -8,6 +8,7 @@
 
 use std::fs;
 use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Manager};
 
 use super::PluginContext;
@@ -20,6 +21,11 @@ use crate::core::plugin::valid_plugin_id;
 /// 堆进 appdata，用户既看不到也删不掉。1 MiB 足够放常规配置与少量文本。
 const MAX_STORE_BYTES: usize = 1024 * 1024;
 const STORE_MAGIC: &[u8] = b"WFD1\0";
+
+fn storage_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
 
 #[cfg(windows)]
 fn with_blob<T>(
@@ -140,7 +146,19 @@ fn decode_store_bytes(plugin_id: &str, raw: &[u8]) -> Result<(serde_json::Value,
     Ok((value, false))
 }
 
+#[cfg(test)]
 fn migrate_plaintext_store(path: &std::path::Path, plugin_id: &str, value: &serde_json::Value) {
+    let _guard = storage_lock()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    migrate_plaintext_store_locked(path, plugin_id, value);
+}
+
+fn migrate_plaintext_store_locked(
+    path: &std::path::Path,
+    plugin_id: &str,
+    value: &serde_json::Value,
+) {
     let plaintext = match serde_json::to_vec(value) {
         Ok(plaintext) => plaintext,
         Err(error) => {
@@ -187,6 +205,9 @@ fn storage_dir(app: &AppHandle, plugin_id: &str) -> Result<PathBuf, String> {
 
 /// 删除插件的私有 KV 数据目录。卸载时仅在用户明确选择不保留数据时调用。
 pub fn remove_plugin_data(app: &AppHandle, plugin_id: &str) -> Result<(), String> {
+    let _guard = storage_lock()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     let dir = storage_dir(app, plugin_id)?;
     remove_data_dir(&dir)
 }
@@ -201,6 +222,9 @@ fn remove_data_dir(dir: &std::path::Path) -> Result<(), String> {
 /// 读取当前插件的 KV 存储（首次返回空对象）。需要 `storage` 权限。
 pub fn load(ctx: &PluginContext) -> Result<serde_json::Value, String> {
     ctx.require(Permission::Storage)?;
+    let _guard = storage_lock()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     let path = storage_file(&ctx.app, &ctx.id)?;
     if !path.exists() {
         return Ok(serde_json::json!({}));
@@ -210,7 +234,7 @@ pub fn load(ctx: &PluginContext) -> Result<serde_json::Value, String> {
 
     // 旧版本以明文 JSON 落盘。读到后立即用 DPAPI 重写，避免继续保留认证信息。
     if !encrypted && cfg!(windows) {
-        migrate_plaintext_store(&path, &ctx.id, &value);
+        migrate_plaintext_store_locked(&path, &ctx.id, &value);
     }
 
     Ok(value)
@@ -219,6 +243,9 @@ pub fn load(ctx: &PluginContext) -> Result<serde_json::Value, String> {
 /// 保存当前插件的 KV 存储（整体覆盖写）。需要 `storage` 权限。
 pub fn save(ctx: &PluginContext, data: serde_json::Value) -> Result<(), String> {
     ctx.require(Permission::Storage)?;
+    let _guard = storage_lock()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     let path = storage_file(&ctx.app, &ctx.id)?;
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;

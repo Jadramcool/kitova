@@ -233,6 +233,12 @@ impl UpdaterManager {
             task.abort();
             return Err("安装包任务已被新的更新操作替代".into());
         }
+        if runtime.status.stage != UpdateStage::Downloading {
+            // A very fast download can finish before its JoinHandle is attached. Never
+            // leave that completed handle behind for the next update operation.
+            task.abort();
+            return Ok(());
+        }
         runtime.task = Some(task);
         Ok(())
     }
@@ -298,6 +304,22 @@ impl UpdaterManager {
             runtime.status.stage = UpdateStage::Error;
             runtime.status.error = Some(error);
             runtime.downloaded = Some(bytes);
+        }
+        Self::snapshot_locked(&runtime)
+    }
+
+    fn fail_install_without_bytes(&self, generation: u64, error: String) -> UpdateStatus {
+        let Ok(mut runtime) = self.lock() else {
+            return UpdateStatus {
+                stage: UpdateStage::Error,
+                error: Some("更新状态锁已损坏".into()),
+                ..UpdateStatus::default()
+            };
+        };
+        if runtime.generation == generation {
+            runtime.status.stage = UpdateStage::Error;
+            runtime.status.error = Some(error);
+            runtime.downloaded = None;
         }
         Self::snapshot_locked(&runtime)
     }
@@ -372,9 +394,19 @@ pub fn updater_cancel(manager: State<'_, UpdaterManager>) -> Result<UpdateStatus
 pub async fn updater_install(app: AppHandle) -> Result<UpdateStatus, String> {
     let manager = app.state::<UpdaterManager>();
     let (update, bytes, generation) = manager.begin_install()?;
-    match update.restart_after_install(true).install(&bytes) {
-        Ok(()) => manager.snapshot(),
-        Err(error) => Ok(manager.fail_install(generation, bytes, format!("安装更新失败：{error}"))),
+    let installed = tauri::async_runtime::spawn_blocking(move || {
+        let result = update.restart_after_install(true).install(&bytes);
+        (result, bytes)
+    })
+    .await;
+    match installed {
+        Ok((Ok(()), _bytes)) => manager.snapshot(),
+        Ok((Err(error), bytes)) => {
+            Ok(manager.fail_install(generation, bytes, format!("安装更新失败：{error}")))
+        }
+        Err(error) => Ok(
+            manager.fail_install_without_bytes(generation, format!("安装更新任务失败：{error}"))
+        ),
     }
 }
 

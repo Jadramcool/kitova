@@ -62,7 +62,7 @@ impl NativeManager {
         }
 
         // 再进一次锁：上面的两次 canonicalize 之间，别的调用可能已经把它拉起来了
-        let mut procs = self.procs.lock().unwrap();
+        let mut procs = self.procs.lock().unwrap_or_else(|error| error.into_inner());
         if let Some(sidecar) = procs.get(plugin_id) {
             if sidecar.is_alive() {
                 return Ok(Arc::clone(sidecar));
@@ -76,7 +76,7 @@ impl NativeManager {
 
     /// 取一个**存活**的 sidecar；已退出的顺手清掉。
     fn live(&self, plugin_id: &str) -> Option<Arc<Sidecar>> {
-        let mut procs = self.procs.lock().unwrap();
+        let mut procs = self.procs.lock().unwrap_or_else(|error| error.into_inner());
         let alive = procs
             .get(plugin_id)
             .filter(|s| s.is_alive())
@@ -89,7 +89,12 @@ impl NativeManager {
 
     /// 回收某插件的进程
     pub fn kill_plugin(&self, plugin_id: &str) {
-        if let Some(sidecar) = self.procs.lock().unwrap().remove(plugin_id) {
+        let sidecar = self
+            .procs
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remove(plugin_id);
+        if let Some(sidecar) = sidecar {
             sidecar.kill();
             eprintln!("[Kitova] 已回收插件 '{plugin_id}' 的原生进程");
         }
@@ -97,7 +102,12 @@ impl NativeManager {
 
     /// 宿主退出时全量清理
     pub fn kill_all(&self) {
-        let drained: Vec<(String, Arc<Sidecar>)> = self.procs.lock().unwrap().drain().collect();
+        let drained: Vec<(String, Arc<Sidecar>)> = self
+            .procs
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .drain()
+            .collect();
         for (id, sidecar) in drained {
             sidecar.kill();
             eprintln!("[Kitova] 退出清理：已终止插件 '{id}' 的原生进程");
@@ -136,11 +146,20 @@ pub async fn native_call(
     // JSON-RPC 调用（阻塞读，放阻塞线程池）。
     // 文件对话框和大文件扫描可能持续很久，不能套用普通方法的 5 秒超时。
     let timeout = native_call_timeout(&method);
-    tauri::async_runtime::spawn_blocking(move || {
+    let cleanup_sidecar = Arc::clone(&sidecar);
+    let request_plugin_id = ctx.id.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
         sidecar.request_with_timeout(&method, params, timeout)
     })
     .await
-    .map_err(|e| format!("任务调度失败: {e}"))?
+    .map_err(|e| format!("任务调度失败: {e}"))?;
+
+    // 超时或管道断开后 sidecar 会标记为不健康并自行回收；这里立即从管理器
+    // 淘汰它，后续调用才能干净地启动新进程，而不是复用卡住的旧进程。
+    if result.is_err() && !cleanup_sidecar.is_alive() {
+        app.state::<NativeManager>().kill_plugin(&request_plugin_id);
+    }
+    result
 }
 
 /// 原生调用的超时策略。

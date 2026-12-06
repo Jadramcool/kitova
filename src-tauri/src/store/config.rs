@@ -8,6 +8,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Manager, Runtime};
 
 /// 一个市场源。位置可以是本地 `index.json` 路径，也可以是 HTTPS URL。
@@ -75,6 +76,11 @@ fn default_market_source_enabled() -> bool {
 
 /// 市场源数量上限，防止配置文件被恶意/误操作撑爆请求量。
 const MAX_MARKET_SOURCES: usize = 16;
+
+fn write_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
 
 pub fn sanitize_market_sources(input: Vec<MarketSourceConfig>) -> Vec<MarketSourceConfig> {
     let mut out = Vec::new();
@@ -318,6 +324,13 @@ fn apply_patch(mut current: HostConfig, patch: HostConfigPatch) -> Result<HostCo
 ///
 /// 用原子写：这份文件被截断会回落默认值，用户的热键与市场源静默丢失。
 pub fn save_config<R: Runtime>(app: &AppHandle<R>, cfg: &HostConfig) -> Result<(), String> {
+    let _guard = write_lock()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    save_config_unlocked(app, cfg)
+}
+
+fn save_config_unlocked<R: Runtime>(app: &AppHandle<R>, cfg: &HostConfig) -> Result<(), String> {
     let path = config_file(app)?;
     let s = serde_json::to_string_pretty(cfg).map_err(|e| e.to_string())?;
     super::atomic::write(&path, s)
@@ -326,8 +339,11 @@ pub fn save_config<R: Runtime>(app: &AppHandle<R>, cfg: &HostConfig) -> Result<(
 /// 写入宿主配置（**部分更新**：只改传入的字段），返回合并后的完整配置。
 #[tauri::command]
 pub fn set_config(app: AppHandle, config: HostConfigPatch) -> Result<HostConfig, String> {
+    let _guard = write_lock()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     let merged = apply_patch(load_config(&app), config)?;
-    save_config(&app, &merged)?;
+    save_config_unlocked(&app, &merged)?;
     Ok(merged)
 }
 
@@ -358,8 +374,11 @@ pub fn upsert_feature_hotkey<R: Runtime>(
     key: &str,
     hotkey: Option<&str>,
 ) -> Result<HostConfig, String> {
+    let _guard = write_lock()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     let merged = with_feature_hotkey(load_config(app), key, hotkey);
-    save_config(app, &merged)?;
+    save_config_unlocked(app, &merged)?;
     Ok(merged)
 }
 

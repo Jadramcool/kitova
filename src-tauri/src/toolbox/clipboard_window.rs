@@ -3,6 +3,7 @@
 //! 这里只负责窗口生命周期；监听、存储和列表命令仍在 `service::clipboard`。
 //! 这样宿主工具注册表、剪贴板服务和执行层都不必把窗口代码塞在 `run.rs` 里。
 
+use std::sync::Mutex;
 use tauri::{AppHandle, Manager, Runtime};
 
 /// 剪贴板历史窗口的 label（Tauri 保证 label 唯一，所以「已存在」= 已经建过）
@@ -27,11 +28,22 @@ const CLIPBOARD_WINDOW_HEIGHT: f64 = 620.0;
 const CLIPBOARD_WINDOW_MIN_WIDTH: f64 = 720.0;
 const CLIPBOARD_WINDOW_MIN_HEIGHT: f64 = 460.0;
 
+/// 串行化「查窗口 → build」，连续热键触发时只有一个线程能创建 WebView。
+static CLIPBOARD_WINDOW_CREATION_LOCK: Mutex<()> = Mutex::new(());
+
 /// 创建剪贴板历史窗口（已存在则直接返回：label 唯一即幂等）。
 ///
 /// 只在「用户要看」的那一刻调用 —— 不要在 setup 里无条件建，那会让每个
-/// 从不使用剪贴板的用户都白付一个 WebView 实例。
+/// 从不使用剪贴板的用户都白付一个 WebView 实例。调用方必须在非主线程，
+/// 否则创建窗口会等待主线程事件循环而自己卡死。
 pub fn ensure_clipboard_window<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+    crate::plugin_window::assert_off_main_thread(
+        "打开剪贴板历史窗口",
+        crate::plugin_window::main_thread_id(),
+    );
+    let _creation_guard = CLIPBOARD_WINDOW_CREATION_LOCK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     if app.get_webview_window(CLIPBOARD_WINDOW_LABEL).is_some() {
         return Ok(());
     }

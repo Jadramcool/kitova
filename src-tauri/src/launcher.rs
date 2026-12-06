@@ -265,6 +265,43 @@ fn is_shortcut(path: &Path) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("lnk"))
 }
 
+#[cfg(windows)]
+struct ComApartment {
+    should_uninitialize: bool,
+}
+
+#[cfg(windows)]
+impl ComApartment {
+    fn initialize() -> Option<Self> {
+        use windows::Win32::Foundation::RPC_E_CHANGED_MODE;
+        use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+
+        let result = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        if result.is_ok() {
+            Some(Self {
+                should_uninitialize: true,
+            })
+        } else if result == RPC_E_CHANGED_MODE {
+            // COM is already initialized on this thread in another apartment. Shell APIs
+            // remain usable, but this call must not be balanced with CoUninitialize.
+            Some(Self {
+                should_uninitialize: false,
+            })
+        } else {
+            None
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for ComApartment {
+    fn drop(&mut self) {
+        if self.should_uninitialize {
+            unsafe { windows::Win32::System::Com::CoUninitialize() };
+        }
+    }
+}
+
 fn keywords_for(root: &Path, path: &Path) -> Vec<String> {
     let mut words = Vec::new();
     if let Ok(relative) = path.strip_prefix(root) {
@@ -433,68 +470,65 @@ fn merge_scanned_apps(apps: Vec<IndexedApp>) -> Vec<IndexedApp> {
 
 #[cfg(windows)]
 fn shortcut_resource(path: &Path) -> Option<PathBuf> {
+    let _com = ComApartment::initialize()?;
+    shortcut_resource_initialized(path)
+}
+
+#[cfg(windows)]
+fn shortcut_resource_initialized(path: &Path) -> Option<PathBuf> {
     use windows::core::{Interface, HSTRING};
     use windows::Win32::Storage::FileSystem::WIN32_FIND_DATAW;
     use windows::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER,
-        COINIT_APARTMENTTHREADED, STGM_READ,
+        CoCreateInstance, IPersistFile, CLSCTX_INPROC_SERVER, STGM_READ,
     };
     use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
 
     unsafe {
-        let initialized = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-        if initialized.is_err() {
-            return None;
+        let shell_link =
+            CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+        let persist_file: IPersistFile = shell_link.cast().ok()?;
+        persist_file
+            .Load(
+                &HSTRING::from(path.as_os_str().to_string_lossy().as_ref()),
+                STGM_READ,
+            )
+            .ok()?;
+
+        let mut target = [0u16; 32_768];
+        let mut find_data = WIN32_FIND_DATAW::default();
+        if shell_link.GetPath(&mut target, &mut find_data, 0).is_ok() {
+            let end = target
+                .iter()
+                .position(|code| *code == 0)
+                .unwrap_or(target.len());
+            if end > 0 {
+                let resolved = PathBuf::from(String::from_utf16_lossy(&target[..end]));
+                if resolved.exists() {
+                    return Some(resolved);
+                }
+            }
         }
-        let result = (|| {
-            let shell_link =
-                CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
-            let persist_file: IPersistFile = shell_link.cast().ok()?;
-            persist_file
-                .Load(
-                    &HSTRING::from(path.as_os_str().to_string_lossy().as_ref()),
-                    STGM_READ,
-                )
-                .ok()?;
 
-            let mut target = [0u16; 32_768];
-            let mut find_data = WIN32_FIND_DATAW::default();
-            if shell_link.GetPath(&mut target, &mut find_data, 0).is_ok() {
-                let end = target
-                    .iter()
-                    .position(|code| *code == 0)
-                    .unwrap_or(target.len());
-                if end > 0 {
-                    let resolved = PathBuf::from(String::from_utf16_lossy(&target[..end]));
-                    if resolved.exists() {
-                        return Some(resolved);
-                    }
+        let mut icon_location = [0u16; 32_768];
+        let mut icon_index = 0;
+        if shell_link
+            .GetIconLocation(&mut icon_location, &mut icon_index)
+            .is_ok()
+        {
+            let end = icon_location
+                .iter()
+                .position(|code| *code == 0)
+                .unwrap_or(icon_location.len());
+            if end > 0 {
+                let raw = String::from_utf16_lossy(&icon_location[..end]);
+                let icon_path = raw.rsplit_once(',').map_or(raw.as_str(), |(path, _)| path);
+                let resolved = PathBuf::from(icon_path.trim());
+                if resolved.exists() {
+                    return Some(resolved);
                 }
             }
-
-            let mut icon_location = [0u16; 32_768];
-            let mut icon_index = 0;
-            if shell_link
-                .GetIconLocation(&mut icon_location, &mut icon_index)
-                .is_ok()
-            {
-                let end = icon_location
-                    .iter()
-                    .position(|code| *code == 0)
-                    .unwrap_or(icon_location.len());
-                if end > 0 {
-                    let raw = String::from_utf16_lossy(&icon_location[..end]);
-                    let icon_path = raw.rsplit_once(',').map_or(raw.as_str(), |(path, _)| path);
-                    let resolved = PathBuf::from(icon_path.trim());
-                    if resolved.exists() {
-                        return Some(resolved);
-                    }
-                }
-            }
-            None
-        })();
-        CoUninitialize();
-        result
+        }
+        None
     }
 }
 
@@ -683,8 +717,18 @@ fn shortcut_icon(path: &Path) -> Option<String> {
     file_icon(&shortcut_resource(path)?)
 }
 
+#[cfg(windows)]
+fn shortcut_icon_initialized(path: &Path) -> Option<String> {
+    file_icon(&shortcut_resource_initialized(path)?)
+}
+
 #[cfg(not(windows))]
 fn shortcut_icon(_path: &Path) -> Option<String> {
+    None
+}
+
+#[cfg(not(windows))]
+fn shortcut_icon_initialized(_path: &Path) -> Option<String> {
     None
 }
 
@@ -754,17 +798,15 @@ unsafe fn shell_display_name(
 
 #[cfg(windows)]
 fn scan_apps_folder() -> Vec<IndexedApp> {
-    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
     use windows::Win32::UI::Shell::{
         BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellItem, SHGetKnownFolderItem,
         KF_FLAG_DEFAULT, SIGDN_DESKTOPABSOLUTEPARSING, SIGDN_NORMALDISPLAY,
         SIGDN_PARENTRELATIVEPARSING,
     };
 
-    let initialized = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-    if initialized.is_err() {
+    let Some(_com) = ComApartment::initialize() else {
         return Vec::new();
-    }
+    };
 
     let result = (|| -> windows::core::Result<Vec<IndexedApp>> {
         let root: IShellItem =
@@ -814,7 +856,6 @@ fn scan_apps_folder() -> Vec<IndexedApp> {
         Ok(apps)
     })();
 
-    unsafe { CoUninitialize() };
     result.unwrap_or_default()
 }
 
@@ -824,6 +865,8 @@ fn scan_apps_folder() -> Vec<IndexedApp> {
 }
 
 fn scan_roots(roots: &[(PathBuf, &'static str)]) -> Vec<IndexedApp> {
+    #[cfg(windows)]
+    let com = ComApartment::initialize();
     let mut by_name: HashMap<String, IndexedApp> = HashMap::new();
     for (root, source) in roots {
         let mut shortcuts = Vec::new();
@@ -843,7 +886,16 @@ fn scan_roots(roots: &[(PathBuf, &'static str)]) -> Vec<IndexedApp> {
                 path: path.to_string_lossy().to_string(),
                 source: (*source).to_string(),
                 keywords: keywords_for(root, &path),
-                icon: shortcut_icon(&path),
+                icon: {
+                    #[cfg(windows)]
+                    {
+                        com.as_ref().and_then(|_| shortcut_icon_initialized(&path))
+                    }
+                    #[cfg(not(windows))]
+                    {
+                        None
+                    }
+                },
             };
             let replace = by_name.get(&dedupe_key).is_none_or(|existing| {
                 source_rank(&candidate.source) < source_rank(&existing.source)
@@ -900,6 +952,11 @@ fn file_stamp(path: &Path) -> Option<(SystemTime, u64)> {
 
 fn fresh(scanned_at: u64) -> bool {
     now_ms().saturating_sub(scanned_at) < CACHE_MAX_AGE_MS
+}
+
+fn catalog_scan_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
 }
 
 fn read_index(path: &Path, force: bool) -> (AppCache, bool, Option<String>) {
@@ -976,26 +1033,43 @@ fn catalog_snapshot<R: Runtime>(
     force: bool,
     known: Option<u64>,
 ) -> Result<Option<LauncherAppsResponse>, String> {
+    let _scan_guard = catalog_scan_lock()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     let state = app.state::<CatalogState>();
-    let mut current = state.0.lock().unwrap_or_else(|e| e.into_inner());
     let index_path = cache_file(app)?;
     let prefs_path = prefs_file(app)?;
     let prefs_stamp = file_stamp(&prefs_path);
     let index_stamp = file_stamp(&index_path);
-    let reuse_index = !force
-        && current.index_stamp == index_stamp
-        && current
-            .index
-            .as_ref()
-            .is_some_and(|cache| fresh(cache.scanned_at));
-    let changed = !reuse_index || current.prefs_stamp != prefs_stamp;
-    if !changed && known == Some(current.revision) {
-        return Ok(None);
-    }
+    let (reuse_index, cached_index, cached_warning, changed) = {
+        let current = state.0.lock().unwrap_or_else(|e| e.into_inner());
+        let reuse_index = !force
+            && current.index_stamp == index_stamp
+            && current
+                .index
+                .as_ref()
+                .is_some_and(|cache| fresh(cache.scanned_at));
+        let changed = !reuse_index || current.prefs_stamp != prefs_stamp;
+        if !changed && known == Some(current.revision) {
+            return Ok(None);
+        }
+        (
+            reuse_index,
+            current.index.clone(),
+            current.warning.clone(),
+            changed,
+        )
+    };
 
     let mut new_icons = HashMap::new();
-    let mut from_cache = true;
-    if !reuse_index {
+    let (index, from_cache, warning, loaded_index_stamp) = if reuse_index {
+        (
+            cached_index.expect("fresh reusable index checked above"),
+            true,
+            cached_warning,
+            index_stamp,
+        )
+    } else {
         let (mut index, cached, warning) = read_index(&index_path, force);
         for entry in &mut index.apps {
             entry.icon = entry
@@ -1003,15 +1077,13 @@ fn catalog_snapshot<R: Runtime>(
                 .take()
                 .and_then(|data| icon_url(&data, &mut new_icons));
         }
-        from_cache = cached;
-        current.index = Some(index);
-        current.index_stamp = if cached {
+        let loaded_index_stamp = if cached {
             index_stamp
         } else {
             file_stamp(&index_path)
         };
-        current.warning = warning;
-    }
+        (index, cached, warning, loaded_index_stamp)
+    };
     let mut prefs = load_prefs_from(&prefs_path);
     for entry in &mut prefs.manual_apps {
         entry.icon = entry
@@ -1019,11 +1091,6 @@ fn catalog_snapshot<R: Runtime>(
             .take()
             .and_then(|data| icon_url(&data, &mut new_icons));
     }
-    if changed {
-        current.revision += 1;
-        current.prefs_stamp = prefs_stamp;
-    }
-    let index = current.index.as_ref().expect("index loaded above");
     let apps = merge_apps(index.apps.clone(), &prefs);
     if changed {
         let live: HashSet<&str> = apps
@@ -1035,13 +1102,25 @@ fn catalog_snapshot<R: Runtime>(
         icons.extend(new_icons);
         icons.retain(|key, _| live.contains(key.as_str()));
     }
+    let scanned_at = index.scanned_at;
+    let (revision, warning) = {
+        let mut current = state.0.lock().unwrap_or_else(|e| e.into_inner());
+        current.index = Some(index);
+        current.index_stamp = loaded_index_stamp;
+        current.prefs_stamp = prefs_stamp;
+        current.warning = warning;
+        if changed {
+            current.revision = current.revision.wrapping_add(1);
+        }
+        (current.revision, current.warning.clone())
+    };
     Ok(Some(LauncherAppsResponse {
-        revision: current.revision,
+        revision,
         apps,
         pinned: prefs.pinned,
-        scanned_at: index.scanned_at,
+        scanned_at,
         from_cache,
-        warning: current.warning.clone(),
+        warning,
     }))
 }
 

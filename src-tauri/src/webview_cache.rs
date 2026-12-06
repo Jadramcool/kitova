@@ -109,11 +109,13 @@ struct ClearOutcome {
 /// 扫描所有 WebView2 配置的占用。文件遍历放到 blocking 线程，避免堵塞 IPC。
 #[tauri::command]
 pub async fn webview_cache_stats(app: AppHandle) -> Result<WebViewCacheStats, String> {
-    let targets = collect_targets(&app)?;
-    let pending_cleanup = pending_path(&app)?.is_file();
-    tauri::async_runtime::spawn_blocking(move || scan_targets(targets, pending_cleanup))
-        .await
-        .map_err(|e| format!("读取 WebView2 缓存失败: {e}"))
+    tauri::async_runtime::spawn_blocking(move || {
+        let pending_cleanup = pending_path(&app)?.is_file();
+        let targets = collect_targets(&app)?;
+        Ok(scan_targets(targets, pending_cleanup))
+    })
+    .await
+    .map_err(|e| format!("读取 WebView2 缓存失败: {e}"))?
 }
 
 /// 清理指定配置或全部配置的可再生缓存。
@@ -124,22 +126,25 @@ pub async fn clear_webview_cache(
     app: AppHandle,
     target: String,
 ) -> Result<WebViewCacheClearResult, String> {
-    let targets = collect_targets(&app)?;
-    let selected = select_targets(&targets, &target)?;
-    let selected_keys: BTreeSet<String> = selected.iter().map(|item| item.key.clone()).collect();
-
-    let roots_before = selected
-        .iter()
-        .flat_map(|item| item.roots.iter().cloned())
-        .collect::<Vec<_>>();
-    let before_cache_bytes = tauri::async_runtime::spawn_blocking(move || {
-        roots_before
-            .iter()
-            .map(|root| cache_size(root))
-            .sum::<u64>()
-    })
-    .await
-    .map_err(|e| format!("读取清理前缓存占用失败: {e}"))?;
+    let prepare_handle = app.clone();
+    let (selected, selected_keys, before_cache_bytes) =
+        tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
+            let targets = collect_targets(&prepare_handle)?;
+            let selected = select_targets(&targets, &target)?;
+            let selected_keys: BTreeSet<String> =
+                selected.iter().map(|item| item.key.clone()).collect();
+            let roots_before = selected
+                .iter()
+                .flat_map(|item| item.roots.iter().cloned())
+                .collect::<Vec<_>>();
+            let before_cache_bytes = roots_before
+                .iter()
+                .map(|root| tree_sizes(root).1)
+                .sum::<u64>();
+            Ok((selected, selected_keys, before_cache_bytes))
+        })
+        .await
+        .map_err(|e| format!("读取清理前缓存占用失败: {e}"))??;
 
     // 运行中的 WebView 先走官方清理接口；它不会删除 localStorage / IndexedDB。
     let mut runtime_failed = BTreeSet::new();
@@ -195,13 +200,14 @@ pub async fn clear_webview_cache(
         }
     };
 
-    let remaining_targets = collect_targets(&app)?;
     let marker_exists = marker_path.is_file();
-    let stats = tauri::async_runtime::spawn_blocking(move || {
-        scan_targets(remaining_targets, marker_exists)
+    let scan_handle = app.clone();
+    let stats = tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
+        let remaining_targets = collect_targets(&scan_handle)?;
+        Ok(scan_targets(remaining_targets, marker_exists))
     })
     .await
-    .map_err(|e| format!("刷新 WebView2 缓存占用失败: {e}"))?;
+    .map_err(|e| format!("刷新 WebView2 缓存占用失败: {e}"))??;
 
     let after_cache_bytes = stats
         .profiles
@@ -381,13 +387,10 @@ fn scan_targets(targets: Vec<ProfileTarget>, pending_cleanup: bool) -> WebViewCa
     let mut profiles: Vec<WebViewCacheProfile> = targets
         .into_iter()
         .map(|item| {
-            let total_bytes = item.roots.iter().map(|root| tree_size(root)).sum::<u64>();
-            let cache_bytes = item
-                .roots
-                .iter()
-                .map(|root| cache_size(root))
-                .sum::<u64>()
-                .min(total_bytes);
+            let (total_bytes, cache_bytes) = item.roots.iter().fold((0_u64, 0_u64), |acc, root| {
+                let (total, cache) = tree_sizes(root);
+                (acc.0.saturating_add(total), acc.1.saturating_add(cache))
+            });
             WebViewCacheProfile {
                 key: item.key,
                 kind: item.kind,
@@ -432,28 +435,23 @@ fn cache_paths(root: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-fn cache_size(root: &Path) -> u64 {
-    cache_paths(root)
-        .into_iter()
-        .map(|path| tree_size(&path))
-        .sum()
-}
-
-fn tree_size(root: &Path) -> u64 {
+fn tree_sizes(root: &Path) -> (u64, u64) {
     let Ok(metadata) = fs::symlink_metadata(root) else {
-        return 0;
+        return (0, 0);
     };
     if metadata.file_type().is_symlink() {
-        return 0;
+        return (0, 0);
     }
     if metadata.is_file() {
-        return metadata.len();
+        return (metadata.len(), 0);
     }
     if !metadata.is_dir() {
-        return 0;
+        return (0, 0);
     }
 
+    let cache_roots = cache_paths(root);
     let mut total = 0_u64;
+    let mut cache = 0_u64;
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
         let Ok(entries) = fs::read_dir(&dir) else {
@@ -471,11 +469,18 @@ fn tree_size(root: &Path) -> u64 {
             } else if file_type.is_file() {
                 if let Ok(metadata) = entry.metadata() {
                     total = total.saturating_add(metadata.len());
+                    let path = entry.path();
+                    if cache_roots
+                        .iter()
+                        .any(|cache_root| path.starts_with(cache_root))
+                    {
+                        cache = cache.saturating_add(metadata.len());
+                    }
                 }
             }
         }
     }
-    total
+    (total, cache)
 }
 
 fn clear_profile_files(roots: &[PathBuf]) -> ClearOutcome {
@@ -712,8 +717,10 @@ mod tests {
         fs::write(cache.join("entry.bin"), vec![1_u8; 4096]).unwrap();
         fs::write(keep.join("state.json"), b"keep").unwrap();
 
-        assert!(tree_size(&cache) >= 4096);
-        assert!(tree_size(&profile) >= 4100);
+        assert!(tree_sizes(&cache).0 >= 4096);
+        let (total, cached) = tree_sizes(&profile);
+        assert!(total >= 4100);
+        assert_eq!(cached, 4096);
 
         let outcome = clear_profile_files(std::slice::from_ref(&profile));
         assert!(outcome.freed_bytes >= 4096);

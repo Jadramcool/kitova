@@ -315,6 +315,43 @@ mod imp {
         tx
     }
 
+    fn install_event_hooks() -> Vec<Hook> {
+        let mut hooks = Vec::new();
+        for (min, max) in [EVENT_OBJECT_RANGE, EVENT_SYSTEM_RANGE] {
+            let hook = unsafe {
+                SetWinEventHook(
+                    min,
+                    max,
+                    null_mut(),
+                    Some(on_event),
+                    0,
+                    0,
+                    WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+                )
+            };
+            if !hook.is_null() {
+                hooks.push(hook);
+            }
+        }
+        hooks
+    }
+
+    fn remove_event_hooks(hooks: &mut Vec<Hook>) {
+        for hook in hooks.drain(..) {
+            unsafe {
+                UnhookWinEvent(hook);
+            }
+        }
+    }
+
+    fn sync_event_hooks(overlays: &HashMap<isize, Overlay>, hooks: &mut Vec<Hook>) {
+        if overlays.is_empty() {
+            remove_event_hooks(hooks);
+        } else if hooks.is_empty() {
+            *hooks = install_event_hooks();
+        }
+    }
+
     fn run_loop(rx: Receiver<Cmd>, ready: Sender<u32>) {
         // SAFETY: 整个循环都在 Win32 调用边界内，指针来自本线程栈或系统返回值
         unsafe {
@@ -338,20 +375,6 @@ mod imp {
             RegisterClassExW(&wc);
 
             let mut hooks = Vec::new();
-            for (min, max) in [EVENT_OBJECT_RANGE, EVENT_SYSTEM_RANGE] {
-                let hook = SetWinEventHook(
-                    min,
-                    max,
-                    null_mut(),
-                    Some(on_event),
-                    0,
-                    0,
-                    WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
-                );
-                if !hook.is_null() {
-                    hooks.push(hook);
-                }
-            }
 
             let _ = ready.send(GetCurrentThreadId());
 
@@ -370,6 +393,7 @@ mod imp {
                     for target in dirty {
                         sync(&mut overlays, target);
                     }
+                    sync_event_hooks(&overlays, &mut hooks);
                     publish(&overlays);
                     continue;
                 }
@@ -377,9 +401,7 @@ mod imp {
                 DispatchMessageW(&msg);
             }
             overlays.clear();
-            for hook in hooks {
-                UnhookWinEvent(hook);
-            }
+            remove_event_hooks(&mut hooks);
         }
     }
 

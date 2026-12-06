@@ -14,8 +14,9 @@
 //! 本质就是「打开（或聚焦）插件窗口，并告诉它跑哪个功能」。
 
 use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::ThreadId;
 use tauri::{AppHandle, Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
@@ -41,6 +42,10 @@ const PATH_SEGMENT: &AsciiSet = &NON_ALPHANUMERIC
 /// 主线程 ID：宿主启动时（`setup` 钩子里）登记
 static MAIN_THREAD: OnceLock<ThreadId> = OnceLock::new();
 static HOST_THEME_DARK: AtomicBool = AtomicBool::new(false);
+/// 以窗口 label 为键串行化「查窗口 → 建窗口」的整个临界区。
+static PLUGIN_CREATION_LOCKS: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
+/// Host Shell 当前加载的 entry；窗口可能由旧版本或外部路径创建，URL 是兜底来源。
+static HOST_SHELL_ENTRIES: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
 
 fn current_host_theme() -> &'static str {
     if HOST_THEME_DARK.load(Ordering::Relaxed) {
@@ -63,8 +68,76 @@ pub fn mark_main_thread() {
     let _ = MAIN_THREAD.set(std::thread::current().id());
 }
 
-fn main_thread_id() -> Option<ThreadId> {
+pub(crate) fn main_thread_id() -> Option<ThreadId> {
     MAIN_THREAD.get().copied()
+}
+
+fn plugin_creation_lock(label: &str) -> Arc<Mutex<()>> {
+    let locks = PLUGIN_CREATION_LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+    locks
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .entry(label.to_string())
+        .or_insert_with(|| Arc::new(Mutex::new(())))
+        .clone()
+}
+
+fn host_shell_entries() -> &'static Mutex<HashMap<String, String>> {
+    HOST_SHELL_ENTRIES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn remember_host_entry(label: &str, entry: &str) {
+    host_shell_entries()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(label.to_string(), entry.to_string());
+}
+
+fn forget_host_entry(label: &str) {
+    host_shell_entries()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .remove(label);
+}
+
+/// 读取当前 Host Shell 的 entry。内存记录是首选；重启 / 外部创建时从
+/// `index.html#/plugin-host?entry=...` 的 fragment 中解析，避免误判为未变化。
+fn host_entry_from_fragment(fragment: &str) -> Option<String> {
+    if !fragment.starts_with("/plugin-host?") {
+        return None;
+    }
+    let query = fragment.split_once('?')?.1;
+    let parsed = tauri::Url::parse(&format!("https://kitova.invalid/?{query}")).ok()?;
+    parsed
+        .query_pairs()
+        .find_map(|(key, value)| (key == "entry").then_some(value.into_owned()))
+}
+
+fn loaded_host_entry<R: Runtime>(win: &WebviewWindow<R>, label: &str) -> Option<String> {
+    if let Some(entry) = host_shell_entries()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(label)
+        .cloned()
+    {
+        return Some(entry);
+    }
+
+    host_entry_from_fragment(win.url().ok()?.fragment()?)
+}
+
+fn commit_feature_scope<R: Runtime>(
+    app: &AppHandle<R>,
+    label: &str,
+    action: Option<&str>,
+    feature: Option<&str>,
+) {
+    let scope = app.state::<crate::feature_scope::FeatureScopeRegistry>();
+    if let Some(feature_id) = feature.or(action) {
+        scope.set(label, feature_id);
+    } else {
+        scope.clear(label);
+    }
 }
 
 /// 建窗口前的守卫：在**主线程**上调用就是「自己等自己」，界面会彻底无响应
@@ -72,7 +145,7 @@ fn main_thread_id() -> Option<ThreadId> {
 ///
 /// 这里宁可当场 panic 也不静默卡死 —— 卡死要用户去任务管理器结束进程，
 /// 而 panic 会把原因直接打在宿主控制台里。`main` 用参数传入是为了能单测。
-fn assert_off_main_thread(what: &str, main: Option<ThreadId>) {
+pub(crate) fn assert_off_main_thread(what: &str, main: Option<ThreadId>) {
     assert!(
         main != Some(std::thread::current().id()),
         "{what} 不能在主线程上调用：创建窗口需要主线程继续跑事件循环，会自己等自己（界面卡死）。\
@@ -170,21 +243,45 @@ fn open_plugin_window_inner<R: Runtime>(
     };
     let label = format!("plugin-{id}");
 
-    let scope = app.state::<crate::feature_scope::FeatureScopeRegistry>();
-    if let Some(feature_id) = feature.or(action) {
-        scope.set(&label, feature_id);
-    } else {
-        scope.clear(&label);
-    }
+    // 并发打开同一插件时，get_webview_window → build 必须整体串行；否则两个
+    // worker 都会看到“不存在”，随后一个 build 成功、另一个因 label 冲突失败。
+    let creation_lock = plugin_creation_lock(&label);
+    let _creation_guard = creation_lock
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
 
     if let Some(win) = app.get_webview_window(&label) {
         let _ = win.unminimize();
         let _ = win.show();
         let _ = win.set_focus();
         let _ = win.set_theme(Some(native_theme(host_theme)));
+        // 主题同步失败不应阻断打开 / 切换功能；窗口仍可通过下次主题广播恢复。
         let _ = dispatch_plugin_theme(&win, host_theme);
 
         if host_chrome {
+            // Host Shell 的 entry 存在 URL fragment 里，navigate 同一个 shell
+            // 页面但换 entry 时会重建 iframe；不判断会把旧 iframe 静默留着。
+            let entry_changed = loaded_host_entry(&win, &label).as_deref() != Some(entry);
+            if entry_changed {
+                let shell_path = host_shell_path(HostShellSpec {
+                    id,
+                    name: &meta.name,
+                    version: &meta.version,
+                    entry,
+                    action,
+                    feature,
+                    quick_input,
+                    theme: host_theme,
+                });
+                let url = win.url().map_err(|e| e.to_string())?;
+                let target = url.join(&shell_path).map_err(|e| e.to_string())?;
+                win.navigate(target).map_err(|e| e.to_string())?;
+                remember_host_entry(&label, entry);
+                // 只有 navigate 成功后才更新权限范围；失败时保留原 feature scope。
+                commit_feature_scope(app, &label, action, feature);
+                return Ok(label);
+            }
+
             if let Some(feature_id) = action {
                 dispatch_feature_event(&win, "kitova:action", feature_id)?;
             }
@@ -194,6 +291,8 @@ fn open_plugin_window_inner<R: Runtime>(
             if let Some(input_id) = quick_input {
                 dispatch_feature_event(&win, "kitova:input", input_id)?;
             }
+            remember_host_entry(&label, entry);
+            commit_feature_scope(app, &label, action, feature);
         } else {
             let target = target
                 .as_ref()
@@ -212,8 +311,12 @@ fn open_plugin_window_inner<R: Runtime>(
                 if let Some(input_id) = quick_input {
                     dispatch_feature_event(&win, "kitova:input", input_id)?;
                 }
+                // 事件全部派发成功后才切换功能范围，避免半途失败留下错误权限。
+                commit_feature_scope(app, &label, action, feature);
             } else {
                 win.navigate(target.clone()).map_err(|e| e.to_string())?;
+                // navigate 成功后页面会从 URL 读取新的 action / feature；失败时不改 scope。
+                commit_feature_scope(app, &label, action, feature);
             }
         }
         return Ok(label);
@@ -273,9 +376,15 @@ fn open_plugin_window_inner<R: Runtime>(
                 .kill_plugin(&id2);
             app2.state::<crate::feature_scope::FeatureScopeRegistry>()
                 .clear(&format!("plugin-{id2}"));
+            forget_host_entry(&format!("plugin-{id2}"));
         }
     });
 
+    if host_chrome {
+        remember_host_entry(&label, entry);
+    }
+    // build 成功后窗口已经存在，此时才提交新的权限范围。
+    commit_feature_scope(app, &label, action, feature);
     Ok(win.label().to_string())
 }
 
@@ -415,6 +524,7 @@ pub fn close_plugin_window<R: Runtime>(app: &AppHandle<R>, id: &str) {
     app.state::<crate::native::NativeManager>().kill_plugin(id);
     app.state::<crate::feature_scope::FeatureScopeRegistry>()
         .clear(&label);
+    forget_host_entry(&label);
 }
 
 /// 插件目录更新后重载已打开的插件窗口，让新资源立即生效。
@@ -425,10 +535,21 @@ pub fn reload_plugin_window<R: Runtime>(app: &AppHandle<R>, id: &str) {
     }
 }
 
+/// 兼容没有 watcher 事件集合的调用方：只校正窗口有效性，不主动重载。
+pub fn reconcile_plugin_windows<R: Runtime>(app: &AppHandle<R>) {
+    reconcile_plugin_windows_for(app, &HashSet::new());
+}
+
 /// 注册表刷新后校正窗口集合：
 /// - 已删除 / 未授权 / 加载失败的插件窗口关闭并回收 sidecar；
-/// - 仍有效的插件窗口重载，避免继续运行旧页面。
-pub fn reconcile_plugin_windows<R: Runtime>(app: &AppHandle<R>) {
+/// - 只重载本次 watcher 实际触碰的、仍有效的插件窗口。
+///
+/// `affected_ids` 来自 watcher 事件路径与刷新后注册表目录的匹配。未命中的窗口
+/// 不重载，避免“改 A 插件导致所有打开插件闪断”。
+pub fn reconcile_plugin_windows_for<R: Runtime>(
+    app: &AppHandle<R>,
+    affected_ids: &HashSet<String>,
+) {
     let windows = app.webview_windows();
     for (label, win) in windows {
         if !label.starts_with("plugin-") {
@@ -447,12 +568,15 @@ pub fn reconcile_plugin_windows<R: Runtime>(app: &AppHandle<R>) {
             })
             .unwrap_or(false);
         if valid {
-            let _ = win.reload();
+            if affected_ids.contains(&id) {
+                let _ = win.reload();
+            }
         } else {
             let _ = win.close();
             app.state::<crate::native::NativeManager>().kill_plugin(&id);
             app.state::<crate::feature_scope::FeatureScopeRegistry>()
                 .clear(&label);
+            forget_host_entry(&label);
         }
     }
 }
@@ -500,6 +624,19 @@ mod tests {
         let url = plugin_url("hello", "index.html", None, None, None, "light").unwrap();
         assert_eq!(url.path(), "/hello/index.html");
         assert_eq!(url.query(), Some("kt_theme=light"));
+    }
+
+    #[test]
+    fn current_host_shell_entry_is_read_from_fragment_query() {
+        assert_eq!(
+            host_entry_from_fragment(
+                "/plugin-host?id=hello&entry=pages%2Fmain%2Ehtml&kt_theme=dark"
+            )
+            .as_deref(),
+            Some("pages/main.html")
+        );
+        assert_eq!(host_entry_from_fragment("plugin-host?entry=x"), None);
+        assert_eq!(host_entry_from_fragment("/plugin-host?id=hello"), None);
     }
 
     #[test]

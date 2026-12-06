@@ -61,14 +61,23 @@ impl PluginRegistry {
             map.entry(m.id.clone()).or_insert(m);
         }
 
-        *self.inner.write().unwrap() = map;
+        *self
+            .inner
+            .write()
+            .unwrap_or_else(|error| error.into_inner()) = map;
         Ok(count)
     }
 
     /// 全部插件（按名称排序，供 UI 列表使用）。**包含**加载失败的草稿项，
     /// 否则用户在界面上看不到「为什么我的插件没出现」。
     pub fn list(&self) -> Vec<PluginMeta> {
-        let mut v: Vec<PluginMeta> = self.inner.read().unwrap().values().cloned().collect();
+        let mut v: Vec<PluginMeta> = self
+            .inner
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .values()
+            .cloned()
+            .collect();
         v.sort_by_key(|m| (m.is_draft(), m.name.to_lowercase()));
         v
     }
@@ -82,7 +91,11 @@ impl PluginRegistry {
 
     /// 按 ID 取插件（会克隆整份元信息 —— 只想要目录请用 [`Self::plugin_dir`]）
     pub fn get(&self, id: &str) -> Option<PluginMeta> {
-        self.inner.read().unwrap().get(id).cloned()
+        self.inner
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .get(id)
+            .cloned()
     }
 
     /// 在**不克隆**元信息的前提下读它。
@@ -91,7 +104,7 @@ impl PluginRegistry {
     /// 每次能力调用都要把整份 `PluginMeta`（含 features）克隆一遍。
     /// 这是能力桥的热路径，所以提供借用式访问。
     pub fn with_meta<R>(&self, id: &str, f: impl FnOnce(&PluginMeta) -> R) -> Option<R> {
-        let guard = self.inner.read().unwrap();
+        let guard = self.inner.read().unwrap_or_else(|error| error.into_inner());
         guard.get(id).map(f)
     }
 
@@ -100,25 +113,42 @@ impl PluginRegistry {
     /// `plugin://` 协议给每个静态资源请求都要这个值；用 `get(id)` 再取 `.dir`
     /// 会把整个 `PluginMeta`（含 features 等）跟着克隆一遍。
     pub fn plugin_dir(&self, id: &str) -> Option<PathBuf> {
-        self.inner.read().unwrap().get(id).map(|m| m.dir.clone())
+        self.inner
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .get(id)
+            .map(|m| m.dir.clone())
     }
 
     /// 仅更新授权列表（授权 / 撤销授权后调用，不重扫磁盘）
     pub fn set_granted(&self, id: &str, granted: Vec<String>) {
-        if let Some(m) = self.inner.write().unwrap().get_mut(id) {
+        if let Some(m) = self
+            .inner
+            .write()
+            .unwrap_or_else(|error| error.into_inner())
+            .get_mut(id)
+        {
             m.granted = granted;
         }
     }
 
     /// 仅更新「被移出工具箱的功能」（用户开关功能后调用，不重扫磁盘）
     pub fn set_disabled_features(&self, id: &str, disabled: Vec<String>) {
-        if let Some(m) = self.inner.write().unwrap().get_mut(id) {
+        if let Some(m) = self
+            .inner
+            .write()
+            .unwrap_or_else(|error| error.into_inner())
+            .get_mut(id)
+        {
             m.disabled_features = disabled;
         }
     }
 
     pub fn len(&self) -> usize {
-        self.inner.read().unwrap().len()
+        self.inner
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .len()
     }
 
     pub fn is_empty(&self) -> bool {

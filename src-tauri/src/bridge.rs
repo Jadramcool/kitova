@@ -11,21 +11,36 @@
 use tauri::{AppHandle, WebviewWindow};
 
 use crate::capability::{self, PluginContext};
+use crate::core::permission::Permission;
 
 /// 读取当前插件的 KV 存储（首次返回空对象）。需要 `storage` 权限。
+///
+/// DPAPI 解密和文件读取放到阻塞线程池；身份推导与权限门禁留在 async 命令
+/// 当前线程，避免把未鉴权的 IO 直接丢给后台任务。
 #[tauri::command]
-pub fn storage_load(app: AppHandle, window: WebviewWindow) -> Result<serde_json::Value, String> {
-    capability::storage::load(&PluginContext::from_window(&app, &window)?)
+pub async fn storage_load(
+    app: AppHandle,
+    window: WebviewWindow,
+) -> Result<serde_json::Value, String> {
+    let ctx = PluginContext::from_window(&app, &window)?;
+    ctx.require(Permission::Storage)?;
+    tauri::async_runtime::spawn_blocking(move || capability::storage::load(&ctx))
+        .await
+        .map_err(|error| format!("任务调度失败: {error}"))?
 }
 
 /// 保存当前插件的 KV 存储（整体覆盖写）。需要 `storage` 权限。
 #[tauri::command]
-pub fn storage_save(
+pub async fn storage_save(
     app: AppHandle,
     window: WebviewWindow,
     data: serde_json::Value,
 ) -> Result<(), String> {
-    capability::storage::save(&PluginContext::from_window(&app, &window)?, data)
+    let ctx = PluginContext::from_window(&app, &window)?;
+    ctx.require(Permission::Storage)?;
+    tauri::async_runtime::spawn_blocking(move || capability::storage::save(&ctx, data))
+        .await
+        .map_err(|error| format!("任务调度失败: {error}"))?
 }
 
 /// 读取剪贴板文本。需要 `clipboard:read` 权限。
@@ -41,13 +56,20 @@ pub fn clipboard_write(app: AppHandle, window: WebviewWindow, text: String) -> R
 }
 
 /// 取走快捷面板为当前功能准备的一次性粘贴内容。需要 `quick-input:read`。
+///
+/// Base64 编码和一次性输入表的复制/删除都在阻塞线程池执行；权限校验必须先
+/// 于取数完成，失败时不能消费队列里的输入。
 #[tauri::command]
-pub fn quick_input_take(
+pub async fn quick_input_take(
     app: AppHandle,
     window: WebviewWindow,
     id: String,
 ) -> Result<crate::quick_input::QuickInputPayload, String> {
-    capability::quick_input::take(&PluginContext::from_window(&app, &window)?, &id)
+    let ctx = PluginContext::from_window(&app, &window)?;
+    ctx.require(Permission::QuickInputRead)?;
+    tauri::async_runtime::spawn_blocking(move || capability::quick_input::take(&ctx, &id))
+        .await
+        .map_err(|error| format!("任务调度失败: {error}"))?
 }
 
 /// 发送系统通知。需要 `notification` 权限。

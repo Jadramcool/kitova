@@ -244,6 +244,7 @@ pub fn run() {
                 // 先把退出标志立起来：后台轮询线程据此结束自己，
                 // 不再在退出过程中继续读注册表 / 叫醒 CPU
                 shutdown::begin();
+                app_handle.state::<timer::TimerService>().shutdown();
                 webview_cache::cleanup_pending_on_exit(app_handle);
 
                 // 描边写在目标窗口的 DWM 属性上，退出时不会自己消失，必须先还原

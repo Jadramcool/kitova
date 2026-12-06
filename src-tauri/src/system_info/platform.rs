@@ -842,25 +842,34 @@ mod imp {
         }
 
         let item_size = size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>();
-        let capacity = (buffer_size as usize).div_ceil(item_size);
-        let mut items = vec![PDH_FMT_COUNTERVALUE_ITEM_W::default(); capacity];
+        let word_size = size_of::<u64>();
+        let mut buffer = vec![0u64; (buffer_size as usize).div_ceil(word_size)];
         let status = unsafe {
             PdhGetFormattedCounterArrayW(
                 counter,
                 PDH_FMT_DOUBLE,
                 &mut buffer_size,
                 &mut item_count,
-                items.as_mut_ptr(),
+                buffer.as_mut_ptr().cast(),
             )
         };
         if status != ERROR_SUCCESS {
             return None;
         }
 
-        items.truncate(item_count as usize);
+        let item_count = item_count as usize;
+        if item_count.saturating_mul(item_size) > buffer.len().saturating_mul(word_size) {
+            return None;
+        }
+        let items = unsafe {
+            std::slice::from_raw_parts(
+                buffer.as_ptr() as *const PDH_FMT_COUNTERVALUE_ITEM_W,
+                item_count,
+            )
+        };
         Some(
             items
-                .into_iter()
+                .iter()
                 .filter(|item| item.FmtValue.CStatus == ERROR_SUCCESS)
                 .map(|item| {
                     let value = unsafe { item.FmtValue.Anonymous.doubleValue };

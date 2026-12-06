@@ -8,6 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::process::Command;
+use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager, Runtime};
 
@@ -190,18 +191,47 @@ fn save_to(path: &std::path::Path, store: QuickNoteStore) -> Result<u64, String>
 }
 
 #[tauri::command]
-pub fn quick_note_load(app: AppHandle) -> QuickNoteStore {
-    notes_file(&app)
-        .map(|path| load_from(&path))
-        .unwrap_or_default()
+pub async fn quick_note_load(app: AppHandle) -> QuickNoteStore {
+    tauri::async_runtime::spawn_blocking(move || {
+        notes_file(&app)
+            .map(|path| load_from(&path))
+            .unwrap_or_default()
+    })
+    .await
+    .unwrap_or_default()
 }
 
 #[tauri::command]
-pub fn quick_note_save(app: AppHandle, store: QuickNoteStore) -> Result<u64, String> {
-    save_to(&notes_file(&app)?, store)
+pub async fn quick_note_save(app: AppHandle, store: QuickNoteStore) -> Result<u64, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = notes_file(&app)?;
+        let _guard = save_lock()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        save_to(&path, store)
+    })
+    .await
+    .map_err(|error| format!("保存速记任务失败：{error}"))?
+}
+
+fn save_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+
+fn window_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
 }
 
 fn ensure_window<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+    crate::plugin_window::assert_off_main_thread(
+        "打开速记窗口",
+        crate::plugin_window::main_thread_id(),
+    );
+    let _guard = window_lock()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     if app.get_webview_window(WINDOW_LABEL).is_some() {
         return Ok(());
     }

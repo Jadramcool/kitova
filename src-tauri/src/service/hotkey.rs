@@ -21,10 +21,12 @@ use tauri::{AppHandle, Listener, Manager, Runtime, WebviewWindow};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutEvent, ShortcutState};
 
 use super::Service;
-use crate::core::plugin::is_authorized;
+use crate::core::plugin::{is_authorized, PluginMeta};
 use crate::plugin_window::open_plugin_window;
 use crate::registry::PluginRegistry;
 use crate::store::config::{load_config, upsert_feature_hotkey};
+use crate::store::plugin_state::PluginState;
+use crate::store::toolbox::ToolboxPrefs;
 use crate::toolbox::FeatureRef;
 
 const QUICK_LABEL: &str = "quick";
@@ -184,65 +186,89 @@ fn parse_feature_key(key: &str) -> Option<(&str, &str)> {
     Some((plugin_id, feature_id))
 }
 
-/// 该功能现在是否存在（插件被卸载 / 功能被删掉后，配置里那条就是孤儿）。
-fn feature_exists<R: Runtime>(app: &AppHandle<R>, plugin_id: &str, feature_id: &str) -> bool {
-    if app
-        .state::<PluginRegistry>()
-        .list_valid()
-        .iter()
-        .any(|m| m.id == plugin_id && m.features.iter().any(|f| f.id == feature_id))
-    {
-        return true;
-    }
-    // 系统插件卸载不了，但注册表可能还没加载（首启、插件目录被清空）
-    plugin_id == crate::system_plugin::SYSTEM_PLUGIN_ID
-        && crate::system_plugin::embedded_features()
-            .iter()
-            .any(|f| f.id == feature_id)
+/// 一次注册 / 冲突检查共享的插件磁盘快照。
+///
+/// 热键目标里每个功能都会问「是否存在 / 是否授权 / 是否启用 / 显示名」。
+/// 如果在每个问题里重新 `list_valid()`、读 plugin-state 和 toolbox，就会在
+/// 同一次注册里重复克隆整份注册表并反复读盘。这里一次抓齐，后面对内存查。
+struct HotkeySnapshot {
+    plugins: Vec<PluginMeta>,
+    plugin_state: PluginState,
+    toolbox: ToolboxPrefs,
 }
 
-/// 功能所属插件是否已授权；系统插件始终视为可用。
-fn feature_authorized<R: Runtime>(app: &AppHandle<R>, plugin_id: &str) -> bool {
-    if crate::store::plugin_state::is_disabled(app, plugin_id) {
-        return false;
-    }
-    app.state::<PluginRegistry>()
-        .get(plugin_id)
-        .map(|meta| is_authorized(&meta))
-        .unwrap_or(plugin_id == crate::system_plugin::SYSTEM_PLUGIN_ID)
-}
-
-/// 功能当前是否仍在工具箱里；被关掉的功能不应继续占用全局热键。
-fn feature_enabled<R: Runtime>(app: &AppHandle<R>, plugin_id: &str, feature_id: &str) -> bool {
-    if let Some(meta) = app.state::<PluginRegistry>().get(plugin_id) {
-        return !meta.disabled_features.iter().any(|id| id == feature_id);
-    }
-    if plugin_id == crate::system_plugin::SYSTEM_PLUGIN_ID {
-        return !crate::store::toolbox::load(app).is_disabled(plugin_id, feature_id);
-    }
-    false
-}
-
-/// 功能的展示名（状态表那一列）。查不到就回落成 `<插件>/<功能>`：
-/// 一个显示不出来名字的功能，不该连带把它的热键也判成无效。
-fn feature_label<R: Runtime>(app: &AppHandle<R>, plugin_id: &str, feature_id: &str) -> String {
-    for meta in app.state::<PluginRegistry>().list_valid() {
-        if meta.id != plugin_id {
-            continue;
-        }
-        if let Some(f) = meta.features.iter().find(|f| f.id == feature_id) {
-            return format!("{} · {}", meta.name, f.name);
+impl HotkeySnapshot {
+    fn load<R: Runtime>(app: &AppHandle<R>) -> Self {
+        Self {
+            plugins: app.state::<PluginRegistry>().list_valid(),
+            plugin_state: crate::store::plugin_state::load(app),
+            toolbox: crate::store::toolbox::load(app),
         }
     }
-    if plugin_id == crate::system_plugin::SYSTEM_PLUGIN_ID {
-        if let Some(f) = crate::system_plugin::embedded_features()
-            .into_iter()
-            .find(|f| f.id == feature_id)
+
+    fn meta(&self, plugin_id: &str) -> Option<&PluginMeta> {
+        self.plugins.iter().find(|meta| meta.id == plugin_id)
+    }
+
+    /// 该功能现在是否存在（插件被卸载 / 功能被删掉后，配置里那条就是孤儿）。
+    fn feature_exists(&self, plugin_id: &str, feature_id: &str) -> bool {
+        if self
+            .meta(plugin_id)
+            .is_some_and(|meta| meta.features.iter().any(|f| f.id == feature_id))
         {
-            return format!("系统工具 · {}", f.name);
+            return true;
         }
+        // 系统插件卸载不了，但注册表可能还没加载（首启、插件目录被清空）
+        plugin_id == crate::system_plugin::SYSTEM_PLUGIN_ID
+            && crate::system_plugin::embedded_features()
+                .iter()
+                .any(|f| f.id == feature_id)
     }
-    format!("{plugin_id}/{feature_id}")
+
+    /// 功能所属插件是否已授权；系统插件始终视为可用。
+    fn feature_authorized(&self, plugin_id: &str) -> bool {
+        if self.plugin_state.is_disabled(plugin_id) {
+            return false;
+        }
+        self.meta(plugin_id)
+            .map(is_authorized)
+            .unwrap_or(plugin_id == crate::system_plugin::SYSTEM_PLUGIN_ID)
+    }
+
+    /// 功能当前是否仍在工具箱里；被关掉的功能不应继续占用全局热键。
+    fn feature_enabled(&self, plugin_id: &str, feature_id: &str) -> bool {
+        if self.toolbox.is_disabled(plugin_id, feature_id) {
+            return false;
+        }
+        if let Some(meta) = self.meta(plugin_id) {
+            return !meta.disabled_features.iter().any(|id| id == feature_id);
+        }
+        plugin_id == crate::system_plugin::SYSTEM_PLUGIN_ID
+    }
+
+    /// 功能的展示名（状态表那一列）。查不到就回落成 `<插件>/<功能>`：
+    /// 一个显示不出来名字的功能，不该连带把它的热键也判成无效。
+    fn feature_label(&self, plugin_id: &str, feature_id: &str) -> String {
+        if let Some(meta) = self.meta(plugin_id) {
+            if let Some(f) = meta.features.iter().find(|f| f.id == feature_id) {
+                return format!("{} · {}", meta.name, f.name);
+            }
+        }
+        if plugin_id == crate::system_plugin::SYSTEM_PLUGIN_ID {
+            if let Some(f) = crate::system_plugin::embedded_features()
+                .into_iter()
+                .find(|f| f.id == feature_id)
+            {
+                return format!("系统工具 · {}", f.name);
+            }
+        }
+        format!("{plugin_id}/{feature_id}")
+    }
+}
+
+/// 设置页只需要验证一个功能身份；保持独立入口，内部仍只抓一次快照。
+fn feature_exists<R: Runtime>(app: &AppHandle<R>, plugin_id: &str, feature_id: &str) -> bool {
+    HotkeySnapshot::load(app).feature_exists(plugin_id, feature_id)
 }
 
 /// 这个组合键现在被谁占着（`None` = 空着，可以用）。
@@ -250,6 +276,7 @@ fn feature_label<R: Runtime>(app: &AppHandle<R>, plugin_id: &str, feature_id: &s
 /// `ignore_id` 是调用方自己那一条：把某功能重设成它原来的键不算冲突。
 fn occupant_of<R: Runtime>(app: &AppHandle<R>, ignore_id: &str, hotkey: &str) -> Option<String> {
     let cfg = load_config(app);
+    let snapshot = HotkeySnapshot::load(app);
     let wanted = hotkey.trim().to_lowercase();
     let mut candidates: Vec<(String, String, String)> = vec![
         (
@@ -265,19 +292,19 @@ fn occupant_of<R: Runtime>(app: &AppHandle<R>, ignore_id: &str, hotkey: &str) ->
     ];
     for (key, hk) in &cfg.feature_hotkeys {
         let label = match parse_feature_key(key) {
-            Some((pid, fid)) => feature_label(app, pid, fid),
+            Some((pid, fid)) => snapshot.feature_label(pid, fid),
             None => key.clone(),
         };
         candidates.push((feature_hotkey_id(key), label, hk.clone()));
     }
-    for meta in app.state::<PluginRegistry>().list_valid() {
+    for meta in &snapshot.plugins {
         let Some(hk) = meta.hotkey.clone() else {
             continue;
         };
-        if !meta.permissions.iter().any(|p| p == "hotkey") || !is_authorized(&meta) {
+        if !meta.permissions.iter().any(|p| p == "hotkey") || !is_authorized(meta) {
             continue;
         }
-        if crate::store::plugin_state::is_disabled(app, &meta.id) {
+        if snapshot.plugin_state.is_disabled(&meta.id) {
             continue;
         }
         candidates.push((
@@ -431,13 +458,27 @@ fn registered() -> &'static Mutex<Vec<HotkeyEntry>> {
 }
 
 fn registered_snapshot() -> Vec<HotkeyEntry> {
-    registered().lock().unwrap().clone()
+    registered()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone()
 }
+
+/// `register_all` 的 OS 注册事务锁。
+///
+/// watcher、授权、工具箱变更、设置页保存都可能并发触发注册；若两个线程交错
+/// 执行 unregister / on_shortcut / `registered = succeeded`，最终保存的集合会
+/// 与真正占用的系统热键不一致。锁必须覆盖整个差异计划执行过程。
+static REGISTER_ALL_LOCK: Mutex<()> = Mutex::new(());
 
 /// 注册全部热键（**差异注册**：只动新增 / 变化 / 消失的），返回每项注册状态。
 ///
 /// 幂等，可重复调用 —— 热重载、设置页保存、插件授权/撤销都会走到这里。
 pub fn register_all<R: Runtime>(app: &AppHandle<R>) -> Result<Vec<HotkeyStatus>, String> {
+    let _registration_guard = REGISTER_ALL_LOCK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let snapshot = HotkeySnapshot::load(app);
     let cfg = load_config(app);
     let gs = app.global_shortcut();
     let mut statuses: Vec<HotkeyStatus> = Vec::new();
@@ -451,7 +492,7 @@ pub fn register_all<R: Runtime>(app: &AppHandle<R>) -> Result<Vec<HotkeyStatus>,
     // (插件 ID, 热键条目)：身份来自插件 ID，展示名只进状态列表
     let mut plugin_hotkeys: Vec<(String, HotkeyEntry)> = Vec::new();
 
-    for meta in app.state::<PluginRegistry>().list_valid() {
+    for meta in &snapshot.plugins {
         let Some(hk) = meta.hotkey.clone() else {
             continue;
         };
@@ -463,7 +504,7 @@ pub fn register_all<R: Runtime>(app: &AppHandle<R>) -> Result<Vec<HotkeyStatus>,
             plugin_hotkey_label(&meta.name),
             hk,
         );
-        if crate::store::plugin_state::is_disabled(app, &meta.id) {
+        if snapshot.plugin_state.is_disabled(&meta.id) {
             statuses.push(HotkeyStatus {
                 name: entry.label,
                 hotkey: entry.hotkey,
@@ -472,7 +513,7 @@ pub fn register_all<R: Runtime>(app: &AppHandle<R>) -> Result<Vec<HotkeyStatus>,
             });
             continue;
         }
-        if !is_authorized(&meta) {
+        if !is_authorized(meta) {
             statuses.push(HotkeyStatus {
                 name: entry.label,
                 hotkey: entry.hotkey,
@@ -492,18 +533,18 @@ pub fn register_all<R: Runtime>(app: &AppHandle<R>) -> Result<Vec<HotkeyStatus>,
         let Some((plugin_id, feature_id)) = parse_feature_key(key) else {
             continue; // 不是本宿主写的键（手改配置）：忽略，不让它拖垮整次注册
         };
-        if !feature_exists(app, plugin_id, feature_id) {
+        if !snapshot.feature_exists(plugin_id, feature_id) {
             continue; // 孤儿键：插件或功能已经没了
         }
-        if !feature_authorized(app, plugin_id) {
+        if !snapshot.feature_authorized(plugin_id) {
             continue; // 插件未授权：不注册功能快捷键
         }
-        if !feature_enabled(app, plugin_id, feature_id) {
+        if !snapshot.feature_enabled(plugin_id, feature_id) {
             continue; // 已移出工具箱：不再占用系统快捷键
         }
         let entry = HotkeyEntry::new(
             feature_hotkey_id(key),
-            feature_label(app, plugin_id, feature_id),
+            snapshot.feature_label(plugin_id, feature_id),
             hk,
         );
         desired.push(entry.clone());
@@ -683,7 +724,9 @@ pub fn register_all<R: Runtime>(app: &AppHandle<R>) -> Result<Vec<HotkeyStatus>,
         }
     }
 
-    *registered().lock().unwrap() = succeeded;
+    *registered()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = succeeded;
     Ok(statuses)
 }
 

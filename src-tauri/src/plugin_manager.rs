@@ -10,7 +10,7 @@
 
 use serde::Serialize;
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -21,6 +21,26 @@ use crate::registry::scan;
 use crate::registry::{auth, PluginRegistry};
 
 // ---------------- 插件目录热重载 ----------------
+
+/// 把 watcher 事件路径映射到刷新后注册表里的插件 ID。
+///
+/// 事件可能来自已删除目录（这时 meta 已不存在），但对应窗口会因 registry
+/// 里查无此 ID 被关闭；这里只负责找出仍有效且确实被触碰的插件，供重载使用。
+fn affected_plugin_ids<R: Runtime>(app: &AppHandle<R>, paths: &[PathBuf]) -> HashSet<String> {
+    let paths: Vec<PathBuf> = paths
+        .iter()
+        .map(|path| path.canonicalize().unwrap_or_else(|_| path.clone()))
+        .collect();
+    app.state::<PluginRegistry>()
+        .list()
+        .into_iter()
+        .filter(|meta| {
+            let dir = meta.dir.canonicalize().unwrap_or_else(|_| meta.dir.clone());
+            paths.iter().any(|path| path.starts_with(&dir))
+        })
+        .map(|meta| meta.id)
+        .collect()
+}
 
 /// 监控**全部**插件根目录变更（增删改），抖动合并后：
 /// 重注册热键 → 向所有窗口广播 `plugins-changed` 事件（前端自动刷新列表）。
@@ -87,9 +107,12 @@ pub fn start_plugins_watcher(app: AppHandle) {
             // 用带超时的 recv 而不是阻塞 recv：给它一个检查退出标志的机会。
             // 阻塞版只能随进程一起消失，退出期间还可能去读正在回收的注册表。
             match rx.recv_timeout(Duration::from_millis(500)) {
-                Ok(_first) => {
+                Ok(Ok(first)) => {
+                    let mut changed_paths = first.paths;
                     // 抖动合并：700ms 内的后续事件视为同一次变更
-                    while rx.recv_timeout(Duration::from_millis(700)).is_ok() {}
+                    while let Ok(Ok(event)) = rx.recv_timeout(Duration::from_millis(700)) {
+                        changed_paths.extend(event.paths);
+                    }
                     std::thread::sleep(Duration::from_millis(250)); // 等文件写完
 
                     eprintln!("[Kitova] 检测到插件目录变更，重新加载...");
@@ -100,8 +123,13 @@ pub fn start_plugins_watcher(app: AppHandle) {
                     if let Err(e) = crate::service::hotkey::register_all(&app) {
                         eprintln!("[Kitova] 热键重注册失败: {e}");
                     }
-                    crate::plugin_window::reconcile_plugin_windows(&app);
+                    let affected_ids = affected_plugin_ids(&app, &changed_paths);
+                    crate::plugin_window::reconcile_plugin_windows_for(&app, &affected_ids);
                     crate::bus::plugins_changed(&app, app.state::<PluginRegistry>().len());
+                }
+                Ok(Err(error)) => {
+                    eprintln!("[Kitova] 插件目录监控事件失败: {error}");
+                    continue;
                 }
                 // 到这里说明 watcher 已被丢弃、通道永久断开 —— 再循环就是每 2 秒
                 // 一次的空转，而且热重载本来也不会恢复了。结束线程并把原因说清楚。
@@ -522,6 +550,16 @@ const CHROME_BRIDGE_JS: &str = r#"/* Kitova Host Chrome（宿主动态提供） 
   window.addEventListener("message", function (event) {
     var data = event && event.data;
     if (event.source !== window.parent || !data || data.source !== "kitova-host") return;
+    // 主题消息不携带 id，必须在通用 id 守卫之前处理，否则会被静默丢弃。
+    if (data.type === "theme") {
+      var theme = data.payload && data.payload.theme;
+      if (theme === "light" || theme === "dark") {
+        window.dispatchEvent(
+          new CustomEvent("kitova:theme", { detail: { theme: theme } }),
+        );
+      }
+      return;
+    }
     var id = data.payload && data.payload.id;
     if (typeof id !== "string" || !id) return;
     if (data.type === "before-close") {
@@ -582,30 +620,34 @@ const CHROME_BRIDGE_JS: &str = r#"/* Kitova Host Chrome（宿主动态提供） 
 /// `window.KitovaContextMenu.use/show/close` 给插件。
 const CONTEXT_MENU_BRIDGE_JS: &str = include_str!("../plugin-context-menu.js");
 
-fn inject_script_once(mut html: String, script_path: &str) -> String {
-    if html.contains(script_path) {
-        return html;
+fn inject_script_once(html: &mut String, lower: &mut String, script_path: &str) {
+    // `lower` 由调用方在整个 HTML 响应内只计算一次；每个脚本只做一次
+    // 大小写不敏感的存在性检查，避免同一段 HTML 被反复完整小写化。
+    if lower.contains(script_path) {
+        return;
     }
     let tag = format!(r#"<script src="{script_path}"></script>"#);
-    let lower = html.to_ascii_lowercase();
-    for marker in ["</head>", "</body>"] {
-        if let Some(index) = lower.rfind(marker) {
-            html.insert_str(index, &tag);
-            return html;
-        }
+    let marker = lower.rfind("</head>").or_else(|| lower.rfind("</body>"));
+    if let Some(index) = marker {
+        html.insert_str(index, &tag);
+        lower.insert_str(index, &tag);
+    } else {
+        html.push_str(&tag);
+        lower.push_str(&tag);
     }
-    html.push_str(&tag);
-    html
 }
 
-fn inject_runtime_bridges(html: String, plugin_id: &str) -> String {
-    let context_path = format!("/{plugin_id}/__kitova/context-menu.js");
-    let chrome_path = format!("/{plugin_id}/__kitova/chrome.js");
-    let input_path = format!("/{plugin_id}/__kitova/quick-input.js");
-    inject_script_once(
-        inject_script_once(inject_script_once(html, &context_path), &chrome_path),
-        &input_path,
-    )
+fn inject_runtime_bridges(mut html: String, plugin_id: &str) -> String {
+    let paths = [
+        format!("/{plugin_id}/__kitova/context-menu.js"),
+        format!("/{plugin_id}/__kitova/chrome.js"),
+        format!("/{plugin_id}/__kitova/quick-input.js"),
+    ];
+    let mut lower = html.to_ascii_lowercase();
+    for path in &paths {
+        inject_script_once(&mut html, &mut lower, path);
+    }
+    html
 }
 
 /// 返回保留命名空间中的宿主桥脚本。
@@ -894,6 +936,33 @@ mod tests {
         assert!(CHROME_BRIDGE_JS.contains("before-close"));
         assert!(CHROME_BRIDGE_JS.contains("close-response"));
         assert!(CHROME_BRIDGE_JS.contains("allowed === false"));
+    }
+
+    #[test]
+    fn chrome_bridge_handles_theme_before_id_guard() {
+        let theme_branch = CHROME_BRIDGE_JS
+            .find("data.type === \"theme\"")
+            .expect("CHROME_BRIDGE_JS 必须包含 theme 分支");
+        let theme_dispatch = CHROME_BRIDGE_JS
+            .find("new CustomEvent(\"kitova:theme\"")
+            .expect("theme 分支必须派发 kitova:theme");
+        let id_guard = CHROME_BRIDGE_JS
+            .find("typeof id !== \"string\"")
+            .expect("CHROME_BRIDGE_JS 必须保留 id 守卫");
+        assert!(theme_branch < id_guard);
+        assert!(theme_dispatch < id_guard);
+    }
+
+    #[test]
+    fn runtime_bridge_injection_is_idempotent_with_case_insensitive_markers() {
+        let original = "<html><head></head><BODY></BODY></html>";
+        let injected = inject_runtime_bridges(original.to_string(), "qrcode");
+        assert_eq!(injected.matches("/qrcode/__kitova/chrome.js").count(), 1);
+        assert_eq!(
+            injected.matches("/qrcode/__kitova/quick-input.js").count(),
+            1
+        );
+        assert_eq!(inject_runtime_bridges(injected.clone(), "qrcode"), injected);
     }
 
     #[test]

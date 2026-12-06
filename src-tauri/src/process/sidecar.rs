@@ -6,7 +6,7 @@
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -27,6 +27,7 @@ pub struct Sidecar {
     process: Arc<Process>,
     pending: Pending,
     next_id: AtomicU64,
+    healthy: Arc<AtomicBool>,
 }
 
 impl Sidecar {
@@ -55,17 +56,32 @@ impl Sidecar {
                 Some(err) => Err(err.to_string()),
                 None => Ok(value.get("result").cloned().unwrap_or(Value::Null)),
             };
-            if let Some(tx) = pending_reader.lock().unwrap().remove(&req_id) {
+            if let Some(tx) = pending_reader
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .remove(&req_id)
+            {
                 let _ = tx.send(response);
             }
         });
 
         // 进程退出 → 所有等待者快速失败
         let pending_eof = Arc::clone(&pending);
+        let healthy = Arc::new(AtomicBool::new(true));
+        let healthy_eof = Arc::clone(&healthy);
+        let eof_reported = Arc::new(AtomicBool::new(false));
         let name_eof = name.to_string();
         let on_eof: EofHandler = Box::new(move |_stream| {
+            if eof_reported.swap(true, Ordering::SeqCst) {
+                return;
+            }
+            healthy_eof.store(false, Ordering::SeqCst);
             eprintln!("[Kitova] 原生进程 '{name_eof}' 已退出");
-            for (_, tx) in pending_eof.lock().unwrap().drain() {
+            for (_, tx) in pending_eof
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .drain()
+            {
                 let _ = tx.send(Err("原生进程已退出".into()));
             }
         });
@@ -75,15 +91,17 @@ impl Sidecar {
             process,
             pending,
             next_id: AtomicU64::new(1),
+            healthy,
         }))
     }
 
     pub fn is_alive(&self) -> bool {
-        self.process.is_alive()
+        self.healthy.load(Ordering::SeqCst) && self.process.is_alive()
     }
 
     pub fn kill(&self) {
-        self.process.kill();
+        self.healthy.store(false, Ordering::SeqCst);
+        self.process.kill_tree();
     }
 
     pub fn pid(&self) -> u32 {
@@ -104,7 +122,10 @@ impl Sidecar {
     ) -> Result<Value, String> {
         let req_id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = sync_channel(1);
-        self.pending.lock().unwrap().insert(req_id, tx);
+        self.pending
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert(req_id, tx);
 
         let request = serde_json::json!({
             "jsonrpc": "2.0",
@@ -115,16 +136,24 @@ impl Sidecar {
         if let Err(e) = self.process.write_line(&request.to_string()) {
             // 写失败（管道已断）必须摘掉等待槽：否则这个 SyncSender 会永久留在
             // pending 里，每次失败漏一个，直到进程 EOF 才被 drain —— 无界增长。
-            self.pending.lock().unwrap().remove(&req_id);
+            self.pending
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .remove(&req_id);
             return Err(e);
         }
 
         match rx.recv_timeout(timeout) {
             Ok(result) => result,
             Err(_) => {
-                self.pending.lock().unwrap().remove(&req_id);
+                self.pending
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .remove(&req_id);
+                self.healthy.store(false, Ordering::SeqCst);
+                self.process.kill_tree();
                 Err(format!(
-                    "原生进程响应超时（{}s），方法 '{method}'",
+                    "原生进程响应超时（{}s），方法 '{method}'，已回收卡住的进程",
                     timeout.as_secs()
                 ))
             }

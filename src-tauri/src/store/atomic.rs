@@ -15,6 +15,10 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// 同一进程内每次临时写使用不同序号，避免并发写同一目标时互相覆盖临时文件。
+static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 
 /// 把 contents 原子地写入 path（覆盖已有内容；父目录不存在时自动创建）。
 pub fn write(path: &Path, contents: impl AsRef<[u8]>) -> Result<(), String> {
@@ -40,18 +44,21 @@ pub fn write(path: &Path, contents: impl AsRef<[u8]>) -> Result<(), String> {
     Ok(())
 }
 
-/// 同目录临时文件名：带 pid，避免多进程 / 多线程互相踩同一个临时文件。
+/// 同目录临时文件名：pid 区分进程，单调序号区分同进程内的并发写入。
 fn temp_path(path: &Path) -> PathBuf {
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_default();
-    path.with_file_name(format!(".{name}.tmp{}", std::process::id()))
+    let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    path.with_file_name(format!(".{name}.tmp.{}.{sequence}", std::process::id()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{Arc, Barrier};
+    use std::thread;
 
     fn tmpdir(tag: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("kitova-test-atomic-{tag}"));
@@ -101,6 +108,42 @@ mod tests {
         assert_eq!(fs::read_to_string(&file).unwrap().len(), 64 * 1024);
         write(&file, "short").unwrap();
         assert_eq!(fs::read_to_string(&file).unwrap(), "short");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 同进程内的并发写必须各自使用独立临时文件，不能因名字碰撞失败或残留。
+    #[test]
+    fn concurrent_writes_to_same_target_succeed_without_temp_leftovers() {
+        let dir = tmpdir("concurrent");
+        fs::create_dir_all(&dir).unwrap();
+        let file = Arc::new(dir.join("config.json"));
+        let barrier = Arc::new(Barrier::new(16));
+        let mut handles = Vec::new();
+
+        for writer in 0..16 {
+            let file = Arc::clone(&file);
+            let barrier = Arc::clone(&barrier);
+            handles.push(thread::spawn(move || {
+                barrier.wait();
+                for round in 0..8 {
+                    write(&file, format!("writer-{writer}-round-{round}")).unwrap();
+                }
+            }));
+        }
+
+        for handle in handles {
+            handle.join().unwrap();
+        }
+
+        assert!(fs::read_to_string(&*file).unwrap().starts_with("writer-"));
+        let leftovers: Vec<String> = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .filter(|name| name.contains(".tmp."))
+            .collect();
+        assert!(leftovers.is_empty(), "不应残留临时文件: {leftovers:?}");
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

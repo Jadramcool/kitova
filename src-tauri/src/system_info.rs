@@ -215,6 +215,11 @@ struct HardwareWorker {
     requests: Sender<Sender<HardwareSample>>,
 }
 
+enum HardwareSampleError {
+    Disconnected,
+    TimedOut,
+}
+
 impl HardwareWorker {
     fn start() -> Result<Self, String> {
         let (requests, receiver) = mpsc::channel();
@@ -225,14 +230,16 @@ impl HardwareWorker {
         Ok(Self { requests })
     }
 
-    fn sample(&self) -> Result<HardwareSample, String> {
+    fn sample(&self) -> Result<HardwareSample, HardwareSampleError> {
         let (reply, result) = mpsc::channel();
         self.requests
             .send(reply)
-            .map_err(|_| "硬件采样线程已停止".to_string())?;
-        result
-            .recv_timeout(Duration::from_secs(3))
-            .map_err(|_| "硬件采样超时".to_string())
+            .map_err(|_| HardwareSampleError::Disconnected)?;
+        match result.recv_timeout(Duration::from_secs(3)) {
+            Ok(sample) => Ok(sample),
+            Err(mpsc::RecvTimeoutError::Timeout) => Err(HardwareSampleError::TimedOut),
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err(HardwareSampleError::Disconnected),
+        }
     }
 }
 
@@ -442,11 +449,26 @@ impl Sampler {
             .retain(|warning| !warning.starts_with("显卡信息暂时无法读取"));
         self.warnings
             .retain(|warning| !warning.starts_with("硬件采样"));
-        let hardware_sample = match self.hardware_worker.as_ref() {
+        if self.hardware_worker.is_none() {
+            match HardwareWorker::start() {
+                Ok(worker) => self.hardware_worker = Some(worker),
+                Err(error) => self.warnings.push(error),
+            }
+        }
+        let hardware_sample = match self.hardware_worker.take() {
             Some(worker) => match worker.sample() {
-                Ok(sample) => Some(sample),
-                Err(e) => {
-                    self.warnings.push(e);
+                Ok(sample) => {
+                    self.hardware_worker = Some(worker);
+                    Some(sample)
+                }
+                Err(HardwareSampleError::TimedOut) => {
+                    self.hardware_worker = Some(worker);
+                    self.warnings.push("硬件采样超时".into());
+                    None
+                }
+                Err(HardwareSampleError::Disconnected) => {
+                    self.warnings
+                        .push("硬件采样线程已停止，将在下次采样时重启".into());
                     None
                 }
             },
@@ -764,6 +786,9 @@ pub async fn system_info_snapshot() -> Result<SystemSnapshot, String> {
 ///
 /// 关闭时释放 WebView 和按需创建的采样器。
 pub fn ensure_window<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+    let _guard = window_lock()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     if let Some(window) = app.get_webview_window(WINDOW_LABEL) {
         if window.is_minimized().unwrap_or(false) {
             window.unminimize().map_err(|e| e.to_string())?;
@@ -801,6 +826,11 @@ pub fn ensure_window<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     window.show().map_err(|e| e.to_string())?;
     let _ = window.set_focus();
     Ok(())
+}
+
+fn window_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
 }
 
 pub fn open<R: Runtime>(app: &AppHandle<R>) -> Result<String, String> {

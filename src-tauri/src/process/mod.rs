@@ -16,6 +16,8 @@ use std::path::Path;
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex};
 
+const MAX_LINE_BYTES: usize = 1024 * 1024;
+
 /// 输出流来源
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -116,14 +118,17 @@ impl Process {
     }
 
     pub fn pid(&self) -> u32 {
-        self.child.lock().unwrap().id()
+        self.child
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .id()
     }
 
     /// 非阻塞查询退出状态。已退出状态会持续返回 `Some`，可在轮询与最终收尾时重复调用。
     pub fn try_wait(&self) -> Result<Option<ExitStatus>, String> {
         self.child
             .lock()
-            .map_err(|_| "子进程锁已中毒".to_string())?
+            .unwrap_or_else(|error| error.into_inner())
             .try_wait()
             .map_err(|e| format!("查询子进程状态失败: {e}"))
     }
@@ -132,7 +137,7 @@ impl Process {
     pub fn is_alive(&self) -> bool {
         self.child
             .lock()
-            .unwrap()
+            .unwrap_or_else(|error| error.into_inner())
             .try_wait()
             .map(|s| s.is_none())
             .unwrap_or(false)
@@ -140,7 +145,7 @@ impl Process {
 
     /// 写入一行（自动补 `\n`）并 flush
     pub fn write_line(&self, line: &str) -> Result<(), String> {
-        let mut guard = self.stdin.lock().unwrap();
+        let mut guard = self.stdin.lock().unwrap_or_else(|error| error.into_inner());
         let stream = guard.as_mut().ok_or("进程 stdin 已关闭")?;
         stream
             .write_all(line.as_bytes())
@@ -151,20 +156,22 @@ impl Process {
 
     /// 关闭 stdin（子进程读到 EOF 后可自行退出）
     pub fn close_stdin(&self) {
-        *self.stdin.lock().unwrap() = None;
+        *self.stdin.lock().unwrap_or_else(|error| error.into_inner()) = None;
     }
 
     /// 杀掉子进程并回收（已退出时静默返回）
     pub fn kill(&self) {
-        if let Ok(mut child) = self.child.lock() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
+        let mut child = self.child.lock().unwrap_or_else(|error| error.into_inner());
+        let _ = child.kill();
+        let _ = child.wait();
     }
 
     /// 杀掉整个进程树。Windows 用 `taskkill /T /F` 连同脚本派生的子进程一起回收；
     /// 其它平台退化为只杀直接子进程。
     pub fn kill_tree(&self) {
+        if !self.is_alive() {
+            return;
+        }
         let pid = self.pid();
         #[cfg(windows)]
         {
@@ -186,14 +193,52 @@ fn spawn_reader<R: Read + Send + 'static>(
     on_eof: Arc<EofHandler>,
 ) {
     std::thread::spawn(move || {
-        for line in BufReader::new(reader).lines() {
-            match line {
-                Ok(l) => on_line(stream, &l),
+        let mut reader = BufReader::new(reader);
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            let mut bounded = reader.by_ref().take((MAX_LINE_BYTES + 1) as u64);
+            match bounded.read_until(b'\n', &mut line) {
+                Ok(0) => break,
+                Ok(_) => {}
                 Err(_) => break,
             }
+
+            let ended_with_newline = line.last() == Some(&b'\n');
+            let truncated = line.len() > MAX_LINE_BYTES;
+            if truncated {
+                line.truncate(MAX_LINE_BYTES);
+                if !ended_with_newline {
+                    let _ = discard_until_newline(&mut reader);
+                }
+            }
+            if ended_with_newline && !truncated {
+                line.pop();
+            }
+            if ended_with_newline && line.last() == Some(&b'\r') {
+                line.pop();
+            }
+
+            let decoded = String::from_utf8_lossy(&line);
+            on_line(stream, &decoded);
         }
         on_eof(stream);
     });
+}
+
+fn discard_until_newline<R: BufRead>(reader: &mut R) -> std::io::Result<()> {
+    loop {
+        let available = reader.fill_buf()?;
+        if available.is_empty() {
+            return Ok(());
+        }
+        if let Some(position) = available.iter().position(|byte| *byte == b'\n') {
+            reader.consume(position + 1);
+            return Ok(());
+        }
+        let consumed = available.len();
+        reader.consume(consumed);
+    }
 }
 
 /// 命名任务管理器（脚本运行 / 常驻子进程）。
@@ -239,34 +284,54 @@ impl TaskManager {
         let pid = process.pid();
         self.tasks
             .lock()
-            .unwrap()
+            .unwrap_or_else(|error| error.into_inner())
             .insert(name.to_string(), Arc::new(process));
         Ok(pid)
     }
 
     /// 停止并回收一个任务（不存在时静默返回）
     pub fn stop(&self, name: &str) {
-        if let Some(p) = self.tasks.lock().unwrap().remove(name) {
+        if let Some(p) = self
+            .tasks
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remove(name)
+        {
             p.kill();
         }
     }
 
     /// 取一个正在运行的任务
     pub fn get(&self, name: &str) -> Option<Arc<Process>> {
-        self.tasks.lock().unwrap().get(name).cloned()
+        self.tasks
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .get(name)
+            .cloned()
     }
 
     /// 运行中的任务名（已排序）
     pub fn running(&self) -> Vec<String> {
-        let mut v: Vec<String> = self.tasks.lock().unwrap().keys().cloned().collect();
+        let mut v: Vec<String> = self
+            .tasks
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .keys()
+            .cloned()
+            .collect();
         v.sort();
         v
     }
 
     /// 宿主退出时全量回收
     pub fn kill_all(&self) {
-        let drained: Vec<Arc<Process>> =
-            self.tasks.lock().unwrap().drain().map(|(_, p)| p).collect();
+        let drained: Vec<Arc<Process>> = self
+            .tasks
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .drain()
+            .map(|(_, p)| p)
+            .collect();
         for p in drained {
             p.kill();
         }
@@ -276,8 +341,15 @@ impl TaskManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Cursor;
     use std::sync::mpsc;
     use std::time::Duration;
+
+    #[derive(Debug, PartialEq, Eq)]
+    enum ReaderEvent {
+        Line(OutputStream, String),
+        Eof(OutputStream),
+    }
 
     /// 验证 spawn → stdout 逐行回调 → EOF 回调 全链路
     #[test]
@@ -320,6 +392,78 @@ mod tests {
         erx.recv_timeout(Duration::from_secs(15))
             .expect("未收到 EOF");
         process.kill();
+    }
+
+    /// 非 UTF-8 字节应被有损解码，不能提前触发 EOF 丢掉后续行。
+    #[test]
+    fn reader_survives_non_utf8_output_until_eof() {
+        let (tx, rx) = mpsc::channel::<ReaderEvent>();
+        let line_tx = tx.clone();
+        let on_line: LineHandler = Box::new(move |stream, line| {
+            let _ = line_tx.send(ReaderEvent::Line(stream, line.to_string()));
+        });
+        let on_eof: EofHandler = Box::new(move |stream| {
+            let _ = tx.send(ReaderEvent::Eof(stream));
+        });
+
+        spawn_reader(
+            Cursor::new(b"first-\xff\nsecond-\x80\n".to_vec()),
+            OutputStream::Stdout,
+            Arc::new(on_line),
+            Arc::new(on_eof),
+        );
+
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            ReaderEvent::Line(OutputStream::Stdout, "first-�".into())
+        );
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            ReaderEvent::Line(OutputStream::Stdout, "second-�".into())
+        );
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            ReaderEvent::Eof(OutputStream::Stdout)
+        );
+    }
+
+    /// 超长行必须截断并丢弃剩余内容，不能把续行误当成下一条消息。
+    #[test]
+    fn reader_caps_unbounded_lines_and_preserves_next_line_boundary() {
+        let (tx, rx) = mpsc::channel::<ReaderEvent>();
+        let line_tx = tx.clone();
+        let on_line: LineHandler = Box::new(move |stream, line| {
+            let _ = line_tx.send(ReaderEvent::Line(stream, line.to_string()));
+        });
+        let on_eof: EofHandler = Box::new(move |stream| {
+            let _ = tx.send(ReaderEvent::Eof(stream));
+        });
+        let mut input = vec![b'x'; MAX_LINE_BYTES + 64];
+        input.push(b'\n');
+        input.extend_from_slice(b"after\n");
+
+        spawn_reader(
+            Cursor::new(input),
+            OutputStream::Stdout,
+            Arc::new(on_line),
+            Arc::new(on_eof),
+        );
+
+        match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+            ReaderEvent::Line(stream, line) => {
+                assert_eq!(stream, OutputStream::Stdout);
+                assert_eq!(line.len(), MAX_LINE_BYTES);
+            }
+            event => panic!("预期截断行，实际: {event:?}"),
+        }
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            ReaderEvent::Line(OutputStream::Stdout, "after".into())
+        );
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            ReaderEvent::Eof(OutputStream::Stdout)
+        );
     }
 
     /// 任务管理器：同名任务 start 会替换旧任务，stop 后从运行列表移除

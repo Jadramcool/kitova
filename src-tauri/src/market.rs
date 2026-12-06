@@ -15,8 +15,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::fs;
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 use tauri::{AppHandle, Manager, Runtime};
 
@@ -31,6 +33,9 @@ const MAX_UNPACKED_BYTES: u64 = 256 * 1024 * 1024;
 
 /// 单个压缩包最多允许多少条目
 const MAX_ENTRIES: usize = 4096;
+
+/// 内置市场同步的临时文件序号（与安装事务分开，避免命名耦合）。
+static NEXT_MARKET_COPY_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 
 /// 复用的 HTTP 客户端。
 ///
@@ -112,16 +117,69 @@ struct MarketIndex {
 
 // ---------------- 内置市场播种 ----------------
 
-fn copy_market_file_if_changed(source: &Path, target: &Path) -> Result<bool, String> {
-    let contents =
-        fs::read(source).map_err(|e| format!("读取内置市场资源失败 {}: {e}", source.display()))?;
-    if fs::read(target)
-        .map(|current| current == contents)
-        .unwrap_or(false)
-    {
-        return Ok(false);
+fn same_file_contents(source: &Path, target: &Path) -> Result<bool, String> {
+    let mut left = fs::File::open(source)
+        .map_err(|e| format!("读取内置市场资源失败 {}: {e}", source.display()))?;
+    let mut right = fs::File::open(target)
+        .map_err(|e| format!("读取内置市场资源失败 {}: {e}", target.display()))?;
+    let mut left_buf = [0u8; 64 * 1024];
+    let mut right_buf = [0u8; 64 * 1024];
+    loop {
+        let left_read = left
+            .read(&mut left_buf)
+            .map_err(|e| format!("读取内置市场资源失败 {}: {e}", source.display()))?;
+        let right_read = right
+            .read(&mut right_buf)
+            .map_err(|e| format!("读取内置市场资源失败 {}: {e}", target.display()))?;
+        if left_read != right_read || left_buf[..left_read] != right_buf[..right_read] {
+            return Ok(false);
+        }
+        if left_read == 0 {
+            return Ok(true);
+        }
     }
-    crate::store::atomic::write(target, &contents)?;
+}
+
+fn copy_market_file_if_changed(source: &Path, target: &Path) -> Result<bool, String> {
+    let source_meta = fs::metadata(source)
+        .map_err(|e| format!("读取内置市场资源失败 {}: {e}", source.display()))?;
+    if let Ok(target_meta) = fs::metadata(target) {
+        // 先比长度：ZIP 通常一变就大小不同，此时直接 fs::copy，不把源/目标
+        // 任何一方整包读进内存。长度相同才做流式内容比较，避免启动时峰值翻倍。
+        if source_meta.len() == target_meta.len() && same_file_contents(source, target)? {
+            return Ok(false);
+        }
+    }
+    let parent = target
+        .parent()
+        .ok_or_else(|| format!("内置市场目标没有父目录: {}", target.display()))?;
+    fs::create_dir_all(parent)
+        .map_err(|e| format!("创建内置市场目标目录失败 {}: {e}", parent.display()))?;
+    let file_name = target
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("market-file");
+    let sequence = NEXT_MARKET_COPY_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    let temp = parent.join(format!(
+        ".{file_name}.copy-{}-{sequence}.tmp",
+        std::process::id()
+    ));
+    fs::copy(source, &temp).map_err(|e| {
+        let _ = fs::remove_file(&temp);
+        format!(
+            "复制内置市场资源失败 {} -> {}: {e}",
+            source.display(),
+            target.display()
+        )
+    })?;
+    if let Err(error) = fs::rename(&temp, target) {
+        let _ = fs::remove_file(&temp);
+        return Err(format!(
+            "替换内置市场资源失败 {} -> {}: {error}",
+            source.display(),
+            target.display()
+        ));
+    }
     Ok(true)
 }
 
@@ -250,6 +308,17 @@ fn resolve_market_sources<R: Runtime>(
     Ok(enabled)
 }
 
+fn read_local_market_bytes(target: String) -> Result<Vec<u8>, String> {
+    let meta = fs::metadata(&target).map_err(|e| format!("读取文件失败: {e}"))?;
+    if meta.len() > MAX_DOWNLOAD_BYTES {
+        return Err(format!(
+            "文件体积 {} 超过上限 {MAX_DOWNLOAD_BYTES} 字节（{target}）",
+            meta.len()
+        ));
+    }
+    fs::read(&target).map_err(|e| format!("读取文件失败: {e}"))
+}
+
 async fn fetch_bytes(target: &str) -> Result<Vec<u8>, String> {
     if target.starts_with("http://") || target.starts_with("https://") {
         let resp = http()
@@ -263,15 +332,12 @@ async fn fetch_bytes(target: &str) -> Result<Vec<u8>, String> {
         }
         read_limited(resp).await
     } else {
-        let p = target.strip_prefix("file://").unwrap_or(target);
-        let meta = fs::metadata(p).map_err(|e| format!("读取文件失败: {e}"))?;
-        if meta.len() > MAX_DOWNLOAD_BYTES {
-            return Err(format!(
-                "文件体积 {} 超过上限 {MAX_DOWNLOAD_BYTES} 字节（{p}）",
-                meta.len()
-            ));
-        }
-        fs::read(p).map_err(|e| format!("读取文件失败: {e}"))
+        let path = target.strip_prefix("file://").unwrap_or(target).to_string();
+        // 本地清单可能是大 ZIP；metadata + read 都放到阻塞池，避免占住
+        // async runtime 的工作线程。
+        tauri::async_runtime::spawn_blocking(move || read_local_market_bytes(path))
+            .await
+            .map_err(|error| format!("任务调度失败: {error}"))?
     }
 }
 
@@ -553,15 +619,140 @@ fn extract_zip(bytes: &[u8], target: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
-    fs::create_dir_all(dst)?;
-    for e in fs::read_dir(src)? {
-        let e = e?;
-        let to = dst.join(e.file_name());
-        if e.path().is_dir() {
-            copy_dir_recursive(&e.path(), &to)?;
+/// 安装暂存目录与备份目录的进程内序号；真正唯一性还包含进程 ID。
+static NEXT_INSTALL_SEQUENCE: AtomicU64 = AtomicU64::new(1);
+/// 串行化 dest/backup 交换，避免两个市场安装请求交错替换同一目录。
+static INSTALL_SWAP_LOCK: Mutex<()> = Mutex::new(());
+
+struct StagingDir {
+    path: PathBuf,
+    keep: bool,
+}
+
+impl StagingDir {
+    fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn into_path(mut self) -> PathBuf {
+        self.keep = true;
+        self.path.clone()
+    }
+}
+
+impl Drop for StagingDir {
+    fn drop(&mut self) {
+        if !self.keep {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+}
+
+fn unique_install_path(plugins_root: &Path, kind: &str, plugin_id: &str) -> PathBuf {
+    let sequence = NEXT_INSTALL_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    plugins_root.join(format!(
+        ".{kind}-install-{plugin_id}-{}-{sequence}",
+        std::process::id()
+    ))
+}
+
+fn create_staging_dir(plugins_root: &Path, plugin_id: &str) -> Result<StagingDir, String> {
+    for _ in 0..16 {
+        let path = unique_install_path(plugins_root, "tmp", plugin_id);
+        match fs::create_dir(&path) {
+            Ok(()) => {
+                return Ok(StagingDir { path, keep: false });
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => {
+                return Err(format!(
+                    "创建插件安装暂存目录失败 {}: {error}",
+                    path.display()
+                ));
+            }
+        }
+    }
+    Err("无法创建唯一的插件安装暂存目录".to_string())
+}
+
+fn validate_staged_manifest(staging: &Path, expected_id: &str) -> Result<String, String> {
+    let manifest_raw = fs::read_to_string(staging.join("plugin.json"))
+        .map_err(|_| "压缩包缺少 plugin.json".to_string())?;
+    let manifest: serde_json::Value =
+        serde_json::from_str(&manifest_raw).map_err(|e| format!("plugin.json 解析失败: {e}"))?;
+    let parsed_manifest: PluginManifest = serde_json::from_value(manifest.clone())
+        .map_err(|e| format!("plugin.json 结构无效: {e}"))?;
+    if parsed_manifest.id != expected_id {
+        return Err(format!(
+            "包内插件 id '{}' 与市场条目 '{}' 不一致",
+            parsed_manifest.id, expected_id
+        ));
+    }
+    validate_plugin_api(&parsed_manifest)?;
+
+    // 未知权限名在扫描时会被 `sanitize_permissions` 静默剔除（清单降到只剩 storage），
+    // 插件作者看到的现象是「权限声明了却没生效」，很难定位。安装时直接拒绝，
+    // 把问题挡在最早、信息最全的地方。
+    if let Some(perms) = manifest.get("permissions").and_then(|v| v.as_array()) {
+        let unknown: Vec<&str> = perms
+            .iter()
+            .filter_map(|v| v.as_str())
+            .filter(|p| !crate::core::permission::valid_permission(p))
+            .collect();
+        if !unknown.is_empty() {
+            return Err(format!(
+                "包内 plugin.json 声明了未知权限：{}（可用权限见 plugin-sdk/README.md 第 4 节）",
+                unknown.join("、")
+            ));
+        }
+    }
+
+    Ok(parsed_manifest.name)
+}
+
+fn activate_staged_install(
+    staging: &Path,
+    plugins_root: &Path,
+    plugin_id: &str,
+) -> Result<(), String> {
+    let _swap_guard = INSTALL_SWAP_LOCK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let dest = plugins_root.join(plugin_id);
+    let backup = unique_install_path(plugins_root, "backup", plugin_id);
+    let had_dest = dest.exists();
+
+    if had_dest {
+        fs::rename(&dest, &backup).map_err(|error| {
+            format!(
+                "备份旧插件目录失败 {} -> {}: {error}",
+                dest.display(),
+                backup.display()
+            )
+        })?;
+    }
+
+    if let Err(install_error) = fs::rename(staging, &dest) {
+        let restore_error = if had_dest {
+            fs::rename(&backup, &dest).err()
         } else {
-            fs::copy(e.path(), to)?;
+            None
+        };
+        let _ = fs::remove_dir_all(staging);
+        return Err(match restore_error {
+            Some(error) => format!("替换插件目录失败: {install_error}；恢复旧版本也失败: {error}"),
+            None => format!("替换插件目录失败: {install_error}"),
+        });
+    }
+
+    if had_dest {
+        if let Err(error) = fs::remove_dir_all(&backup) {
+            // 新版本已经落位；备份删除失败只留下隐藏垃圾，不应把安装结果
+            // 反向报告成失败。下次启动 / 用户清理会回收它。
+            eprintln!(
+                "[Kitova] 删除插件安装备份失败 {}: {error}",
+                backup.display()
+            );
         }
     }
     Ok(())
@@ -585,71 +776,56 @@ pub async fn market_install(app: AppHandle, entry: MarketEntry) -> Result<String
     // 1. 下载
     let bytes = fetch_bytes(&entry.download).await?;
 
-    // 2. SHA-256 校验（清单提供时强制）
-    if let Some(expect) = &entry.sha256 {
-        let actual = format!("{:x}", Sha256::digest(&bytes));
-        if !actual.eq_ignore_ascii_case(expect) {
-            return Err(format!("SHA-256 校验失败：期望 {expect}，实际 {actual}"));
-        }
-    }
-
-    // 3. 解压到临时目录。
+    // 2. SHA-256、解压和清单校验都在阻塞线程完成；大 ZIP 的摘要计算同样是
+    // CPU 重活，不能占住 async runtime 的工作线程。
     //
-    // extract_zip 是重阻塞 IO（解压一个上百 MB 的包要几百毫秒以上），而本函数是
-    // async：直接写在这里会占住 async runtime 的工作线程。与 open_plugin /
-    // run_feature / native_call 一致，挪到阻塞线程池。
-    let tmp = std::env::temp_dir().join(format!("kitova-install-{}", entry.id));
-    let _ = fs::remove_dir_all(&tmp);
-    fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
-    let zip_tmp = tmp.clone();
-    tauri::async_runtime::spawn_blocking(move || extract_zip(&bytes, &zip_tmp))
-        .await
-        .map_err(|e| format!("任务调度失败: {e}"))??;
+    // staging 必须和 dest 在同一文件系统：这样最后一步是 rename 而不是跨卷
+    // 拷贝；固定 temp_dir 名称的旧实现还会让两个安装请求互相清空目录。
+    let plugin_id = entry.id.clone();
+    let expected_sha = entry.sha256.clone();
+    let prepare_app = app.clone();
+    let prepared = tauri::async_runtime::spawn_blocking(
+        move || -> Result<(PathBuf, String, PathBuf), String> {
+            if let Some(expect) = expected_sha {
+                let actual = format!("{:x}", Sha256::digest(&bytes));
+                if !actual.eq_ignore_ascii_case(&expect) {
+                    return Err(format!("SHA-256 校验失败：期望 {expect}，实际 {actual}"));
+                }
+            }
+            let plugins_root = plugins_dir(&prepare_app)?;
+            let staging = create_staging_dir(&plugins_root, &plugin_id)?;
+            extract_zip(&bytes, staging.path())?;
+            let name = validate_staged_manifest(staging.path(), &plugin_id)?;
+            let staging_path = staging.into_path();
+            Ok((plugins_root, name, staging_path))
+        },
+    )
+    .await
+    .map_err(|error| format!("任务调度失败: {error}"))?;
+    let (plugins_root, name, staging_path) = prepared?;
 
-    // 4. 校验包内清单
-    let manifest_raw = fs::read_to_string(tmp.join("plugin.json"))
-        .map_err(|_| "压缩包缺少 plugin.json".to_string())?;
-    let manifest: serde_json::Value =
-        serde_json::from_str(&manifest_raw).map_err(|e| format!("plugin.json 解析失败: {e}"))?;
-    let parsed_manifest: PluginManifest = serde_json::from_value(manifest.clone())
-        .map_err(|e| format!("plugin.json 结构无效: {e}"))?;
-    if parsed_manifest.id != entry.id {
-        return Err(format!(
-            "包内插件 id '{}' 与市场条目 '{}' 不一致",
-            parsed_manifest.id, entry.id
-        ));
-    }
-    validate_plugin_api(&parsed_manifest)?;
-
-    // 4b. 校验权限名。
-    //
-    // 未知权限名在扫描时会被 `sanitize_permissions` 静默剔除（清单降到只剩 storage），
-    // 插件作者看到的现象是「权限声明了却没生效」，很难定位。安装时直接拒绝，
-    // 把问题挡在最早、信息最全的地方。
-    if let Some(perms) = manifest.get("permissions").and_then(|v| v.as_array()) {
-        let unknown: Vec<&str> = perms
-            .iter()
-            .filter_map(|v| v.as_str())
-            .filter(|p| !crate::core::permission::valid_permission(p))
-            .collect();
-        if !unknown.is_empty() {
-            return Err(format!(
-                "包内 plugin.json 声明了未知权限：{}（可用权限见 plugin-sdk/README.md 第 4 节）",
-                unknown.join("、")
-            ));
-        }
-    }
-
-    let name = parsed_manifest.name;
-
-    // 5. 覆盖安装到插件目录。先关掉旧窗口，避免 Windows 文件锁导致替换失败。
-    let dest = plugins_dir(&app)?.join(&entry.id);
+    // 4. 先关掉旧窗口，避免 Windows 文件锁导致目录替换失败。
     crate::plugin_window::close_plugin_window(&app, &entry.id);
-    let _ = fs::remove_dir_all(&dest);
-    fs::rename(&tmp, &dest)
-        .or_else(|_| copy_dir_recursive(&tmp, &dest))
-        .map_err(|e| e.to_string())?;
-    let _ = fs::remove_dir_all(&tmp);
+
+    // 5. backup-then-replace：旧 dest 先移到隐藏备份，staging rename 成功后才
+    // 删除备份；rename 失败则把备份恢复回来，已有插件不会因安装失败被清空。
+    let swap_staging = staging_path.clone();
+    let swap_root = plugins_root.clone();
+    let swap_id = entry.id.clone();
+    let swap_result = tauri::async_runtime::spawn_blocking(move || {
+        activate_staged_install(&swap_staging, &swap_root, &swap_id)
+    })
+    .await
+    .map_err(|error| format!("任务调度失败: {error}"))
+    .and_then(|result| result);
+    if let Err(error) = swap_result {
+        let cleanup = staging_path;
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            let _ = fs::remove_dir_all(cleanup);
+        })
+        .await;
+        return Err(error);
+    }
 
     // 6. **重建注册表**，必须早于注册热键与广播。
     //
@@ -658,8 +834,13 @@ pub async fn market_install(app: AppHandle, entry: MarketEntry) -> Result<String
     // 而 start_plugins_watcher 有多条提前 return 的失败路径 ——
     // 监控没起来时，装完的插件要等到重启才出现。
     // 热键同理：register_all 读的是注册表，不重建就不会注册新插件的热键。
-    let registry = app.state::<PluginRegistry>();
-    match registry.refresh(&app) {
+    let refresh_app = app.clone();
+    let refresh_result = tauri::async_runtime::spawn_blocking(move || {
+        refresh_app.state::<PluginRegistry>().refresh(&refresh_app)
+    })
+    .await
+    .map_err(|error| format!("任务调度失败: {error}"))?;
+    match refresh_result {
         Ok(n) => eprintln!("[Kitova] 安装后插件注册表已刷新：{n} 个插件"),
         Err(e) => eprintln!("[Kitova] 安装后插件注册表刷新失败: {e}"),
     }
@@ -668,10 +849,9 @@ pub async fn market_install(app: AppHandle, entry: MarketEntry) -> Result<String
     if let Err(e) = hotkey::register_all(&app) {
         eprintln!("[Kitova] 安装后热键刷新失败: {e}");
     }
-    crate::plugin_window::reload_plugin_window(&app, &entry.id);
     // 走事件总线的统一入口：事件名与 payload 类型集中在 bus.rs，
     // 不在这里裸写字符串（否则改名时漏改、前端契约静默失效）
-    crate::bus::plugins_changed(&app, registry.len());
+    crate::bus::plugins_changed(&app, app.state::<PluginRegistry>().len());
 
     Ok(format!("{name} v{} 安装成功", entry.version))
 }
@@ -821,7 +1001,70 @@ mod tests {
             fs::read(destination.join("packages").join("demo.zip")).unwrap(),
             b"second"
         );
+
+        // 同长度但内容不同也必须被发现（走流式比较，不能只比 metadata.len）。
+        fs::write(source.join("packages").join("demo.zip"), b"other").unwrap();
+        assert_eq!(sync_bundled_market(&source, &destination).unwrap(), 1);
+        assert_eq!(
+            fs::read(destination.join("packages").join("demo.zip")).unwrap(),
+            b"other"
+        );
         assert_eq!(sync_bundled_market(&source, &destination).unwrap(), 0);
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn staged_swap_replaces_existing_plugin_and_removes_backup() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "kitova-market-swap-ok-test-{}-{nonce}",
+            std::process::id()
+        ));
+        let dest = root.join("demo");
+        let staging = root.join(".tmp-install-demo-ok");
+        fs::create_dir_all(&dest).unwrap();
+        fs::create_dir_all(&staging).unwrap();
+        fs::write(dest.join("version.txt"), b"old").unwrap();
+        fs::write(staging.join("version.txt"), b"new").unwrap();
+
+        activate_staged_install(&staging, &root, "demo").unwrap();
+        assert_eq!(fs::read(dest.join("version.txt")).unwrap(), b"new");
+        assert!(!staging.exists());
+        assert!(fs::read_dir(&root).unwrap().flatten().all(|entry| !entry
+            .file_name()
+            .to_string_lossy()
+            .contains("backup-install")));
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn failed_staged_swap_restores_existing_plugin_directory() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "kitova-market-swap-test-{}-{nonce}",
+            std::process::id()
+        ));
+        let dest = root.join("demo");
+        fs::create_dir_all(&dest).unwrap();
+        fs::write(dest.join("version.txt"), b"old").unwrap();
+
+        // 不创建 staging：rename(staging, dest) 必然失败，随后必须把备份恢复。
+        let missing_staging = root.join(".tmp-install-demo-missing");
+        let error = activate_staged_install(&missing_staging, &root, "demo").unwrap_err();
+        assert!(error.contains("替换插件目录失败"));
+        assert_eq!(fs::read(dest.join("version.txt")).unwrap(), b"old");
+        assert!(fs::read_dir(&root).unwrap().flatten().all(|entry| !entry
+            .file_name()
+            .to_string_lossy()
+            .contains("backup-install")));
 
         let _ = fs::remove_dir_all(root);
     }

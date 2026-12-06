@@ -8,7 +8,7 @@
 //! 宿主重启后仍能恢复提醒。
 
 use serde::{Deserialize, Serialize};
-use std::sync::{Condvar, Mutex};
+use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager, Runtime};
 use tauri_plugin_notification::NotificationExt;
@@ -132,6 +132,25 @@ struct TimerRuntime {
 pub struct TimerService {
     runtime: Mutex<TimerRuntime>,
     changed: Condvar,
+    write: Mutex<()>,
+}
+
+impl TimerService {
+    fn persist(&self, path: &std::path::Path) -> Result<(), String> {
+        let _write_guard = self.write.lock().unwrap_or_else(|error| error.into_inner());
+        let active = {
+            let runtime = self
+                .runtime
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            runtime.active.clone()
+        };
+        save_to(path, active.as_ref())
+    }
+
+    pub fn shutdown(&self) {
+        self.changed.notify_all();
+    }
 }
 
 fn next_revision(current: u64) -> u64 {
@@ -229,7 +248,7 @@ pub fn timer_get_schedule(app: AppHandle) -> Option<TimerSchedule> {
 
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub fn timer_schedule(
+pub async fn timer_schedule(
     app: AppHandle,
     kind: String,
     duration_ms: u64,
@@ -239,45 +258,53 @@ pub fn timer_schedule(
     notify: bool,
     cycle: Option<PomodoroCycle>,
 ) -> Result<TimerSchedule, String> {
-    let service = app.state::<TimerService>();
-    let path = timer_file(&app)?;
-    let schedule = {
-        let mut runtime = service.runtime.lock().unwrap_or_else(|e| e.into_inner());
-        let revision = next_revision(runtime.revision);
-        let schedule = validate_schedule(TimerSchedule {
-            revision,
-            kind,
-            duration_ms,
-            total_duration_ms,
-            due_at_ms: now_ms().saturating_add(duration_ms),
-            title,
-            body,
-            notify,
-            cycle,
-        })?;
-        save_to(&path, Some(&schedule))?;
-        runtime.revision = revision;
-        runtime.active = Some(schedule.clone());
-        schedule
-    };
-    service.changed.notify_all();
-    Ok(schedule)
+    tauri::async_runtime::spawn_blocking(move || {
+        let service = app.state::<TimerService>();
+        let path = timer_file(&app)?;
+        let schedule = {
+            let mut runtime = service.runtime.lock().unwrap_or_else(|e| e.into_inner());
+            let revision = next_revision(runtime.revision);
+            let schedule = validate_schedule(TimerSchedule {
+                revision,
+                kind,
+                duration_ms,
+                total_duration_ms,
+                due_at_ms: now_ms().saturating_add(duration_ms),
+                title,
+                body,
+                notify,
+                cycle,
+            })?;
+            runtime.revision = revision;
+            runtime.active = Some(schedule.clone());
+            schedule
+        };
+        service.persist(&path)?;
+        service.changed.notify_all();
+        Ok(schedule)
+    })
+    .await
+    .map_err(|error| format!("保存计时器计划任务失败：{error}"))?
 }
 
 #[tauri::command]
-pub fn timer_cancel(app: AppHandle) -> Result<bool, String> {
-    let service = app.state::<TimerService>();
-    let path = timer_file(&app)?;
-    let had_active = {
-        let mut runtime = service.runtime.lock().unwrap_or_else(|e| e.into_inner());
-        let had_active = runtime.active.is_some();
-        save_to(&path, None)?;
-        runtime.revision = next_revision(runtime.revision);
-        runtime.active = None;
-        had_active
-    };
-    service.changed.notify_all();
-    Ok(had_active)
+pub async fn timer_cancel(app: AppHandle) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let service = app.state::<TimerService>();
+        let path = timer_file(&app)?;
+        let had_active = {
+            let mut runtime = service.runtime.lock().unwrap_or_else(|e| e.into_inner());
+            let had_active = runtime.active.is_some();
+            runtime.revision = next_revision(runtime.revision);
+            runtime.active = None;
+            had_active
+        };
+        service.persist(&path)?;
+        service.changed.notify_all();
+        Ok(had_active)
+    })
+    .await
+    .map_err(|error| format!("取消计时器任务失败：{error}"))?
 }
 
 fn notify_finished<R: Runtime>(app: &AppHandle<R>, schedule: &TimerSchedule) {
@@ -323,7 +350,7 @@ pub fn start<R: Runtime>(app: AppHandle<R>) {
         }
 
         let service = app.state::<TimerService>();
-        let schedule = {
+        let finished = {
             let mut runtime = service.runtime.lock().unwrap_or_else(|e| e.into_inner());
             loop {
                 if crate::shutdown::is_shutting_down() {
@@ -343,11 +370,6 @@ pub fn start<R: Runtime>(app: AppHandle<R>) {
                     if let Some(next) = &runtime.active {
                         runtime.revision = next.revision;
                     }
-                    if let Ok(path) = timer_file(&app) {
-                        if let Err(e) = save_to(&path, runtime.active.as_ref()) {
-                            eprintln!("[Kitova] 保存到期后的计时器状态失败: {e}");
-                        }
-                    }
                     break Some(finished);
                 }
                 let wait = Duration::from_millis(remaining.min(5_000));
@@ -359,13 +381,26 @@ pub fn start<R: Runtime>(app: AppHandle<R>) {
             }
         };
 
-        if let Some(schedule) = schedule {
+        if let Some(schedule) = finished {
+            if let Ok(path) = timer_file(&app) {
+                if let Err(e) = service.persist(&path) {
+                    eprintln!("[Kitova] 保存到期后的计时器状态失败: {e}");
+                }
+            }
             notify_finished(&app, &schedule);
         }
     });
 }
 
+fn window_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+
 fn ensure_window<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+    let _guard = window_lock()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     if let Some(window) = app.get_webview_window(WINDOW_LABEL) {
         if window.is_minimized().unwrap_or(false) {
             window.unminimize().map_err(|e| e.to_string())?;

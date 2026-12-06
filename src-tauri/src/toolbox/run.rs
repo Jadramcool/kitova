@@ -16,7 +16,7 @@ use tauri::{AppHandle, Manager, Runtime};
 
 use super::FeatureRef;
 use crate::core::feature::FeatureKind;
-use crate::core::plugin::PluginMeta;
+use crate::core::plugin::{is_authorized, PluginMeta};
 use crate::registry::PluginRegistry;
 
 /// 被用户移出工具箱的功能不允许执行 —— 否则「关掉」只是眼不见为净
@@ -116,51 +116,90 @@ pub fn run_with_input<R: Runtime>(
         .ok_or_else(|| format!("插件 '{plugin_id}' 没有功能 '{feature_id}'"))?;
     ensure_enabled(&plugin.disabled_features, &feature.id, &feature.name)?;
 
-    if let Some(input_id) = quick_input_id {
-        if feature.quick_input.is_empty() {
-            return Err(format!(
-                "「{}」没有在清单中声明 quickInput，不能接收快捷面板内容",
-                feature.name
-            ));
-        }
-        app.state::<crate::quick_input::QuickInputStore>().bind(
-            input_id,
-            plugin_id,
-            &feature.id,
-            &feature.quick_input,
-        )?;
+    // 必须先完成所有可能失败的清单 / 授权校验，再绑定一次性输入；否则一个
+    // 未授权或已停用的插件会让输入状态进入 bind，却永远没有窗口来 take。
+    if !plugin.system && crate::store::plugin_state::is_disabled(app, plugin_id) {
+        return Err(format!("插件 '{plugin_id}' 已停用，请先在插件页启用"));
     }
+    if !is_authorized(&plugin) {
+        return Err(format!(
+            "插件 '{plugin_id}' 未授权或权限已变更，请先在插件面板中授权"
+        ));
+    }
+    if quick_input_id.is_some() && feature.quick_input.is_empty() {
+        return Err(format!(
+            "「{}」没有在清单中声明 quickInput，不能接收快捷面板内容",
+            feature.name
+        ));
+    }
+
+    let bind_quick_input = || -> Result<(), String> {
+        if let Some(input_id) = quick_input_id {
+            app.state::<crate::quick_input::QuickInputStore>().bind(
+                input_id,
+                plugin_id,
+                &feature.id,
+                &feature.quick_input,
+            )?;
+        }
+        Ok(())
+    };
+    let rollback_quick_input = || {
+        if let Some(input_id) = quick_input_id {
+            app.state::<crate::quick_input::QuickInputStore>().unbind(
+                input_id,
+                plugin_id,
+                &feature.id,
+            );
+        }
+    };
 
     match feature.kind {
         // Module：点开是独立窗口，复用插件窗口机制
         FeatureKind::Module => {
+            bind_quick_input()?;
             let entry = feature.entry.as_deref().unwrap_or(&plugin.entry);
-            crate::plugin_window::open_plugin_window_for_module(
+            let opened = crate::plugin_window::open_plugin_window_for_module(
                 app,
                 plugin_id,
                 &feature.id,
                 entry,
                 quick_input_id,
-            )?;
+            );
+            if let Err(error) = opened {
+                rollback_quick_input();
+                return Err(error);
+            }
             Ok(format!("已打开「{}」", feature.name))
         }
+        // Widget 没有宿主窗口可打开，不能先绑定输入。
         FeatureKind::Widget => Err(widget_without_board(&feature.name)),
         // 宿主补的打开插件动作（见 `core::feature::open_plugin_action`）：
         // 它不需要插件自己跑逻辑，直接把窗口打开 ——
         // 普通插件声明 host 会在清洗时被剔除，所以这里不会误放行插件的 host 动作
         FeatureKind::Action if feature.host => {
-            crate::plugin_window::open_plugin_window(app, plugin_id)?;
+            bind_quick_input()?;
+            let opened = crate::plugin_window::open_plugin_window(app, plugin_id);
+            if let Err(error) = opened {
+                rollback_quick_input();
+                return Err(error);
+            }
             Ok(format!("已打开「{}」", plugin.name))
         }
         FeatureKind::Action => {
             // 插件动作：打开（或聚焦）它的窗口并告知要跑哪个功能。
             // 窗口已开着时不会重新加载，插件页面里的状态不丢。
-            crate::plugin_window::open_plugin_window_with_action(
+            bind_quick_input()?;
+            let opened = crate::plugin_window::open_plugin_window_with_action(
                 app,
                 plugin_id,
                 Some(&feature.id),
                 quick_input_id,
-            )?;
+            );
+            if let Err(error) = opened {
+                rollback_quick_input();
+                return Err(error);
+            }
             Ok(format!("已执行「{}」", feature.name))
         }
     }

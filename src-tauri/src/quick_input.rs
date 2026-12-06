@@ -252,6 +252,24 @@ impl QuickInputStore {
         Ok(())
     }
 
+    /// 窗口打开失败时回滚一次绑定；保留输入本身，用户可以直接重试。
+    ///
+    /// 只清掉仍指向本次插件的绑定，避免竞态下误伤后来成功打开的另一个目标。
+    pub fn unbind(&self, id: &str, plugin_id: &str, feature_id: &str) {
+        let mut entries = self.lock();
+        Self::prune(&mut entries);
+        let Some(entry) = entries.get_mut(id) else {
+            return;
+        };
+        let matches_target = entry
+            .target
+            .as_ref()
+            .is_some_and(|target| target.plugin_id == plugin_id && target.feature_id == feature_id);
+        if matches_target {
+            entry.target = None;
+        }
+    }
+
     pub fn take(
         &self,
         id: &str,
@@ -486,5 +504,36 @@ mod tests {
     fn strips_paths_from_file_names() {
         assert_eq!(safe_file_name(r"C:\Users\me\photo.png", 0), "photo.png");
         assert_eq!(safe_file_name("../photo.png", 0), "photo.png");
+    }
+
+    #[test]
+    fn unbind_rolls_back_a_failed_launch_without_consuming_input() {
+        let store = QuickInputStore::default();
+        let descriptor = store
+            .stage(QuickInputStageInput {
+                text: "hello".to_string(),
+                files: Vec::new(),
+            })
+            .unwrap();
+        store
+            .bind(&descriptor.id, "json", "format", &[QuickInputType::Text])
+            .unwrap();
+        store.unbind(&descriptor.id, "json", "format");
+
+        assert!(store
+            .take(&descriptor.id, "json", "format")
+            .unwrap_err()
+            .contains("尚未绑定"));
+        store
+            .bind(&descriptor.id, "json", "format", &[QuickInputType::Text])
+            .unwrap();
+        assert_eq!(
+            store
+                .take(&descriptor.id, "json", "format")
+                .unwrap()
+                .text
+                .as_deref(),
+            Some("hello")
+        );
     }
 }

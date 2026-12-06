@@ -8,7 +8,13 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Manager, Runtime};
+
+fn auth_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
 
 fn auth_file<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
     Ok(app
@@ -20,6 +26,9 @@ fn auth_file<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
 
 /// pluginId → 已授权权限列表
 pub fn load_auth<R: Runtime>(app: &AppHandle<R>) -> Result<HashMap<String, Vec<String>>, String> {
+    let _guard = auth_lock()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     let path = auth_file(app)?;
     if !path.exists() {
         return Ok(HashMap::new());
@@ -32,6 +41,9 @@ pub fn save_auth<R: Runtime>(
     app: &AppHandle<R>,
     auth: &HashMap<String, Vec<String>>,
 ) -> Result<(), String> {
+    let _guard = auth_lock()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     let path = auth_file(app)?;
     let s = serde_json::to_string_pretty(auth).map_err(|e| e.to_string())?;
     // 原子写：这份文件一旦截断，load_auth 会一直返回 Err，

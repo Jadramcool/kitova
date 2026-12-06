@@ -8,9 +8,9 @@
 
 use serde::Serialize;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
@@ -22,6 +22,7 @@ const MAX_OUTPUT_BYTES: usize = 256 * 1024;
 const MIN_TIMEOUT_MS: u64 = 5_000;
 const MAX_TIMEOUT_MS: u64 = 5 * 60 * 1000;
 const EOF_WAIT: Duration = Duration::from_secs(2);
+const RUNTIME_PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 
 static RUN_COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -209,10 +210,36 @@ fn hidden_command(program: &str) -> Command {
 }
 
 fn probe_output(program: &str, args: &[String]) -> Result<Output, String> {
-    hidden_command(program)
+    let mut child = hidden_command(program)
         .args(args)
-        .output()
-        .map_err(|e| format!("无法启动 {program}: {e}"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("无法启动 {program}: {e}"))?;
+    let deadline = Instant::now() + RUNTIME_PROBE_TIMEOUT;
+    loop {
+        match child
+            .try_wait()
+            .map_err(|e| format!("无法查询 {program} 状态: {e}"))?
+        {
+            Some(_) => {
+                return child
+                    .wait_with_output()
+                    .map_err(|e| format!("无法读取 {program} 输出: {e}"));
+            }
+            None if Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!(
+                    "{} 探测超时（{} 秒）",
+                    program,
+                    RUNTIME_PROBE_TIMEOUT.as_secs()
+                ));
+            }
+            None => std::thread::sleep(Duration::from_millis(20)),
+        }
+    }
 }
 
 fn first_line(bytes: &[u8]) -> String {
@@ -244,9 +271,25 @@ fn probe_version(language: Language, launcher: &Launcher) -> Result<String, Stri
 }
 
 fn find_launcher(language: Language) -> Result<(Launcher, String), String> {
+    let candidates = launcher_candidates(language);
+    let results = std::thread::scope(|scope| {
+        let handles = candidates
+            .iter()
+            .cloned()
+            .map(|launcher| scope.spawn(move || probe_version(language, &launcher)))
+            .collect::<Vec<_>>();
+        handles
+            .into_iter()
+            .map(|handle| {
+                handle
+                    .join()
+                    .unwrap_or_else(|_| Err("运行时探测线程异常退出".into()))
+            })
+            .collect::<Vec<_>>()
+    });
     let mut errors = Vec::new();
-    for launcher in launcher_candidates(language) {
-        match probe_version(language, &launcher) {
+    for (launcher, result) in candidates.into_iter().zip(results) {
+        match result {
             Ok(version) => return Ok((launcher, version)),
             Err(error) => errors.push(format!("{}: {error}", launcher.program)),
         }
@@ -522,10 +565,24 @@ pub fn script_session(app: AppHandle) -> Result<ScriptSession, String> {
 #[tauri::command]
 pub async fn script_runtime_status() -> Vec<RuntimeInfo> {
     tauri::async_runtime::spawn_blocking(|| {
-        [Language::Python, Language::Node, Language::PowerShell]
-            .into_iter()
-            .map(runtime_info)
-            .collect()
+        std::thread::scope(|scope| {
+            let handles = [Language::Python, Language::Node, Language::PowerShell]
+                .into_iter()
+                .map(|language| (language, scope.spawn(move || runtime_info(language))))
+                .collect::<Vec<_>>();
+            handles
+                .into_iter()
+                .map(|(language, handle)| {
+                    handle.join().unwrap_or_else(|_| RuntimeInfo {
+                        id: language.id().into(),
+                        label: language.label().into(),
+                        available: false,
+                        version: String::new(),
+                        error: "运行时状态探测线程异常退出".into(),
+                    })
+                })
+                .collect()
+        })
     })
     .await
     .unwrap_or_default()
@@ -547,12 +604,15 @@ pub async fn script_run(
 pub async fn script_stop(app: AppHandle) -> Result<bool, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let runner = app.state::<ScriptRunner>();
-        let mut state = runner.state.lock().map_err(|_| "脚本状态锁已中毒")?;
-        if !state.running {
-            return Ok(false);
-        }
-        state.cancelled = true;
-        if let Some(process) = runner.tasks.get(TASK_NAME) {
+        let process = {
+            let mut state = runner.state.lock().map_err(|_| "脚本状态锁已中毒")?;
+            if !state.running {
+                return Ok(false);
+            }
+            state.cancelled = true;
+            runner.tasks.get(TASK_NAME)
+        };
+        if let Some(process) = process {
             process.kill_tree();
         }
         Ok(true)
@@ -564,7 +624,15 @@ pub async fn script_stop(app: AppHandle) -> Result<bool, String> {
 const WINDOW_LABEL: &str = "script-runner";
 const WINDOW_TITLE: &str = "脚本运行";
 
+fn window_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+
 fn ensure_window<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+    let _guard = window_lock()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     if let Some(window) = app.get_webview_window(WINDOW_LABEL) {
         if window.is_minimized().unwrap_or(false) {
             window.unminimize().map_err(|e| e.to_string())?;
