@@ -43,10 +43,22 @@ const stateLabel = computed(() => {
   if (props.query.trim()) return `实时结果 · ${props.results.length} 项`;
   return "输入 query 搜索插件";
 });
+const showSection = computed(
+  () =>
+    props.loading ||
+    props.results.length > 0 ||
+    props.errors.length > 0 ||
+    Boolean(props.transportError),
+);
 </script>
 
 <template>
-  <section class="launcher-results-section" aria-label="插件实时搜索结果" :aria-busy="loading">
+  <section
+    v-if="showSection"
+    class="launcher-results-section"
+    aria-label="插件实时搜索结果"
+    :aria-busy="loading"
+  >
     <div class="section-head">
       <span>插件实时结果</span>
       <span>{{ stateLabel }}</span>
@@ -93,7 +105,6 @@ const stateLabel = computed(() => {
     </div>
 
     <div v-else-if="loading" class="result-loading" role="status">正在实时搜索插件结果…</div>
-    <div v-else class="result-loading" role="status">没有匹配的插件结果</div>
   </section>
 </template>
 

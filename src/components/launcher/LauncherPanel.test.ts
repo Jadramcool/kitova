@@ -235,6 +235,14 @@ describe("LauncherPanel 实时插件结果", () => {
     expect(closeCount).toBe(1);
   });
 
+  it("查询完成且没有插件结果时不渲染实时结果区", async () => {
+    const root = mountPanel(undefined, { results: [] });
+    await typeQuery(root, "没有命中");
+
+    expect(root.querySelector(".launcher-results-section")).toBeNull();
+    expect(root.textContent).not.toContain("插件实时结果");
+  });
+
   it("没有 query 时不渲染实时结果区", async () => {
     const root = mountPanel(undefined, { results: [result, secondResult] });
     await nextTick();
