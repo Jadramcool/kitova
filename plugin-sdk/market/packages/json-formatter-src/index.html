@@ -5,9 +5,13 @@
   <title>JSON 工具</title>
   <link rel="stylesheet" href="css/app.css" />
   <script>
-    document.documentElement.dataset.theme = matchMedia("(prefers-color-scheme: dark)").matches
-      ? "dark"
-      : "light";
+    const hostTheme = new URLSearchParams(location.search).get("kt_theme");
+    document.documentElement.dataset.theme =
+      hostTheme === "dark" || hostTheme === "light"
+        ? hostTheme
+        : matchMedia("(prefers-color-scheme: dark)").matches
+          ? "dark"
+          : "light";
   </script>
 </head>
 <body>

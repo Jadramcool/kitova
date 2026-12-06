@@ -37,3 +37,9 @@ export async function writeClipboard(text: string): Promise<void> {
     throw clipboardError(cause);
   }
 }
+
+export async function takeQuickInput(id: string): Promise<KitovaQuickInputPayload> {
+  const tauri = bridge();
+  if (!tauri) throw new Error("请通过 Kitova 打开文本工具");
+  return tauri.core.invoke<KitovaQuickInputPayload>("quick_input_take", { id });
+}

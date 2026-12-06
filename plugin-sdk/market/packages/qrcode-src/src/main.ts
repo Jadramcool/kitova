@@ -4,30 +4,49 @@ import QrPluginView from "./QrPluginView.vue";
 import "@host/styles/tokens.css";
 import "@host/styles/base.css";
 
-/**
- * 插件是独立 WebView，不会自动继承宿主主窗口的 `data-theme`。
- * 先跟原生窗口/系统主题；宿主里手动切主题时插件仍以系统为准
- * （两者不同源，无法直接读取主窗口的 localStorage）。
- */
 const media = window.matchMedia("(prefers-color-scheme: dark)");
 const pluginWindow = getCurrentWindow();
+let hostTheme: "light" | "dark" | null = null;
 
 function applyTheme(theme: "light" | "dark") {
   document.documentElement.dataset.theme = theme;
   document.documentElement.style.colorScheme = theme;
 }
 
+function applyHostTheme(theme: unknown) {
+  if (theme !== "light" && theme !== "dark") return;
+  hostTheme = theme;
+  applyTheme(theme);
+}
+
+const initialHostTheme = new URLSearchParams(window.location.search).get("kt_theme");
+applyHostTheme(initialHostTheme);
+
 void pluginWindow
   .theme()
-  .then((theme) => applyTheme(theme ?? (media.matches ? "dark" : "light")))
-  .catch(() => applyTheme(media.matches ? "dark" : "light"));
+  .then((theme) => {
+    if (!hostTheme) applyTheme(theme ?? (media.matches ? "dark" : "light"));
+  })
+  .catch(() => {
+    if (!hostTheme) applyTheme(media.matches ? "dark" : "light");
+  });
 void pluginWindow
-  .onThemeChanged(({ payload }) => applyTheme(payload))
+  .onThemeChanged(({ payload }) => {
+    if (!hostTheme) applyTheme(payload);
+  })
   .catch(() => undefined);
 media.addEventListener("change", (event) => {
-  if (!document.documentElement.dataset.theme) {
-    applyTheme(event.matches ? "dark" : "light");
+  if (!hostTheme) applyTheme(event.matches ? "dark" : "light");
+});
+window.addEventListener("message", (event) => {
+  if (event.source !== window.parent) return;
+  const data = event.data as { source?: string; type?: string; payload?: { theme?: unknown } } | null;
+  if (data?.source === "kitova-host" && data.type === "theme") {
+    applyHostTheme(data.payload?.theme);
   }
+});
+window.addEventListener("kitova:theme", (event) => {
+  applyHostTheme((event as CustomEvent<{ theme?: unknown }>).detail?.theme);
 });
 
 createApp(QrPluginView).mount("#app");

@@ -5,7 +5,7 @@
   "version": "1.0.0",
   "description": "本地文本编码、解析、生成与命名转换工具集",
   "entry": "index.html",
-  "permissions": ["clipboard:write"],
+  "permissions": ["clipboard:write", "quick-input:read"],
   "window": {
     "width": 1040,
     "height": 720,
@@ -23,7 +23,8 @@
       "icon": "\ue943",
       "description": "编码、解析、生成与命名转换",
       "entry": "index.html",
-      "permissions": ["clipboard:write"]
+      "permissions": ["clipboard:write", "quick-input:read"],
+      "quickInput": ["text", "json"]
     },
     {
       "id": "base64-decode",
@@ -31,7 +32,8 @@
       "name": "Base64 解码",
       "icon": "\ue943",
       "description": "打开 Base64 解码功能",
-      "permissions": ["clipboard:write"]
+      "permissions": ["clipboard:write", "quick-input:read"],
+      "quickInput": ["text", "json"]
     },
     {
       "id": "url-decode",
@@ -39,7 +41,8 @@
       "name": "URL 解码",
       "icon": "\ue943",
       "description": "打开 URL 解码功能",
-      "permissions": ["clipboard:write"]
+      "permissions": ["clipboard:write", "quick-input:read"],
+      "quickInput": ["text", "json"]
     },
     {
       "id": "jwt-decode",
@@ -47,7 +50,8 @@
       "name": "JWT 解析",
       "icon": "\ue943",
       "description": "打开 JWT 解析功能（不校验签名）",
-      "permissions": ["clipboard:write"]
+      "permissions": ["clipboard:write", "quick-input:read"],
+      "quickInput": ["text", "json"]
     },
     {
       "id": "timestamp-to-date",
@@ -55,7 +59,8 @@
       "name": "时间戳转日期",
       "icon": "\ue943",
       "description": "打开时间戳转日期功能",
-      "permissions": ["clipboard:write"]
+      "permissions": ["clipboard:write", "quick-input:read"],
+      "quickInput": ["text", "json"]
     },
     {
       "id": "generate-uuid",
@@ -63,7 +68,7 @@
       "name": "生成 UUID",
       "icon": "\ue943",
       "description": "生成 UUID v4 并复制到剪贴板",
-      "permissions": ["clipboard:write"]
+      "permissions": ["clipboard:write", "quick-input:read"]
     },
     {
       "id": "sha256",
@@ -71,7 +76,8 @@
       "name": "SHA-256",
       "icon": "\ue943",
       "description": "打开 SHA-256 摘要功能",
-      "permissions": ["clipboard:write"]
+      "permissions": ["clipboard:write", "quick-input:read"],
+      "quickInput": ["text", "json"]
     }
   ]
 }

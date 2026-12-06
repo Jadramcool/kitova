@@ -85,6 +85,7 @@ const APP_VERSION = "1.0.0";
 const hostCore = window.__TAURI__?.core ?? null;
 const pluginWindow = window.__TAURI__?.window?.getCurrentWindow?.() ?? null;
 const themeMedia = window.matchMedia("(prefers-color-scheme: dark)");
+let hostTheme = null;
 const CHROME_TABS = [
   { id: "edit", label: "编辑" },
   { id: "diff", label: "比对" },
@@ -103,15 +104,40 @@ function applyTheme(theme) {
   document.documentElement.style.colorScheme = next;
 }
 
+function applyHostTheme(theme) {
+  if (theme !== "dark" && theme !== "light") return;
+  hostTheme = theme;
+  applyTheme(theme);
+}
+
+function applyFallbackTheme(theme) {
+  if (!hostTheme) applyTheme(theme);
+}
+
 function initTheme() {
-  applyTheme(themeMedia.matches ? "dark" : "light");
+  const initialHostTheme = new URLSearchParams(window.location.search).get("kt_theme");
+  if (initialHostTheme === "dark" || initialHostTheme === "light") {
+    applyHostTheme(initialHostTheme);
+  } else {
+    applyFallbackTheme(themeMedia.matches ? "dark" : "light");
+  }
+  window.addEventListener("message", (event) => {
+    if (event.source !== window.parent) return;
+    const data = event.data;
+    if (data?.source === "kitova-host" && data.type === "theme") {
+      applyHostTheme(data.payload?.theme);
+    }
+  });
+  window.addEventListener("kitova:theme", (event) => {
+    applyHostTheme(event.detail?.theme);
+  });
   if (!pluginWindow && !hostCore) return;
   (pluginWindow?.theme?.() ?? windowCommand("theme"))
-    .then((theme) => applyTheme(theme))
-    .catch(() => applyTheme(themeMedia.matches ? "dark" : "light"));
-  pluginWindow?.onThemeChanged?.(({ payload }) => applyTheme(payload))?.catch?.(() => {});
+    .then((theme) => applyFallbackTheme(theme))
+    .catch(() => applyFallbackTheme(themeMedia.matches ? "dark" : "light"));
+  pluginWindow?.onThemeChanged?.(({ payload }) => applyFallbackTheme(payload))?.catch?.(() => {});
   themeMedia.addEventListener("change", (event) => {
-    if (!document.documentElement.dataset.theme) applyTheme(event.matches ? "dark" : "light");
+    applyFallbackTheme(event.matches ? "dark" : "light");
   });
 }
 

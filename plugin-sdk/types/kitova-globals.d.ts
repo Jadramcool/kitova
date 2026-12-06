@@ -98,8 +98,18 @@ interface KitovaQuickInputApi {
   onAvailable(handler: (input: { id: string }) => void | Promise<void>): void;
 }
 
+interface KitovaActionApi {
+  onRun(handler: (featureId: string) => void | Promise<void>): void;
+}
+
+interface KitovaFeatureApi {
+  onOpen(handler: (featureId: string) => void | Promise<void>): void;
+}
+
 interface Window {
+  KitovaAction?: KitovaActionApi;
   KitovaChrome?: KitovaChromeApi;
   KitovaContextMenu?: KitovaContextMenuApi;
+  KitovaFeature?: KitovaFeatureApi;
   KitovaQuickInput?: KitovaQuickInputApi;
 }

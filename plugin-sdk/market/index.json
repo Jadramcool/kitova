@@ -8,7 +8,7 @@
       "description": "JSON 解析、格式化、树形折叠、比对与导出（CSV/XML/YAML），带右键复制菜单与长时存储",
       "author": "Kitova",
       "download": "packages/json-formatter-1.0.0.zip",
-      "sha256": "c707f4c4e8a6c5017a71ea6550ba8f4ca8320c5f8b69633a2d7c28e7e9a90e57"
+      "sha256": "7b129da10f172c64343ab4fbe701412adb414e0553445805c1bd81f09444e731"
     },
     {
       "id": "image-toolkit",
@@ -17,7 +17,7 @@
       "description": "本地批量压缩、格式转换、缩放、裁剪、旋转与水印，支持前后预览和 ZIP 导出",
       "author": "Kitova",
       "download": "packages/image-toolkit-1.0.0.zip",
-      "sha256": "09fab6c60c944192bba951704f87f2cab49345ea7b1fcbef940cacafc15960e2"
+      "sha256": "37848e977c0e481c1e0423467e5b2eac3f154682754b9665edc571edf4806a9b"
     },
     {
       "id": "api-workbench",
@@ -44,7 +44,7 @@
       "description": "本地批量重命名、SHA-256/512 哈希校验与重复文件查找，支持规则预览和重命名撤销",
       "author": "Kitova",
       "download": "packages/file-toolkit-1.0.1.zip",
-      "sha256": "b1edbe2f575b7d8dd01991a50ad86bfd1f13b3c36196c7dbd7106fc05645b9bd"
+      "sha256": "d138192c3ff13935f877207871df9aad262893c5550ddf496e67df35224a2479"
     },
     {
       "id": "flutter-packager",
@@ -53,7 +53,7 @@
       "description": "面向 Flutter 工程的运行、调试、热重载、后台构建、测试、Git 与 Android / iOS / Windows 打包工作台",
       "author": "Kitova",
       "download": "packages/flutter-packager-1.1.1.zip",
-      "sha256": "91e67309a4118a15f22230f1a92642abbf895ce98edd3249d9807bdd026e533f"
+      "sha256": "486df2ae609bf7a891aaed8ce9b518e8661dfdfffa179f66ba5b26c5e370f52d"
     }
   ]
 }

@@ -1,5 +1,5 @@
-import { computed, onBeforeUnmount, shallowRef, watch } from "vue";
-import { writeClipboard } from "../api";
+import { computed, nextTick, onBeforeUnmount, shallowRef, watch } from "vue";
+import { takeQuickInput, writeClipboard } from "../api";
 import {
   ACTION_TRANSFORMS,
   TRANSFORM_BY_ID,
@@ -151,6 +151,48 @@ export function useTextKit() {
     status.value = "请输入或粘贴文本后转换";
   }
 
+  async function loadQuickInput(id: string) {
+    try {
+      const payload = await takeQuickInput(id);
+      const jsonText =
+        payload.json !== null && payload.json !== undefined
+          ? (JSON.stringify(payload.json, null, 2) ?? "")
+          : "";
+      const text = payload.text || jsonText;
+
+      if (!text.trim()) {
+        input.value = "";
+        output.value = "";
+        error.value = "";
+        status.value = "快捷面板中没有可载入的文本";
+        showNotice(status.value, "err");
+        return false;
+      }
+
+      input.value = text;
+      await nextTick();
+      window.clearTimeout(runTimer);
+      runTimer = undefined;
+
+      const ok = await run();
+      if (!ok) {
+        status.value = "快捷面板内容转换失败";
+        showNotice(error.value || "快捷面板内容转换失败", "err");
+        return false;
+      }
+
+      status.value = "已载入快捷面板内容并完成转换";
+      showNotice("已载入快捷面板内容");
+      return true;
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : String(cause);
+      error.value = message;
+      status.value = "读取快捷面板内容失败";
+      showNotice(`读取快捷面板内容失败：${message}`, "err");
+      return false;
+    }
+  }
+
   watch(input, scheduleRun);
 
   onBeforeUnmount(() => {
@@ -168,6 +210,7 @@ export function useTextKit() {
     error,
     input,
     inputCount,
+    loadQuickInput,
     notice,
     noticeType,
     namingResults,

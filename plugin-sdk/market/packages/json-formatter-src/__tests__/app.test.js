@@ -60,6 +60,13 @@ describe("插件界面", () => {
     expect(chromeState.footerStatus).toContain("就绪");
   });
 
+  it("kitova:theme 切换宿主主题", () => {
+    window.dispatchEvent(new CustomEvent("kitova:theme", { detail: { theme: "dark" } }));
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    window.dispatchEvent(new CustomEvent("kitova:theme", { detail: { theme: "light" } }));
+    expect(document.documentElement.dataset.theme).toBe("light");
+  });
+
   it("首次使用默认字号 14px", () => {
     expect(document.documentElement.style.fontSize).toBe("");
     expect(document.documentElement.style.getPropertyValue("--json-content-size")).toBe("14px");

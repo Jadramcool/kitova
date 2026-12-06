@@ -15,6 +15,27 @@ interface KitovaChromeState {
   footerTone?: "ok" | "err" | "muted";
 }
 
+type KitovaQuickInputType = "text" | "json" | "files" | "images";
+
+interface KitovaQuickInputFile {
+  name: string;
+  mime: string;
+  size: number;
+  data: string;
+}
+
+interface KitovaQuickInputPayload {
+  id: string;
+  types: KitovaQuickInputType[];
+  text: string | null;
+  json: unknown;
+  files: KitovaQuickInputFile[];
+}
+
+interface KitovaQuickInputApi {
+  onAvailable(handler: (input: { id: string }) => void | Promise<void>): void;
+}
+
 interface Window {
   __TAURI__?: {
     core: {
@@ -32,4 +53,5 @@ interface Window {
   KitovaFeature?: {
     onOpen(handler: (featureId: string) => void | Promise<void>): void;
   };
+  KitovaQuickInput?: KitovaQuickInputApi;
 }

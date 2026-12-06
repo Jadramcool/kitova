@@ -74,6 +74,7 @@ onMounted(() => {
   window.KitovaFeature?.onOpen((featureId) => {
     if (featureId === "workspace") syncChrome();
   });
+  window.KitovaQuickInput?.onAvailable((item) => void kit.loadQuickInput(item.id));
 });
 
 onBeforeUnmount(() => {

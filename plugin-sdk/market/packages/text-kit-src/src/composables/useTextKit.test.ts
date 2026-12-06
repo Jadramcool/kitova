@@ -1,11 +1,12 @@
 import { createApp, nextTick } from "vue";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const clipboard = vi.hoisted(() => ({
+const api = vi.hoisted(() => ({
+  takeQuickInput: vi.fn<(id: string) => Promise<KitovaQuickInputPayload>>(),
   writeClipboard: vi.fn<(text: string) => Promise<void>>(),
 }));
 
-vi.mock("../api", () => clipboard);
+vi.mock("../api", () => api);
 
 import { useTextKit } from "./useTextKit";
 
@@ -22,10 +23,24 @@ function mountKit() {
   return { app, kit };
 }
 
+function quickInputPayload(
+  text: string | null,
+  json: unknown = null,
+): KitovaQuickInputPayload {
+  return {
+    id: "qi-test",
+    types: ["text", "json"],
+    text,
+    json,
+    files: [],
+  };
+}
+
 describe("TextKit actions", () => {
   beforeEach(() => {
-    clipboard.writeClipboard.mockReset();
-    clipboard.writeClipboard.mockResolvedValue();
+    api.takeQuickInput.mockReset();
+    api.writeClipboard.mockReset();
+    api.writeClipboard.mockResolvedValue();
   });
 
   it("opens the selected action without reading the clipboard", async () => {
@@ -50,7 +65,7 @@ describe("TextKit actions", () => {
     expect(kit.activeTransform.value.id).toBe("jwt-decode");
     expect(kit.error.value).toBe("");
     expect(kit.output.value).toBe("");
-    expect(clipboard.writeClipboard).not.toHaveBeenCalled();
+    expect(api.writeClipboard).not.toHaveBeenCalled();
     app.unmount();
   });
 
@@ -63,7 +78,7 @@ describe("TextKit actions", () => {
     expect(kit.output.value).toMatch(
       /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
     );
-    expect(clipboard.writeClipboard).toHaveBeenCalledWith(kit.output.value);
+    expect(api.writeClipboard).toHaveBeenCalledWith(kit.output.value);
     expect(kit.error.value).toBe("");
     app.unmount();
   });
@@ -85,8 +100,79 @@ describe("TextKit actions", () => {
     const pascal = kit.namingResults.value.find((variant) => variant.id === "pascal");
     expect(pascal?.value).toBe("UserProfileName");
     await kit.copyText(pascal?.value ?? "", pascal?.label);
-    expect(clipboard.writeClipboard).toHaveBeenCalledWith("UserProfileName");
-    expect(clipboard.writeClipboard).not.toHaveBeenCalledWith(kit.output.value);
+    expect(api.writeClipboard).toHaveBeenCalledWith("UserProfileName");
+    expect(api.writeClipboard).not.toHaveBeenCalledWith(kit.output.value);
+    app.unmount();
+  });
+});
+
+describe("TextKit quick input", () => {
+  beforeEach(() => {
+    api.takeQuickInput.mockReset();
+    api.writeClipboard.mockReset();
+    api.writeClipboard.mockResolvedValue();
+  });
+
+  it("loads text and runs the active transform", async () => {
+    api.takeQuickInput.mockResolvedValue(quickInputPayload("SGVsbG8="));
+    const { app, kit } = mountKit();
+
+    const loaded = await kit.loadQuickInput("qi-text");
+    await nextTick();
+
+    expect(loaded).toBe(true);
+    expect(api.takeQuickInput).toHaveBeenCalledWith("qi-text");
+    expect(kit.input.value).toBe("SGVsbG8=");
+    expect(kit.output.value).toBe("Hello");
+    expect(kit.status.value).toBe("已载入快捷面板内容并完成转换");
+    expect(kit.notice.value).toBe("已载入快捷面板内容");
+    app.unmount();
+  });
+
+  it("falls back to formatted JSON when text is empty", async () => {
+    const json = { name: "<Kitova>", ready: true };
+    api.takeQuickInput.mockResolvedValue(quickInputPayload(null, json));
+    const { app, kit } = mountKit();
+    kit.select("html-escape");
+
+    const loaded = await kit.loadQuickInput("qi-json");
+    await nextTick();
+
+    expect(loaded).toBe(true);
+    expect(kit.input.value).toBe(JSON.stringify(json, null, 2));
+    expect(kit.output.value).toContain("&quot;name&quot;: &quot;&lt;Kitova&gt;&quot;");
+    app.unmount();
+  });
+
+  it("reports an empty quick input without running a transform", async () => {
+    api.takeQuickInput.mockResolvedValue(quickInputPayload("", null));
+    const { app, kit } = mountKit();
+
+    const loaded = await kit.loadQuickInput("qi-empty");
+    await nextTick();
+
+    expect(loaded).toBe(false);
+    expect(kit.input.value).toBe("");
+    expect(kit.output.value).toBe("");
+    expect(kit.error.value).toBe("");
+    expect(kit.status.value).toBe("快捷面板中没有可载入的文本");
+    expect(kit.notice.value).toBe("快捷面板中没有可载入的文本");
+    expect(kit.noticeType.value).toBe("err");
+    app.unmount();
+  });
+
+  it("reports quick input read failures", async () => {
+    api.takeQuickInput.mockRejectedValue(new Error("快捷面板输入已过期"));
+    const { app, kit } = mountKit();
+
+    const loaded = await kit.loadQuickInput("qi-expired");
+    await nextTick();
+
+    expect(loaded).toBe(false);
+    expect(kit.error.value).toBe("快捷面板输入已过期");
+    expect(kit.status.value).toBe("读取快捷面板内容失败");
+    expect(kit.notice.value).toContain("快捷面板输入已过期");
+    expect(kit.noticeType.value).toBe("err");
     app.unmount();
   });
 });
