@@ -1,5 +1,13 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import {
+  computed,
+  defineAsyncComponent,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+} from "vue";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import SystemToolShell from "./components/system-tools/SystemToolShell.vue";
 import { api } from "./api";
@@ -23,6 +31,8 @@ const saveError = ref("");
 const dictating = ref(false);
 const dictationError = ref("");
 const loading = ref(true);
+const loadFailed = ref(false);
+const loadError = ref("");
 const dragActive = ref(false);
 type ViewMode = "source" | "split" | "instant";
 const viewMode = ref<ViewMode>("split");
@@ -33,7 +43,11 @@ const wysiwyg = ref<{ focus: () => void } | null>(null);
 
 let saveTimer: number | undefined;
 let saveSequence = 0;
-let pendingSave = Promise.resolve();
+let dirtyRevision = 0;
+let savedRevision = 0;
+let activeSave: Promise<boolean> | undefined;
+let previewTimer: number | undefined;
+let disposed = false;
 let unlistenClose: (() => void) | undefined;
 let unlistenFocus: (() => void) | undefined;
 
@@ -61,7 +75,29 @@ const saveLabel = computed(() => {
 
 const charCount = computed(() => selected.value?.text.length ?? 0);
 const imageCount = computed(() => selected.value?.images.length ?? 0);
-const previewHtml = computed(() => renderMarkdown(selected.value?.text ?? ""));
+const previewHtml = ref("");
+
+interface NoteSummary {
+  title: string;
+  preview: string;
+}
+
+const noteSummaryCache = new Map<string, NoteSummary>();
+
+watch(
+  [() => selected.value?.id, () => selected.value?.text, viewMode],
+  () => {
+    window.clearTimeout(previewTimer);
+    previewTimer = undefined;
+    if (viewMode.value !== "split") return;
+    const text = selected.value?.text ?? "";
+    previewTimer = window.setTimeout(() => {
+      previewTimer = undefined;
+      if (!disposed) previewHtml.value = renderMarkdown(text);
+    }, 90);
+  },
+  { immediate: true },
+);
 
 function makeId() {
   if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
@@ -72,20 +108,39 @@ function now() {
   return Date.now();
 }
 
-function noteTitle(note: QuickNote) {
+function noteSummary(note: QuickNote): NoteSummary {
+  const key = `${note.id.length}:${note.id}:${note.updatedAt}:${note.text.length}:${note.text}`;
+  const cached = noteSummaryCache.get(key);
+  if (cached) return cached;
+
   const explicit = note.title.trim();
-  if (explicit) return explicit.slice(0, 42);
-  const excerpt = markdownExcerpt(note.text, 42);
-  if (excerpt) return excerpt;
-  if (note.images.length) return `${note.images.length} 张贴图`;
-  return "空白速记";
+  const title = explicit
+    ? explicit.slice(0, 42)
+    : markdownExcerpt(note.text, 42) ||
+      (note.images.length ? `${note.images.length} 张贴图` : "空白速记");
+  const excerpt = markdownExcerpt(note.text, 64);
+  const preview = excerpt
+    ? excerpt
+    : note.images.length
+      ? "仅包含贴图"
+      : note.title.trim()
+        ? "仅包含标题"
+        : "等待输入";
+  const summary = { title, preview };
+  noteSummaryCache.set(key, summary);
+  if (noteSummaryCache.size > 240) {
+    noteSummaryCache.clear();
+    noteSummaryCache.set(key, summary);
+  }
+  return summary;
+}
+
+function noteTitle(note: QuickNote) {
+  return noteSummary(note).title;
 }
 
 function notePreview(note: QuickNote) {
-  const text = markdownExcerpt(note.text, 64);
-  if (text) return text;
-  if (note.images.length) return "仅包含贴图";
-  return note.title.trim() ? "仅包含标题" : "等待输入";
+  return noteSummary(note).preview;
 }
 
 function formatTime(value: number) {
@@ -108,6 +163,7 @@ function touch(note: QuickNote) {
 }
 
 function createNote(select = true) {
+  if (loadFailed.value || loading.value) return null;
   const time = now();
   const note: QuickNote = {
     id: makeId(),
@@ -265,33 +321,102 @@ function onFilePick(event: Event) {
 }
 
 function scheduleSave() {
+  dirtyRevision += 1;
   saveState.value = "saving";
   saveError.value = "";
   window.clearTimeout(saveTimer);
   saveTimer = window.setTimeout(() => void saveNow(), 350);
 }
 
-async function saveNow() {
-  window.clearTimeout(saveTimer);
-  saveTimer = undefined;
-  const seq = ++saveSequence;
-  saveState.value = "saving";
-  try {
-    const snapshot = snapshotQuickNoteStore(store.value);
-    const write = pendingSave.then(() => api.quickNoteSave(snapshot));
-    pendingSave = write.then(
-      () => {},
-      () => {},
-    );
-    await write;
-    if (seq === saveSequence) saveState.value = "saved";
-    return seq === saveSequence;
-  } catch (error) {
-    if (seq === saveSequence) {
-      saveState.value = "error";
-      saveError.value = String(error);
+async function drainSave(): Promise<boolean> {
+  while (savedRevision < dirtyRevision) {
+    const revision = dirtyRevision;
+    const seq = ++saveSequence;
+    saveState.value = "saving";
+    try {
+      const snapshot = snapshotQuickNoteStore(store.value);
+      await api.quickNoteSave(snapshot);
+      savedRevision = Math.max(savedRevision, revision);
+    } catch (error) {
+      if (seq === saveSequence && revision === dirtyRevision) {
+        saveState.value = "error";
+        saveError.value = String(error);
+      }
+      return false;
     }
   }
+  if (!disposed) {
+    saveState.value = "saved";
+    saveError.value = "";
+  }
+  return true;
+}
+
+async function saveNow(): Promise<boolean> {
+  window.clearTimeout(saveTimer);
+  saveTimer = undefined;
+  if (loadFailed.value) return false;
+  if (savedRevision >= dirtyRevision) return true;
+
+  if (activeSave) {
+    return activeSave.then((succeeded) => {
+      if (!succeeded) return false;
+      if (savedRevision >= dirtyRevision) return true;
+      return saveNow();
+    });
+  }
+
+  const task = drainSave();
+  const tracked = task.finally(() => {
+    if (activeSave === tracked) activeSave = undefined;
+  });
+  activeSave = tracked;
+  return tracked;
+}
+
+function hasPendingSave() {
+  return saveTimer !== undefined || activeSave !== undefined || savedRevision < dirtyRevision;
+}
+
+async function loadQuickNotes() {
+  loading.value = true;
+  loadFailed.value = false;
+  loadError.value = "";
+  try {
+    const loaded = await api.quickNoteLoad();
+    if (disposed) return;
+    loading.value = false;
+    store.value = loaded;
+    saveState.value = "idle";
+    saveError.value = "";
+    if (!store.value.notes.length) {
+      createNote();
+      await saveNow();
+    } else if (!store.value.selectedId) {
+      store.value.selectedId = store.value.notes[0].id;
+    }
+    focusEditor();
+  } catch (error) {
+    if (disposed) return;
+    loadFailed.value = true;
+    loadError.value = String(error);
+    saveState.value = "error";
+    saveError.value = loadError.value;
+  } finally {
+    if (!disposed) loading.value = false;
+  }
+}
+
+async function retryLoad() {
+  if (loading.value) return;
+  await loadQuickNotes();
+}
+
+async function onCloseRequested(event: { preventDefault: () => void }) {
+  if (!hasPendingSave()) return;
+  event.preventDefault();
+  const saved = await saveNow();
+  if (saved && !disposed) await win.destroy();
 }
 
 function requestClose() {
@@ -396,36 +521,48 @@ function handleShortcut(event: KeyboardEvent) {
 }
 
 onMounted(async () => {
-  unlistenClose = await win.onCloseRequested(async (event) => {
-    if (!loading.value && !(await saveNow())) event.preventDefault();
-  });
-  try {
-    store.value = await api.quickNoteLoad();
-  } catch (error) {
-    saveState.value = "error";
-    saveError.value = String(error);
-  } finally {
-    loading.value = false;
-  }
-  if (!store.value.notes.length) {
-    createNote();
-    await saveNow();
-  } else if (!store.value.selectedId) {
-    store.value.selectedId = store.value.notes[0].id;
-  }
-  focusEditor();
-
   window.addEventListener("keydown", handleShortcut);
-  unlistenFocus = await win.onFocusChanged(({ payload }) => {
-    if (payload) focusEditor();
-  });
+  try {
+    const stopClose = await win.onCloseRequested(onCloseRequested);
+    if (disposed) {
+      stopClose();
+      return;
+    }
+    unlistenClose = stopClose;
+  } catch (error) {
+    if (!disposed) {
+      saveState.value = "error";
+      saveError.value = String(error);
+    }
+  }
+
+  try {
+    const stopFocus = await win.onFocusChanged(({ payload }) => {
+      if (!disposed && payload && !loading.value && !loadFailed.value) focusEditor();
+    });
+    if (disposed) {
+      stopFocus();
+      return;
+    }
+    unlistenFocus = stopFocus;
+  } catch (error) {
+    if (!disposed) {
+      saveState.value = "error";
+      saveError.value = String(error);
+    }
+  }
+
+  if (!disposed) await loadQuickNotes();
 });
 
 onBeforeUnmount(() => {
+  disposed = true;
   window.clearTimeout(saveTimer);
+  window.clearTimeout(previewTimer);
   window.removeEventListener("keydown", handleShortcut);
   unlistenClose?.();
   unlistenFocus?.();
+  if (hasPendingSave()) void saveNow();
 });
 </script>
 
@@ -454,6 +591,7 @@ onBeforeUnmount(() => {
             class="btn icon new-note"
             type="button"
             title="新建速记 (Ctrl+N)"
+            :disabled="loading || loadFailed"
             @click="createNote()"
           >
             +
@@ -461,6 +599,11 @@ onBeforeUnmount(() => {
         </div>
 
         <div v-if="loading" class="pane-empty">正在载入…</div>
+        <div v-else-if="loadFailed" class="pane-error" role="alert">
+          <strong>速记加载失败</strong>
+          <p>{{ loadError }}</p>
+          <button class="btn sm" type="button" @click="retryLoad">重试加载</button>
+        </div>
         <div v-else-if="!filteredNotes.length" class="pane-empty">没有匹配的速记</div>
         <div v-else class="note-list" role="listbox" aria-label="速记列表">
           <button
@@ -898,6 +1041,28 @@ onBeforeUnmount(() => {
   place-items: center;
   color: var(--kt-text-muted);
   font-size: var(--kt-fs-sm);
+}
+
+.pane-error {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--kt-space-2);
+  padding: var(--kt-space-4);
+  color: var(--kt-danger);
+  text-align: center;
+}
+
+.pane-error p {
+  max-width: 100%;
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--kt-text-dim);
+  font-size: var(--kt-fs-xs);
+  line-height: 1.5;
 }
 
 .editor-pane {

@@ -1,13 +1,25 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, onMounted } from "vue";
 
 import { useUpdater } from "../../composables/useUpdater";
 import { formatBytes } from "../../lib/systemInfo";
 
 const props = defineProps<{ currentVersion: string }>();
-const { status, busy, progressPercent, check, download, cancel, install } = useUpdater(
-  props.currentVersion,
-);
+const {
+  status,
+  busy,
+  progressPercent,
+  check,
+  download,
+  cancel,
+  install,
+  refreshStatus,
+  deferCheck,
+} = useUpdater(props.currentVersion);
+
+onMounted(() => {
+  void refreshStatus();
+});
 
 const progressLabel = computed(() => {
   const downloaded = formatBytes(status.value.downloadedBytes, { compact: false });
@@ -62,7 +74,7 @@ const canRetryDownload = computed(
         <p v-if="status.notes" class="update-notes">{{ status.notes }}</p>
         <div class="row-actions">
           <button class="btn" type="button" @click="download">下载更新</button>
-          <button class="btn ghost" type="button" @click="check">稍后再检查</button>
+          <button class="btn ghost" type="button" @click="deferCheck">稍后再检查</button>
         </div>
       </div>
 
@@ -88,7 +100,7 @@ const canRetryDownload = computed(
         </div>
       </div>
 
-      <div v-else-if="status.stage === 'downloaded'" class="update-state update-state-ok">
+      <div v-else-if="status.stage === 'downloaded'" class="update-state update-state-downloaded">
         <div class="update-version-line">
           <strong>v{{ status.version }} 已下载</strong>
           <span>{{ progressLabel }}</span>
@@ -196,7 +208,8 @@ const canRetryDownload = computed(
 }
 .update-state-ok,
 .update-state-available,
-.update-state-downloading {
+.update-state-downloading,
+.update-state-downloaded {
   color: var(--kt-text);
 }
 .update-state-ok {

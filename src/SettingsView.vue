@@ -183,31 +183,24 @@ const actionFeatures = computed(() =>
 );
 
 async function load() {
-  try {
-    const cfg = await api.getConfig();
+  const [configResult, catalogResult] = await Promise.allSettled([
+    api.getConfig(),
+    api.toolboxCatalog(),
+  ]);
+
+  if (configResult.status === "fulfilled") {
+    const cfg = configResult.value;
     mainToggle.value = cfg.mainToggleHotkey || DEFAULTS.mainToggleHotkey;
     quickToggle.value = cfg.quickToggleHotkey || DEFAULTS.quickToggleHotkey;
     blacklistText.value = (cfg.clipboardBlacklist ?? []).join("\n");
-  } catch {
+    featureHotkeys.value = cfg.featureHotkeys ?? {};
+  } else {
     mainToggle.value = DEFAULTS.mainToggleHotkey;
     quickToggle.value = DEFAULTS.quickToggleHotkey;
+    featureHotkeys.value = {};
   }
-}
 
-/**
- * 载入可配快捷键的功能与已设置的键值。
- *
- * 目录或配置读不到就整块留空：这是「多配几个键」的附加能力，
- * 不该因为它把设置页原本的两条热键也挡住。
- */
-async function loadFeatureHotkeys() {
-  try {
-    const [cfg, catalog] = await Promise.all([api.getConfig(), api.toolboxCatalog()]);
-    featureHotkeys.value = cfg.featureHotkeys ?? {};
-    features.value = catalog;
-  } catch {
-    features.value = [];
-  }
+  features.value = catalogResult.status === "fulfilled" ? catalogResult.value : [];
 }
 
 async function loadAutostart() {
@@ -383,7 +376,6 @@ function resetDefaults() {
 
 onMounted(() => {
   void load();
-  void loadFeatureHotkeys();
   void loadAutostart();
   void watchAutostart();
 });

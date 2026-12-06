@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useHostEvents } from "./composables/useHostEvents";
@@ -34,7 +34,7 @@ import type { ClipEntry } from "./types/clipboard";
 
 // ---------- 列表数据 ----------
 
-const entries = ref<ClipEntry[]>([]);
+const entries = shallowRef<ClipEntry[]>([]);
 /** 首次加载：只在还没有内容时铺骨架，事件触发的后台刷新不闪列表 */
 const loading = ref(true);
 /** 列表加载失败原因（宿主原文）；失败时清空列表，不用旧内容冒充成功 */
@@ -52,11 +52,15 @@ const busy = ref(false);
 
 /** 相对时间的「现在」：窗口会一直开着，文案得自己走，不能只在加载时算一次 */
 const now = ref(Date.now());
+const groupingNow = ref(now.value);
 let ticker: number | undefined;
+let queryTimer: number | undefined;
+let disposed = false;
 
 // ---------- 搜索与筛选 ----------
 
 const query = ref("");
+const debouncedQuery = ref("");
 const kind = ref<ClipKindFilter>("all");
 const pinnedOnly = ref(false);
 /** 清空确认条是否展开（清空必须先确认） */
@@ -70,14 +74,14 @@ let unlistenResize: (() => void) | undefined;
 let compactMedia: MediaQueryList | undefined;
 
 const filters = computed<ClipFilter>(() => ({
-  query: query.value,
+  query: debouncedQuery.value,
   kind: kind.value,
   pinnedOnly: pinnedOnly.value,
 }));
 
 /** 当前可见集：搜索 + 类型 + 固定三个条件的 AND 结果（保持宿主时间倒序） */
 const visibleEntries = computed(() => filterEntries(entries.value, filters.value));
-const groups = computed(() => groupEntries(visibleEntries.value, now.value));
+const groups = computed(() => groupEntries(visibleEntries.value, groupingNow.value));
 
 /** 选中项以 **id** 维护：新记录插到最前、固定项换组、筛选改变可见集时下标都会错位 */
 const visibleIds = computed(() => groups.value.flatMap((group) => group.entries.map((e) => e.id)));
@@ -91,7 +95,7 @@ const pinnedCount = computed(() => entries.value.filter((entry) => entry.pinned)
 const unfixedCount = computed(() => entries.value.length - pinnedCount.value);
 /** 是否处于筛选状态（决定空态文案与底部是否显示匹配数） */
 const filtering = computed(
-  () => query.value.trim() !== "" || kind.value !== "all" || pinnedOnly.value,
+  () => debouncedQuery.value.trim() !== "" || kind.value !== "all" || pinnedOnly.value,
 );
 /** 全部都是固定项时，确认条要改成「清空全部」并调用 clear(true) */
 const clearIncludesPinned = computed(() => unfixedCount.value === 0);
@@ -110,6 +114,14 @@ const clearMessage = computed(() => {
 const statusText = computed(() => {
   const base = `共 ${entries.value.length} 条 · 已固定 ${pinnedCount.value}`;
   return filtering.value ? `${base} · 匹配 ${visibleEntries.value.length} 条` : base;
+});
+
+watch(query, (value) => {
+  window.clearTimeout(queryTimer);
+  queryTimer = window.setTimeout(() => {
+    queryTimer = undefined;
+    if (!disposed) debouncedQuery.value = value;
+  }, 90);
 });
 
 // ---------- 预览全文与三态 ----------
@@ -181,15 +193,15 @@ async function refresh(initial = false) {
   if (initial) loading.value = true;
   try {
     const history = await api.clipboardHistoryList();
-    if (token !== listToken) return;
+    if (disposed || token !== listToken) return;
     entries.value = history.entries;
     listError.value = "";
   } catch (e) {
-    if (token !== listToken) return;
+    if (disposed || token !== listToken) return;
     entries.value = [];
     listError.value = errorMessage(e);
   } finally {
-    if (token === listToken) loading.value = false;
+    if (!disposed && token === listToken) loading.value = false;
   }
 }
 
@@ -210,13 +222,13 @@ async function loadPreview(id: number | null) {
   previewLoading.value = true;
   try {
     const text = await api.clipboardHistoryText(id);
-    if (token !== textToken) return;
+    if (disposed || token !== textToken) return;
     previewText.value = text;
   } catch (e) {
-    if (token !== textToken) return;
+    if (disposed || token !== textToken) return;
     previewError.value = errorMessage(e);
   } finally {
-    if (token === textToken) previewLoading.value = false;
+    if (!disposed && token === textToken) previewLoading.value = false;
   }
 }
 
@@ -365,6 +377,7 @@ function focusSearch() {
 
 function clearFilters() {
   query.value = "";
+  debouncedQuery.value = "";
   kind.value = "all";
   pinnedOnly.value = false;
   focusSearch();
@@ -463,37 +476,67 @@ function onWindowFocus() {
 /** 宿主事件监听：随组件注销（见 composables/useHostEvents） */
 const track = useHostEvents();
 
+function localDayKey(timestamp: number) {
+  const date = new Date(timestamp);
+  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+}
+
 onMounted(async () => {
   window.addEventListener("keydown", onKeydown);
-  window.addEventListener("focus", onWindowFocus);
   compactMedia = window.matchMedia("(max-width: 680px)");
   compactMedia.addEventListener("change", syncCompactViewport);
   syncCompactViewport();
 
   await syncMaximized();
-  unlistenResize = await clipboardWindow.onResized(() => {
+  if (disposed) return;
+  const stopResize = await clipboardWindow.onResized(() => {
+    if (disposed) return;
     void syncMaximized();
     syncCompactViewport();
   });
+  if (disposed) {
+    stopResize();
+    return;
+  }
+  unlistenResize = stopResize;
 
   // 相对时间每 30 秒重算一次：跨过「1 分钟」「1 小时」的边界时文案才对得上
   ticker = window.setInterval(() => {
-    now.value = Date.now();
+    if (disposed) return;
+    const timestamp = Date.now();
+    now.value = timestamp;
+    if (localDayKey(timestamp) !== localDayKey(groupingNow.value)) {
+      groupingNow.value = timestamp;
+    }
   }, 30_000);
 
   focusSearch();
   await refresh(true);
-  track(await listen(CLIPBOARD_EVENT_NEW, () => void refresh()));
+  if (disposed) return;
+  window.addEventListener("focus", onWindowFocus);
+  const stopNew = await listen(CLIPBOARD_EVENT_NEW, () => {
+    if (!disposed) void refresh();
+  });
+  if (disposed) {
+    stopNew();
+    return;
+  }
+  track(stopNew);
 });
 
 onBeforeUnmount(() => {
+  disposed = true;
   window.removeEventListener("keydown", onKeydown);
   window.removeEventListener("focus", onWindowFocus);
   unlistenResize?.();
   if (compactMedia) {
     compactMedia.removeEventListener("change", syncCompactViewport);
   }
-  if (ticker !== undefined) window.clearInterval(ticker);
+  window.clearTimeout(queryTimer);
+  if (ticker !== undefined) {
+    window.clearInterval(ticker);
+    ticker = undefined;
+  }
 });
 </script>
 

@@ -14,8 +14,12 @@ const usageHistory = useTimedValues(
   () => props.gpu.usagePercent,
   () => props.sampledAtMs,
 );
-const temperatureHistory = useRecentValues(() => props.gpu.temperatureC);
-const powerHistory = useRecentValues(() => props.gpu.powerWatts);
+const temperatureHistory = useRecentValues(() => props.gpu.temperatureC, {
+  sampledAt: () => props.sampledAtMs,
+});
+const powerHistory = useRecentValues(() => props.gpu.powerWatts, {
+  sampledAt: () => props.sampledAtMs,
+});
 const hoveredTrendIndex = shallowRef<number | null>(null);
 const focusedTrendIndex = shallowRef<number | null>(null);
 

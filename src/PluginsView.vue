@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { listen } from "@tauri-apps/api/event";
 import ConfirmDialog from "./components/ConfirmDialog.vue";
 import ToolIcon from "./components/ToolIcon.vue";
@@ -28,7 +28,7 @@ const { message: toast, type: toastType, show: showToast } = useToast();
 const props = defineProps<{ focusTarget?: PluginPageFocus | null }>();
 const emit = defineEmits<{ "focus-handled": [] }>();
 
-const plugins = ref<PluginMeta[]>([]);
+const plugins = shallowRef<PluginMeta[]>([]);
 const busy = ref("");
 const keyword = ref("");
 const cat = ref("all");
@@ -38,7 +38,6 @@ const expanded = ref("");
 const featurePanel = ref("");
 const loading = ref(true);
 const reflowRoot = ref<HTMLElement | null>(null);
-useListReflow(reflowRoot);
 const locatedPlugin = ref("");
 const locatedFeature = ref("");
 const confirmAction = ref<{ kind: "uninstall" | "disable"; plugin: PluginMeta } | null>(null);
@@ -83,7 +82,9 @@ async function toggleFeature(p: PluginMeta, featureId: string, next: boolean) {
   const feat = p.features.find((f) => f.id === featureId);
   try {
     const disabled = await api.setFeatureEnabled(p.id, featureId, next);
-    p.disabledFeatures = disabled;
+    plugins.value = plugins.value.map((plugin) =>
+      plugin.id === p.id ? { ...plugin, disabledFeatures: disabled } : plugin,
+    );
     showToast(
       next
         ? `已放进工具箱：${feat?.name || featureId}`
@@ -107,6 +108,8 @@ const filtered = computed(() => filterPlugins(plugins.value, keyword.value, cat.
 
 /** 加载失败的排最前（最需要处理），其次待授权 */
 const sorted = computed(() => sortPlugins(filtered.value));
+const reflowKeys = computed(() => sorted.value.map((plugin) => plugin.id));
+useListReflow(reflowRoot, reflowKeys);
 
 const CATS = computed(() => [
   { key: "all", label: "全部插件", icon: "\ue7b8", count: counts.value.all },
@@ -116,19 +119,27 @@ const CATS = computed(() => [
   { key: "draft", label: "加载失败", icon: "\ue7ba", count: counts.value.draft },
 ]);
 
+let refreshRequest = 0;
+let disposed = false;
+
 async function refresh() {
+  const request = ++refreshRequest;
   try {
-    plugins.value = await api.listPlugins();
+    const result = await api.listPlugins();
+    if (disposed || request !== refreshRequest) return;
+    plugins.value = result;
   } catch (e) {
+    if (disposed || request !== refreshRequest) return;
     showToast(String(e), "err");
   } finally {
-    loading.value = false;
+    if (!disposed && request === refreshRequest) loading.value = false;
   }
 }
 
 function clearLocatedState() {
-  window.clearTimeout(locateTimer);
+  if (locateTimer !== undefined) window.clearTimeout(locateTimer);
   locateTimer = window.setTimeout(() => {
+    locateTimer = undefined;
     locatedPlugin.value = "";
     locatedFeature.value = "";
   }, 2200);
@@ -297,7 +308,11 @@ watch(
   { flush: "post" },
 );
 
-onBeforeUnmount(() => window.clearTimeout(locateTimer));
+onBeforeUnmount(() => {
+  disposed = true;
+  refreshRequest += 1;
+  window.clearTimeout(locateTimer);
+});
 </script>
 
 <template>

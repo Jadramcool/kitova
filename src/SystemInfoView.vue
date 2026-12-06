@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "./api";
 import ToolIcon from "./components/ToolIcon.vue";
@@ -39,7 +39,7 @@ const REFRESH_MS = 1_000;
 const AUTO_REFRESH_KEY = "kitova.systemInfo.autoRefresh";
 
 const systemWindow = getCurrentWindow();
-const snapshot = ref<SystemInfoSnapshot | null>(null);
+const snapshot = shallowRef<SystemInfoSnapshot | null>(null);
 const loading = ref(true);
 const requestInFlight = ref(false);
 const manualRefreshing = ref(false);
@@ -56,6 +56,7 @@ let requestToken = 0;
 let refreshTimer: number | undefined;
 let unlistenResize: (() => void) | undefined;
 let compactMedia: MediaQueryList | undefined;
+let disposed = false;
 
 const disks = computed(() => sortDisks(snapshot.value?.disks ?? []));
 const gpus = computed(() => snapshot.value?.gpus ?? []);
@@ -108,24 +109,23 @@ function clampPercent(value: number): number {
 }
 
 async function load(initial = false, manual = false) {
-  if (requestInFlight.value) return;
   const token = ++requestToken;
   if (initial) loading.value = true;
   requestInFlight.value = true;
   manualRefreshing.value = manual;
   try {
     const next = await api.systemInfoSnapshot();
-    if (token !== requestToken) return;
+    if (disposed || token !== requestToken) return;
     snapshot.value = next;
     const nextCpu = next.cpu.utilityPercent ?? next.cpu.busyPercent;
     cpuHistory.value = [...cpuHistory.value, nextCpu].slice(-60);
     error.value = "";
   } catch (e) {
-    if (token !== requestToken) return;
+    if (disposed || token !== requestToken) return;
     // 有上一帧时保留它，并明确标为「上次数据」；不能用空白替换有效信息
     error.value = errorMessage(e);
   } finally {
-    if (token === requestToken) {
+    if (!disposed && token === requestToken) {
       loading.value = false;
       requestInFlight.value = false;
       manualRefreshing.value = false;
@@ -139,9 +139,9 @@ function refreshManually() {
 
 function startTimer() {
   stopTimer();
-  if (!autoRefresh.value) return;
+  if (disposed || !autoRefresh.value) return;
   refreshTimer = window.setInterval(() => {
-    if (!document.hidden && !requestInFlight.value) void load();
+    if (!disposed && !document.hidden && !requestInFlight.value) void load();
   }, REFRESH_MS);
 }
 
@@ -276,16 +276,24 @@ onMounted(async () => {
   syncCompactLayout();
 
   await syncMaximized();
-  unlistenResize = await systemWindow.onResized(() => {
+  if (disposed) return;
+  const stopResize = await systemWindow.onResized(() => {
+    if (disposed) return;
     void syncMaximized();
     syncCompactLayout();
   });
+  if (disposed) {
+    stopResize();
+    return;
+  }
+  unlistenResize = stopResize;
 
   startTimer();
   await load(true);
 });
 
 onBeforeUnmount(() => {
+  disposed = true;
   stopTimer();
   window.removeEventListener("keydown", onKeydown);
   window.removeEventListener("focus", onWindowFocus);

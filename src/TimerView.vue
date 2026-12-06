@@ -165,6 +165,7 @@ watch(
 let tickTimer: number | undefined;
 let finishPulseTimer: number | undefined;
 let unlistenFinished: (() => void) | undefined;
+let disposed = false;
 
 const isTimerMode = computed(() => mode.value !== "stopwatch");
 const stopwatchNowMs = computed(
@@ -348,6 +349,33 @@ function tick() {
   remainingMs.value = Math.max(0, endAtMs.value - nowTick.value);
 }
 
+function stopTickTimer() {
+  if (tickTimer !== undefined) {
+    window.clearInterval(tickTimer);
+    tickTimer = undefined;
+  }
+}
+
+function syncTickTimer() {
+  if (disposed || !running.value) {
+    stopTickTimer();
+    return;
+  }
+  if (tickTimer !== undefined) return;
+  tick();
+  setDocumentTitle();
+  tickTimer = window.setInterval(() => {
+    if (disposed || !running.value) {
+      stopTickTimer();
+      return;
+    }
+    tick();
+    setDocumentTitle();
+  }, 200);
+}
+
+watch(running, syncTickTimer, { immediate: true });
+
 function startStopwatch() {
   stopwatchStartedAt.value = Date.now();
   running.value = true;
@@ -368,6 +396,8 @@ async function startTimer() {
     return;
   }
 
+  const previousRemainingMs = remainingMs.value;
+  const previousTotalMs = totalMs.value;
   busy.value = true;
   errorMessage.value = "";
   finishNotice.value = "";
@@ -395,26 +425,28 @@ async function startTimer() {
   } catch (error) {
     showError(error);
     scheduleRevision.value = 0;
+    endAtMs.value = 0;
     running.value = false;
-    remainingMs.value = Math.max(0, endAtMs.value - Date.now());
+    totalMs.value = previousTotalMs > 0 ? previousTotalMs : configuredDurationMs();
+    remainingMs.value =
+      previousRemainingMs > 0 ? previousRemainingMs : totalMs.value > 0 ? totalMs.value : 0;
   } finally {
     busy.value = false;
   }
 }
 
 async function pauseTimer() {
+  if (busy.value) return;
   if (mode.value === "stopwatch") {
     pauseStopwatch();
     return;
   }
   busy.value = true;
   try {
-    if (scheduleRevision.value) await api.timerCancel();
-    remainingMs.value = Math.max(0, endAtMs.value - Date.now());
-    scheduleRevision.value = 0;
+    const pausedRemainingMs = Math.max(0, endAtMs.value - Date.now());
+    if (!(await cancelQuietly())) return;
     running.value = false;
-  } catch (error) {
-    showError(error);
+    remainingMs.value = pausedRemainingMs;
   } finally {
     busy.value = false;
   }
@@ -426,55 +458,80 @@ function toggleRunning() {
   else void startTimer();
 }
 
-async function cancelQuietly() {
-  if (!scheduleRevision.value) return;
+async function cancelQuietly(): Promise<boolean> {
+  if (!scheduleRevision.value) return true;
   try {
     await api.timerCancel();
-  } catch (error) {
-    showError(error);
-  } finally {
     scheduleRevision.value = 0;
     endAtMs.value = 0;
     running.value = false;
+    return true;
+  } catch (error) {
+    showError(error);
+    return false;
   }
 }
 
 async function resetTimer() {
-  await cancelQuietly();
-  finishNotice.value = "";
-  errorMessage.value = "";
-  if (mode.value === "stopwatch") {
+  if (busy.value) return;
+  busy.value = true;
+  try {
+    if (!(await cancelQuietly())) return;
     running.value = false;
-    stopwatchAccumulatedMs.value = 0;
-    stopwatchStartedAt.value = 0;
-    laps.value = [];
-    return;
+    finishNotice.value = "";
+    errorMessage.value = "";
+    if (mode.value === "stopwatch") {
+      running.value = false;
+      stopwatchAccumulatedMs.value = 0;
+      stopwatchStartedAt.value = 0;
+      laps.value = [];
+      return;
+    }
+    syncConfiguredTime();
+  } finally {
+    busy.value = false;
   }
-  syncConfiguredTime();
 }
 
 async function selectMode(next: TimerMode) {
-  if (next === mode.value) return;
-  if (running.value) await pauseTimer();
-  await cancelQuietly();
-  mode.value = next;
-  finishNotice.value = "";
-  errorMessage.value = "";
-  if (next === "countdown") {
-    syncCountdownParts(settings.value.countdownSeconds);
-    totalMs.value = settings.value.countdownSeconds * 1000;
-    remainingMs.value = totalMs.value;
-  } else if (next === "pomodoro") {
-    totalMs.value = phaseSeconds(settings.value, phase.value) * 1000;
-    remainingMs.value = totalMs.value;
+  if (busy.value || next === mode.value) return;
+  busy.value = true;
+  try {
+    const wasRunning = running.value;
+    const pausedRemainingMs = Math.max(0, endAtMs.value - Date.now());
+    if (mode.value === "stopwatch") {
+      if (running.value) pauseStopwatch();
+    } else {
+      if (!(await cancelQuietly())) return;
+      running.value = false;
+      if (wasRunning) remainingMs.value = pausedRemainingMs;
+    }
+    mode.value = next;
+    finishNotice.value = "";
+    errorMessage.value = "";
+    if (next === "countdown") {
+      syncCountdownParts(settings.value.countdownSeconds);
+      totalMs.value = settings.value.countdownSeconds * 1000;
+      remainingMs.value = totalMs.value;
+    } else if (next === "pomodoro") {
+      totalMs.value = phaseSeconds(settings.value, phase.value) * 1000;
+      remainingMs.value = totalMs.value;
+    }
+  } finally {
+    busy.value = false;
   }
 }
 
 async function skipPhase() {
-  if (mode.value !== "pomodoro") return;
-  await cancelQuietly();
-  advancePomodoro(false);
-  finishNotice.value = `已进入${PHASE_LABEL[phase.value]}`;
+  if (busy.value || mode.value !== "pomodoro") return;
+  busy.value = true;
+  try {
+    if (!(await cancelQuietly())) return;
+    advancePomodoro(false);
+    finishNotice.value = `已进入${PHASE_LABEL[phase.value]}`;
+  } finally {
+    busy.value = false;
+  }
 }
 
 function addLap() {
@@ -560,9 +617,23 @@ function resetSessions() {
 async function restoreSchedule() {
   try {
     const schedule = await api.timerGetSchedule();
+    if (disposed) return;
     if (!schedule) {
-      if (scheduleRevision.value && endAtMs.value <= Date.now())
+      const overdue = endAtMs.value > 0 && endAtMs.value <= Date.now();
+      if (scheduleRevision.value && overdue) {
         finishTimer(scheduleRevision.value);
+        return;
+      }
+      if (
+        mode.value !== "stopwatch" &&
+        running.value &&
+        (scheduleRevision.value === 0 || overdue)
+      ) {
+        scheduleRevision.value = 0;
+        endAtMs.value = 0;
+        running.value = false;
+        if (overdue) remainingMs.value = 0;
+      }
       return;
     }
     if (schedule.cycle) {
@@ -612,29 +683,38 @@ function handleShortcut(event: KeyboardEvent) {
   }
   if (event.key === "Escape") {
     event.preventDefault();
+    if (target instanceof HTMLSelectElement || editing) {
+      target?.blur();
+      return;
+    }
     win.close().catch(() => {});
   }
 }
 
 onMounted(async () => {
   window.addEventListener("keydown", handleShortcut);
-  unlistenFinished = await listen<TimerFinishedPayload>(EVENTS.TIMER_FINISHED, async (event) => {
+  const stopFinished = await listen<TimerFinishedPayload>(EVENTS.TIMER_FINISHED, async (event) => {
+    if (disposed) return;
     finishTimer(event.payload.revision);
     await restoreSchedule();
   });
+  if (disposed) {
+    stopFinished();
+    return;
+  }
+  unlistenFinished = stopFinished;
   await restoreSchedule();
+  if (disposed) return;
   ready = true;
   rememberView();
-  tickTimer = window.setInterval(() => {
-    tick();
-    setDocumentTitle();
-  }, 200);
+  syncTickTimer();
   setDocumentTitle();
 });
 
 onBeforeUnmount(() => {
+  disposed = true;
   window.removeEventListener("keydown", handleShortcut);
-  window.clearInterval(tickTimer);
+  stopTickTimer();
   window.clearTimeout(finishPulseTimer);
   unlistenFinished?.();
 });

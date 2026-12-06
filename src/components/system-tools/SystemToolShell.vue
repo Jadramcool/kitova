@@ -43,11 +43,23 @@ function close() {
 }
 
 let unlistenResize: (() => void) | undefined;
+let disposed = false;
 onMounted(async () => {
   await syncMaximized();
-  unlistenResize = await win.onResized(() => syncMaximized());
+  if (disposed) return;
+  const stopResize = await win.onResized(() => {
+    if (!disposed) void syncMaximized();
+  });
+  if (disposed) {
+    stopResize();
+    return;
+  }
+  unlistenResize = stopResize;
 });
-onUnmounted(() => unlistenResize?.());
+onUnmounted(() => {
+  disposed = true;
+  unlistenResize?.();
+});
 </script>
 
 <template>

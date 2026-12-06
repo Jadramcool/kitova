@@ -19,6 +19,8 @@ const track = useHostEvents();
 
 let unlistenFocus: (() => void) | undefined;
 let preparing = false;
+let disposed = false;
+let blurTimer: number | undefined;
 
 async function preparePanel(forceApps = false) {
   if (preparing) return;
@@ -72,8 +74,10 @@ async function openMainPage() {
 }
 
 function onBlur() {
-  window.setTimeout(() => {
-    if (!document.hasFocus()) void hidePanel();
+  window.clearTimeout(blurTimer);
+  blurTimer = window.setTimeout(() => {
+    blurTimer = undefined;
+    if (!disposed && !document.hasFocus()) void hidePanel();
   }, 120);
 }
 
@@ -87,15 +91,23 @@ function onWindowKey(event: KeyboardEvent) {
 onMounted(async () => {
   track(await listen(EVENTS.PLUGINS_CHANGED, () => void launcher.refreshFeatures()));
   track(await listen(EVENTS.TOOLBOX_CHANGED, () => void launcher.refreshFeatures()));
-  unlistenFocus = await win.onFocusChanged(({ payload }) => {
-    if (payload) void preparePanel();
+  const focusUnlisten = await win.onFocusChanged(({ payload }) => {
+    if (!disposed && payload) void preparePanel();
   });
+  if (disposed) {
+    focusUnlisten();
+    return;
+  }
+  unlistenFocus = focusUnlisten;
   window.addEventListener("keydown", onWindowKey);
   window.addEventListener("blur", onBlur);
+  if (disposed) return;
   await preparePanel();
 });
 
 onBeforeUnmount(() => {
+  disposed = true;
+  window.clearTimeout(blurTimer);
   window.removeEventListener("keydown", onWindowKey);
   window.removeEventListener("blur", onBlur);
   unlistenFocus?.();

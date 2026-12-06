@@ -4,9 +4,6 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useTheme, type ThemeMode } from "./composables/useTheme";
 import { hostToolRoute, hostToolViewForHash } from "./lib/hostTools";
-import WorkbenchView from "./WorkbenchView.vue";
-import DevStatusBar from "./DevStatusBar.vue";
-import CommandPalette from "./CommandPalette.vue";
 import ContextMenuHost from "./components/contextmenu/ContextMenuHost.vue";
 import { initialSidebarCollapsed } from "./lib/layout";
 import type { HostPage, PluginPageFocus, PluginPageTarget } from "./types/navigation";
@@ -15,10 +12,19 @@ import brandIcon from "./assets/brand/kitova-app.svg";
 
 const QuickLauncher = defineAsyncComponent(() => import("./QuickLauncher.vue"));
 const PluginHostView = defineAsyncComponent(() => import("./PluginHostView.vue"));
+const WorkbenchView = defineAsyncComponent(() => import("./WorkbenchView.vue"));
+const CommandPalette = defineAsyncComponent(() => import("./CommandPalette.vue"));
+const DevStatusBar = defineAsyncComponent(() => import("./DevStatusBar.vue"));
 const PluginsView = defineAsyncComponent(() => import("./PluginsView.vue"));
 const ToolboxView = defineAsyncComponent(() => import("./ToolboxView.vue"));
 const MarketView = defineAsyncComponent(() => import("./MarketView.vue"));
 const SettingsView = defineAsyncComponent(() => import("./SettingsView.vue"));
+
+// KeepAlive 的 include 匹配组件自身的 name；异步包装器默认都叫 AsyncComponentWrapper。
+WorkbenchView.name = "WorkbenchView";
+PluginsView.name = "PluginsView";
+ToolboxView.name = "ToolboxView";
+MarketView.name = "MarketView";
 
 /** 开发环境（Vite DEV）：底部多一条资源监控状态栏，发布构建里不存在 */
 const isDev = import.meta.env.DEV;
@@ -113,16 +119,31 @@ function closeWindow() {
 
 let unlistenResize: (() => void) | undefined;
 let unlistenMainPage: (() => void) | undefined;
+let disposed = false;
 onMounted(async () => {
   if (isQuickPanel || hostToolView || isPluginHostWindow) return;
-  unlistenMainPage = await listen<MainPageRequestedPayload>(EVENTS.MAIN_PAGE_REQUESTED, (event) => {
-    pluginPageFocus.value = null;
-    view.value = event.payload.page;
-  });
+  const unlistenPage = await listen<MainPageRequestedPayload>(
+    EVENTS.MAIN_PAGE_REQUESTED,
+    (event) => {
+      pluginPageFocus.value = null;
+      view.value = event.payload.page;
+    },
+  );
+  if (disposed) {
+    unlistenPage();
+    return;
+  }
+  unlistenMainPage = unlistenPage;
   await syncMaximized();
-  unlistenResize = await win.onResized(() => syncMaximized());
+  if (disposed) return;
+  const unlistenResizeEvent = await win.onResized(() => {
+    if (!disposed) void syncMaximized();
+  });
+  if (disposed) unlistenResizeEvent();
+  else unlistenResize = unlistenResizeEvent;
 });
 onUnmounted(() => {
+  disposed = true;
   unlistenMainPage?.();
   unlistenResize?.();
 });
@@ -258,21 +279,23 @@ onUnmounted(() => {
       <main class="stage">
         <div class="workspace-sheet">
           <Transition name="view-switch">
-            <WorkbenchView v-if="view === 'workbench'" key="workbench" @navigate="navigate" />
-            <PluginsView
-              v-else-if="view === 'plugins'"
-              key="plugins"
-              :focus-target="pluginPageFocus"
-              @focus-handled="pluginPageFocus = null"
-            />
-            <ToolboxView
-              v-else-if="view === 'toolbox'"
-              key="toolbox"
-              @navigate="navigate"
-              @manage-plugin="managePlugin"
-            />
-            <MarketView v-else-if="view === 'market'" key="market" />
-            <SettingsView v-else key="settings" />
+            <KeepAlive :max="4" include="MarketView,PluginsView,ToolboxView,WorkbenchView">
+              <WorkbenchView v-if="view === 'workbench'" key="workbench" @navigate="navigate" />
+              <PluginsView
+                v-else-if="view === 'plugins'"
+                key="plugins"
+                :focus-target="pluginPageFocus"
+                @focus-handled="pluginPageFocus = null"
+              />
+              <ToolboxView
+                v-else-if="view === 'toolbox'"
+                key="toolbox"
+                @navigate="navigate"
+                @manage-plugin="managePlugin"
+              />
+              <MarketView v-else-if="view === 'market'" key="market" />
+              <SettingsView v-else key="settings" />
+            </KeepAlive>
           </Transition>
         </div>
       </main>

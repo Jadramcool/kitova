@@ -1,6 +1,7 @@
 import { createApp } from "vue";
 import App from "./App.vue";
 import { api } from "./api";
+import { hostToolRoute, hostToolViewForHash } from "./lib/hostTools";
 import {
   applyResolvedTheme,
   initTheme,
@@ -16,6 +17,8 @@ import "./styles/base.css";
 // 主题 / 界面字号 / 界面密度都是前端偏好，挂载前先应用，避免首帧闪一下。
 const hash = window.location.hash;
 const isPluginHostWindow = hash.startsWith("#/plugin-host");
+const isQuickPanel = hostToolRoute(hash) === "quick";
+const hostToolView = hostToolViewForHash(hash);
 
 function pluginThemeFromHash(): ResolvedTheme | null {
   const queryStart = hash.indexOf("?");
@@ -24,7 +27,7 @@ function pluginThemeFromHash(): ResolvedTheme | null {
   return theme === "dark" || theme === "light" ? theme : null;
 }
 
-if (!isPluginHostWindow) {
+if (!isPluginHostWindow && !isQuickPanel && !hostToolView) {
   onThemeChange((dark) => {
     void api.setHostTheme(dark).catch(() => {
       // 旧宿主或纯 Web 预览下没有该命令，保持本地主题即可。

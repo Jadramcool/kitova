@@ -4,7 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import SystemToolShell from "./components/system-tools/SystemToolShell.vue";
 import { api } from "./api";
-import { formatRuntimeVersion, lineNumbers, SCRIPT_EXAMPLES } from "./lib/scriptRunner";
+import { formatRuntimeVersion, SCRIPT_EXAMPLES } from "./lib/scriptRunner";
 import type { RuntimeInfo, ScriptLanguage, ScriptRunResult } from "./types/scriptRunner";
 
 const LANGUAGES: { id: ScriptLanguage; label: string; icon: string }[] = [
@@ -66,6 +66,7 @@ let unlistenClose: (() => void) | undefined;
 let reattached = false;
 let draftTimer: number | undefined;
 let unlistenFocus: (() => void) | undefined;
+let disposed = false;
 
 const code = computed({
   get: () => drafts.value[language.value],
@@ -75,7 +76,19 @@ const code = computed({
 });
 const currentRuntime = computed(() => runtimes.value.find((item) => item.id === language.value));
 const currentMeta = computed(() => LANGUAGES.find((item) => item.id === language.value)!);
-const editorLines = computed(() => lineNumbers(code.value));
+const editorLineCount = computed(() => {
+  const text = code.value;
+  let count = 1;
+  for (let index = text.indexOf("\n"); index >= 0; index = text.indexOf("\n", index + 1)) {
+    count += 1;
+  }
+  return count;
+});
+const editorLineNumbers = computed(() => {
+  let numbers = "1";
+  for (let line = 2; line <= editorLineCount.value; line += 1) numbers += `\n${line}`;
+  return numbers;
+});
 const stdoutLines = computed(() =>
   result.value?.stdout ? result.value.stdout.split("\n").length - 1 : 0,
 );
@@ -163,8 +176,14 @@ function clearCode() {
 function startElapsedClock(offset = 0) {
   window.clearInterval(elapsedTimer);
   runStartedAt = performance.now() - offset;
-  elapsedMs.value = 0;
+  elapsedMs.value = Math.max(0, offset);
+  if (disposed) return;
   elapsedTimer = window.setInterval(() => {
+    if (disposed) {
+      window.clearInterval(elapsedTimer);
+      elapsedTimer = undefined;
+      return;
+    }
     elapsedMs.value = performance.now() - runStartedAt;
   }, 120);
 }
@@ -179,6 +198,7 @@ async function loadRuntimes() {
   runtimeLoading.value = true;
   try {
     runtimes.value = await api.scriptRuntimeStatus();
+    if (disposed) return;
     const current = runtimes.value.find((item) => item.id === language.value);
     if (!current?.available) {
       const first = runtimes.value.find((item) => item.available);
@@ -255,12 +275,18 @@ function handleShortcut(event: KeyboardEvent) {
   }
   if (event.key === "Escape") {
     event.preventDefault();
+    const target = event.target;
+    if (target instanceof HTMLSelectElement) {
+      target.blur();
+      return;
+    }
     win.close().catch(() => {});
   }
 }
 
 async function restoreRun() {
   const session = await api.scriptSession();
+  if (disposed) return;
   reattached = session.running;
   busy.value = session.running;
   if (session.running) startElapsedClock(session.elapsedMs);
@@ -274,7 +300,8 @@ async function restoreRun() {
 
 onMounted(async () => {
   window.addEventListener("keydown", handleShortcut);
-  unlistenClose = await win.onCloseRequested((event) => {
+  const stopClose = await win.onCloseRequested((event) => {
+    if (disposed) return;
     if (draftTimer === undefined) return;
     try {
       saveDrafts();
@@ -284,20 +311,39 @@ onMounted(async () => {
       saveDraftsSoon();
     }
   });
-  unlistenFinished = await listen("script-runner-finished", () => {
-    if (reattached) void restoreRun();
+  if (disposed) {
+    stopClose();
+    return;
+  }
+  unlistenClose = stopClose;
+
+  const stopFinished = await listen("script-runner-finished", () => {
+    if (!disposed && reattached) void restoreRun();
   });
+  if (disposed) {
+    stopFinished();
+    return;
+  }
+  unlistenFinished = stopFinished;
   // Register before querying so a job finishing during the initial IPC cannot be missed.
   reattached = true;
   await restoreRun();
+  if (disposed) return;
   await loadRuntimes();
-  unlistenFocus = await win.onFocusChanged(({ payload }) => {
-    if (payload) nextTick(() => editor.value?.focus());
+  if (disposed) return;
+  const stopFocus = await win.onFocusChanged(({ payload }) => {
+    if (!disposed && payload) nextTick(() => editor.value?.focus());
   });
+  if (disposed) {
+    stopFocus();
+    return;
+  }
+  unlistenFocus = stopFocus;
   nextTick(() => editor.value?.focus());
 });
 
 onBeforeUnmount(() => {
+  disposed = true;
   window.removeEventListener("keydown", handleShortcut);
   window.clearTimeout(draftTimer);
   stopElapsedClock();
@@ -394,7 +440,7 @@ onBeforeUnmount(() => {
                 language === "powershell" ? "ps1" : language === "python" ? "py" : "js"
               }}</span
             >
-            <span class="line-count">{{ editorLines.length }} 行 · {{ code.length }} 字符</span>
+            <span class="line-count">{{ editorLineCount }} 行 · {{ code.length }} 字符</span>
           </div>
           <div class="editor-actions">
             <button class="btn ghost sm" type="button" :disabled="busy" @click="restoreExample">
@@ -429,9 +475,7 @@ onBeforeUnmount(() => {
         </header>
 
         <div class="code-area">
-          <pre ref="gutter" class="line-gutter" aria-hidden="true">{{
-            editorLines.join("\n")
-          }}</pre>
+          <pre ref="gutter" class="line-gutter" aria-hidden="true">{{ editorLineNumbers }}</pre>
           <textarea
             ref="editor"
             v-model="code"

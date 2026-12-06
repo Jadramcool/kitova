@@ -35,4 +35,25 @@ describe("useRecentValues", () => {
     expect(values?.value).toEqual([]);
     scope.stop();
   });
+
+  it("advances with each sample tick even when the scalar reading is unchanged", async () => {
+    const current = shallowRef(42);
+    const sampledAt = shallowRef(1_000);
+    let values: ReturnType<typeof useRecentValues> | undefined;
+    const scope = effectScope();
+    scope.run(() => {
+      values = useRecentValues(() => current.value, {
+        sampledAt: () => sampledAt.value,
+      });
+    });
+    expect(values?.value).toEqual([42]);
+
+    sampledAt.value = 2_000;
+    await nextTick();
+    sampledAt.value = 3_000;
+    await nextTick();
+
+    expect(values?.value).toEqual([42, 42, 42]);
+    scope.stop();
+  });
 });

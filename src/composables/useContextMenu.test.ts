@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { closeContextMenu, installContextMenu, useContextMenu } from "./useContextMenu";
 
 describe("host context menu", () => {
@@ -30,5 +30,55 @@ describe("host context menu", () => {
       "粘贴",
       "全选",
     ]);
+  });
+
+  it("restores focus before undo, redo, and contentEditable cut commands", async () => {
+    installContextMenu();
+    const menu = useContextMenu();
+    const execCommand = vi.fn(() => true);
+    const originalExecCommand = Object.getOwnPropertyDescriptor(document, "execCommand");
+    Object.defineProperty(document, "execCommand", { configurable: true, value: execCommand });
+
+    const field = document.createElement("div");
+    field.contentEditable = "true";
+    field.textContent = "hello";
+    document.body.appendChild(field);
+    field.focus();
+    const range = document.createRange();
+    range.selectNodeContents(field);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+
+    field.dispatchEvent(
+      new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        clientX: 20,
+        clientY: 30,
+      }),
+    );
+
+    const outside = document.createElement("button");
+    document.body.appendChild(outside);
+    const item = (id: string) => menu.items.value.find((entry) => entry.id === id);
+
+    outside.focus();
+    item("undo")?.action?.();
+    expect(document.activeElement).toBe(field);
+    expect(execCommand).toHaveBeenLastCalledWith("undo");
+
+    outside.focus();
+    item("redo")?.action?.();
+    expect(document.activeElement).toBe(field);
+    expect(execCommand).toHaveBeenLastCalledWith("redo");
+
+    outside.focus();
+    await item("cut")?.action?.();
+    expect(document.activeElement).toBe(field);
+    expect(execCommand).toHaveBeenLastCalledWith("delete");
+
+    if (originalExecCommand) Object.defineProperty(document, "execCommand", originalExecCommand);
+    else Reflect.deleteProperty(document, "execCommand");
   });
 });

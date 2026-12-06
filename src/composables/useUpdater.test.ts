@@ -96,6 +96,39 @@ describe("useUpdater", () => {
     expect(updater.status.value.stage).toBe("available");
   });
 
+  it("重新挂载刷新状态时恢复进行中的下载轮询", async () => {
+    vi.mocked(api.updaterStatus)
+      .mockResolvedValueOnce(status({ stage: "downloading", version: "0.2.0-beta.2" }))
+      .mockResolvedValueOnce(
+        status({
+          stage: "downloaded",
+          version: "0.2.0-beta.2",
+          downloadedBytes: 50,
+          contentLength: 50,
+        }),
+      );
+    const updater = useUpdater("0.2.0-beta.1");
+
+    await updater.refreshStatus();
+    await vi.advanceTimersByTimeAsync(260);
+
+    expect(api.updaterStatus).toHaveBeenCalledTimes(2);
+    expect(updater.status.value.stage).toBe("downloaded");
+  });
+
+  it("稍后再检查会关闭轮询并重置提示状态", async () => {
+    vi.mocked(api.updaterCheck).mockResolvedValue(
+      status({ stage: "available", version: "0.2.0-beta.2" }),
+    );
+    const updater = useUpdater("0.2.0-beta.1");
+    await updater.check();
+
+    updater.deferCheck();
+
+    expect(updater.status.value.stage).toBe("idle");
+    expect(updater.status.value.version).toBeNull();
+  });
+
   it("安装后失败会呈现可操作错误", async () => {
     vi.mocked(api.updaterInstall).mockRejectedValue(new Error("安装器无响应"));
     const updater = useUpdater("0.2.0-beta.1");

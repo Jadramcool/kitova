@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
 import { listen } from "@tauri-apps/api/event";
 import ToolIcon from "./components/ToolIcon.vue";
 import { useHostEvents } from "./composables/useHostEvents";
@@ -11,10 +11,10 @@ import { EVENTS } from "./types/events";
 const { message: toast, type: toastType, show: showToast } = useToast();
 
 const sources = ref<MarketSource[]>([]);
-const entries = ref<MarketEntry[]>([]);
+const entries = shallowRef<MarketEntry[]>([]);
 const sourceResults = ref<MarketSourceStatus[]>([]);
 const sourceFilter = ref("all");
-const plugins = ref<PluginMeta[]>([]);
+const plugins = shallowRef<PluginMeta[]>([]);
 const loading = ref(false);
 const installing = ref("");
 const updatingAll = ref(false);
@@ -27,8 +27,17 @@ const editingSources = ref(false);
 let sourceSnapshot: MarketSource[] = [];
 let sourceDraftSeq = 0;
 
+const pluginById = computed(() => new Map(plugins.value.map((plugin) => [plugin.id, plugin])));
+const sourceEntryCounts = computed(() => {
+  const counts = new Map<string, number>();
+  for (const entry of entries.value) {
+    counts.set(entry.sourceId, (counts.get(entry.sourceId) ?? 0) + 1);
+  }
+  return counts;
+});
+
 function installedState(e: MarketEntry): "installed" | "update" | "none" {
-  const p = plugins.value.find((x) => x.id === e.id);
+  const p = pluginById.value.get(e.id);
   if (!p) return "none";
   return p.version === e.version ? "installed" : "update";
 }
@@ -72,7 +81,7 @@ const sourceOptions = computed(() => [
   ...sourceResults.value.map((source) => ({
     id: source.id,
     name: source.name,
-    count: entries.value.filter((entry) => entry.sourceId === source.id).length,
+    count: sourceEntryCounts.value.get(source.id) ?? 0,
     ok: source.ok,
   })),
 ]);
@@ -98,21 +107,34 @@ const updateAllLabel = computed(() => {
   return counts.value.update ? `一键更新 (${counts.value.update})` : "已是最新";
 });
 
+let installedRequest = 0;
+let marketRequest = 0;
+let disposed = false;
+
 async function refreshInstalled() {
+  const request = ++installedRequest;
   try {
-    plugins.value = await api.listPlugins();
+    const installed = await api.listPlugins();
+    if (disposed || request !== installedRequest) return;
+    plugins.value = installed;
   } catch {
     /* 忽略：授权状态由插件面板负责 */
   }
 }
 
-async function loadMarket(showSuccessToast = true) {
+async function loadMarket(showSuccessToast = true, persistSources = true) {
+  const request = ++marketRequest;
   loading.value = true;
   error.value = "";
   try {
-    const saved = await api.setConfig({ marketSources: sources.value });
-    sources.value = saved.marketSources;
-    const result = await api.marketFetch(sources.value.length ? sources.value : []);
+    if (persistSources) {
+      const saved = await api.setConfig({ marketSources: sources.value });
+      if (disposed || request !== marketRequest) return;
+      sources.value = cloneSources(saved.marketSources);
+    }
+    const requestSources = cloneSources(sources.value);
+    const result = await api.marketFetch(requestSources);
+    if (disposed || request !== marketRequest) return;
     entries.value = result.entries;
     sourceResults.value = result.sources;
     loaded.value = true;
@@ -123,6 +145,7 @@ async function loadMarket(showSuccessToast = true) {
       sourceFilter.value = "all";
     }
     await refreshInstalled();
+    if (disposed || request !== marketRequest) return;
     if (!result.sources.some((source) => source.ok)) {
       error.value = "所有市场源都加载失败，请检查源地址或网络连接。";
     }
@@ -131,11 +154,12 @@ async function loadMarket(showSuccessToast = true) {
       showToast(`市场已加载：${result.entries.length} 个插件，${sourceCount} 个源可用`);
     }
   } catch (e) {
+    if (disposed || request !== marketRequest) return;
     error.value = String(e);
     entries.value = [];
     sourceResults.value = [];
   } finally {
-    loading.value = false;
+    if (!disposed && request === marketRequest) loading.value = false;
   }
 }
 
@@ -258,10 +282,16 @@ onMounted(async () => {
   } catch {
     /* 无配置 */
   }
-  await refreshInstalled();
   track(await listen(EVENTS.PLUGINS_CHANGED, refreshInstalled));
   // 进入市场页时自动拉取一次最新清单；首次加载不弹成功提示，避免切页噪音。
-  await loadMarket(false);
+  // 配置已在上面读过，挂载刷新不应再写一次盘；安装状态也由本次加载统一刷新一次。
+  await loadMarket(false, false);
+});
+
+onBeforeUnmount(() => {
+  disposed = true;
+  marketRequest += 1;
+  installedRequest += 1;
 });
 </script>
 

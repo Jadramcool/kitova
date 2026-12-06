@@ -90,7 +90,7 @@ function onMenuKeydown(e: KeyboardEvent) {
 /** 焦点整体离开菜单就收起：Tab 走出去之后不该留一个孤儿浮层 */
 function onFocusOut(e: FocusEvent) {
   const to = e.relatedTarget as Node | null;
-  if (!to || !menu.value?.contains(to)) close();
+  if (!to || (!menu.value?.contains(to) && to !== kebab.value)) close();
 }
 
 function onDocPointerDown(e: PointerEvent) {

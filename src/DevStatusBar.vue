@@ -71,35 +71,45 @@ function area(values: number[], span: number) {
   return p ? `${p} 100,24 0,24` : "";
 }
 
-const cpuPeak = computed(() => Math.max(0, ...history.value.map((h) => h.cpu)));
-const rssPeak = computed(() => Math.max(0, ...history.value.map((h) => h.rss)));
+const cpuPeak = computed(() => {
+  if (!open.value) return 0;
+  return Math.max(0, ...history.value.map((historyItem) => historyItem.cpu));
+});
+const rssPeak = computed(() => {
+  if (!open.value) return 0;
+  return Math.max(0, ...history.value.map((historyItem) => historyItem.rss));
+});
 const cpuSpan = computed(() => cpuCeil(cpuPeak.value));
 const rssSpan = computed(() => rssCeil(rssPeak.value));
 
-const cpuLine = computed(() =>
-  points(
-    history.value.map((h) => h.cpu),
+const cpuLine = computed(() => {
+  if (!open.value) return "";
+  return points(
+    history.value.map((historyItem) => historyItem.cpu),
     cpuSpan.value,
-  ),
-);
-const cpuArea = computed(() =>
-  area(
-    history.value.map((h) => h.cpu),
+  );
+});
+const cpuArea = computed(() => {
+  if (!open.value) return "";
+  return area(
+    history.value.map((historyItem) => historyItem.cpu),
     cpuSpan.value,
-  ),
-);
-const rssLine = computed(() =>
-  points(
-    history.value.map((h) => h.rss),
+  );
+});
+const rssLine = computed(() => {
+  if (!open.value) return "";
+  return points(
+    history.value.map((historyItem) => historyItem.rss),
     rssSpan.value,
-  ),
-);
-const rssArea = computed(() =>
-  area(
-    history.value.map((h) => h.rss),
+  );
+});
+const rssArea = computed(() => {
+  if (!open.value) return "";
+  return area(
+    history.value.map((historyItem) => historyItem.rss),
     rssSpan.value,
-  ),
-);
+  );
+});
 </script>
 
 <template>

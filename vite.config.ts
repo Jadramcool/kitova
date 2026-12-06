@@ -31,5 +31,18 @@ export default defineConfig({
     minify: "esbuild",
     sourcemap: false,
     outDir: "dist",
+    rollupOptions: {
+      output: {
+        // 所有窗口共享的框架依赖单独稳定成块；页面与内建工具继续按动态 import 分块。
+        manualChunks(id) {
+          if (id.includes("/node_modules/@vue/") || id.includes("/node_modules/vue/")) {
+            return "vue-core";
+          }
+          if (id.includes("/node_modules/@tauri-apps/api/")) {
+            return "tauri-api";
+          }
+        },
+      },
+    },
   },
 });

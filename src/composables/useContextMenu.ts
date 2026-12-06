@@ -115,13 +115,19 @@ function defaultHostMenu(target: HTMLElement | null): ContextMenuItem[] {
         id: "undo",
         label: "撤销",
         shortcut: "Ctrl+Z",
-        action: () => void document.execCommand("undo"),
+        action: () => {
+          target?.focus({ preventScroll: true });
+          document.execCommand("undo");
+        },
       },
       {
         id: "redo",
         label: "重做",
         shortcut: "Ctrl+Y",
-        action: () => void document.execCommand("redo"),
+        action: () => {
+          target?.focus({ preventScroll: true });
+          document.execCommand("redo");
+        },
       },
       { kind: "separator" },
     );
@@ -135,6 +141,7 @@ function defaultHostMenu(target: HTMLElement | null): ContextMenuItem[] {
       disabled: !editable || !hasSelection,
       action: async () => {
         if (!(await writeClipboard(selectionText)) || !target) return;
+        target.focus({ preventScroll: true });
         if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
           target.setRangeText("", inputStart, inputEnd, "end");
           dispatchInput(target);

@@ -58,6 +58,7 @@ watch(selected, () => {
 
 /* Ctrl+K 全局开关（组件只挂在主窗口，不会影响 quick / dashboard） */
 function onGlobalKey(e: KeyboardEvent) {
+  if (e.isComposing) return;
   if (open.value && e.key === "Escape") {
     e.preventDefault();
     hidePanel();
@@ -71,6 +72,7 @@ function onGlobalKey(e: KeyboardEvent) {
 }
 
 function onPanelKey(e: KeyboardEvent) {
+  if (e.isComposing) return;
   if (e.key === "Escape") {
     e.preventDefault();
     hidePanel();

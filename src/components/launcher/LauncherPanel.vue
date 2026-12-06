@@ -124,7 +124,9 @@ watch(currentCount, (count) => {
 watch(selected, () => {
   void nextTick(() => {
     document
-      .querySelector(".launcher-card.selected, .launcher-tool-chip.selected")
+      .querySelector(
+        ".launcher-card.selected, .launcher-tool-chip.selected, .launcher-pinned-item.selected",
+      )
       ?.scrollIntoView({ block: "nearest" });
   });
 });
@@ -206,6 +208,7 @@ function moveSelection(direction: LauncherMoveDirection) {
 }
 
 function onKeydown(event: KeyboardEvent) {
+  if (event.isComposing) return;
   if (event.key === "Escape") {
     event.preventDefault();
     event.stopPropagation();

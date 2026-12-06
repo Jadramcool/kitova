@@ -18,11 +18,12 @@ function mountPanel(onClose: () => void = () => {}) {
   return root;
 }
 
-function pressEscape(target: HTMLElement) {
+function pressEscape(target: HTMLElement, isComposing = false) {
   const event = new KeyboardEvent("keydown", {
     key: "Escape",
     bubbles: true,
     cancelable: true,
+    isComposing,
   });
   target.dispatchEvent(event);
   return event;
@@ -126,5 +127,20 @@ describe("LauncherPanel quick input", () => {
 
     expect(closeCount).toBe(0);
     expect(input.value).toBe("");
+  });
+
+  it("does not handle Escape while an IME composition is active", () => {
+    let closeCount = 0;
+    const root = mountPanel(() => {
+      closeCount += 1;
+    });
+    const input = root.querySelector<HTMLInputElement>(".search-input");
+    expect(input).not.toBeNull();
+    if (!input) return;
+
+    const event = pressEscape(input, true);
+
+    expect(event.defaultPrevented).toBe(false);
+    expect(closeCount).toBe(0);
   });
 });

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
 import { listen } from "@tauri-apps/api/event";
 import { api } from "./api";
 import ToolIcon from "./components/ToolIcon.vue";
@@ -23,7 +23,7 @@ const { message: toast, type: toastType, show: showToast } = useToast();
 
 type ToolFilter = "all" | "action" | "widget" | "module";
 
-const entries = ref<CatalogEntry[]>([]);
+const entries = shallowRef<CatalogEntry[]>([]);
 const hiddenWindows = ref<HiddenWindow[]>([]);
 const hotkeys = ref<Record<string, string>>({});
 const { recentTools: recent, rememberTool } = useRecentTools();
@@ -97,26 +97,33 @@ function unavailableReason(entry: CatalogEntry): string {
   return "";
 }
 
+let refreshRequest = 0;
+let disposed = false;
+
 async function refresh() {
+  const request = ++refreshRequest;
   try {
-    entries.value = await api.toolboxCatalog();
+    const [catalog, config] = await Promise.all([
+      api.toolboxCatalog(),
+      api.getConfig().catch(() => null),
+    ]);
+    if (disposed || request !== refreshRequest) return;
+    entries.value = catalog;
+    hotkeys.value = config?.featureHotkeys ?? {};
   } catch (error) {
+    if (disposed || request !== refreshRequest) return;
     showToast(String(error), "err");
   } finally {
-    loading.value = false;
-  }
-  try {
-    hotkeys.value = (await api.getConfig()).featureHotkeys ?? {};
-  } catch {
-    hotkeys.value = {};
+    if (!disposed && request === refreshRequest) loading.value = false;
   }
 }
 
 async function refreshHidden() {
   try {
-    hiddenWindows.value = await api.hiddenWindows();
+    const windows = await api.hiddenWindows();
+    if (!disposed) hiddenWindows.value = windows;
   } catch {
-    hiddenWindows.value = [];
+    if (!disposed) hiddenWindows.value = [];
   }
 }
 
@@ -135,7 +142,11 @@ async function run(entry: CatalogEntry) {
   }
 }
 
-function runFirstMatch() {
+function runFirstMatch(event?: Event) {
+  if (event instanceof KeyboardEvent) {
+    if (event.isComposing) return;
+    event.preventDefault();
+  }
   if (!canRunSearch.value) return;
   const first = launchItems.value[0];
   if (first) void run(first.entry);
@@ -172,6 +183,12 @@ onMounted(async () => {
   await Promise.all([refresh(), refreshHidden()]);
   track(await listen(EVENTS.PLUGINS_CHANGED, scheduleRefresh));
   track(await listen(EVENTS.TOOLBOX_CHANGED, scheduleRefresh));
+});
+
+onBeforeUnmount(() => {
+  disposed = true;
+  refreshRequest += 1;
+  window.clearTimeout(pendingRefresh);
 });
 </script>
 
@@ -246,7 +263,7 @@ onMounted(async () => {
               type="search"
               aria-label="搜索工作台工具"
               placeholder="搜索工具、来源或用途"
-              @keydown.enter.prevent="runFirstMatch"
+              @keydown.enter="runFirstMatch"
             />
             <span class="kbd">Enter</span>
             <button

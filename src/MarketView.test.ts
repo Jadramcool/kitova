@@ -100,7 +100,8 @@ describe("MarketView", () => {
     await settle();
 
     expect(apiMocks.getConfig).toHaveBeenCalledTimes(1);
-    expect(apiMocks.setConfig).toHaveBeenCalledWith({ marketSources: sources });
+    expect(apiMocks.setConfig).not.toHaveBeenCalled();
+    expect(apiMocks.listPlugins).toHaveBeenCalledTimes(1);
     expect(apiMocks.marketFetch).toHaveBeenCalledTimes(1);
     expect(apiMocks.marketFetch).toHaveBeenCalledWith(sources);
     expect(host.textContent).toContain("示例插件");
@@ -125,10 +126,7 @@ describe("MarketView", () => {
     ];
     apiMocks.getConfig.mockResolvedValue(baseConfig);
     apiMocks.setConfig.mockResolvedValue(baseConfig);
-    apiMocks.listPlugins
-      .mockResolvedValueOnce(installed)
-      .mockResolvedValueOnce(installed)
-      .mockResolvedValue(updated);
+    apiMocks.listPlugins.mockResolvedValueOnce(installed).mockResolvedValue(updated);
     apiMocks.marketFetch.mockResolvedValue({
       entries: [
         {

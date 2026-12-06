@@ -61,7 +61,11 @@ export function useUpdater(currentVersion: string) {
     pollInFlight = true;
     try {
       status.value = await api.updaterStatus();
-      if (!shouldPoll(status.value.stage)) stopPolling();
+      if (shouldPoll(status.value.stage)) {
+        if (pollTimer === undefined) startPolling();
+      } else {
+        stopPolling();
+      }
     } catch (error) {
       stopPolling();
       status.value = {
@@ -100,6 +104,11 @@ export function useUpdater(currentVersion: string) {
         error: errorText(error),
       };
     }
+  }
+
+  function deferCheck() {
+    stopPolling();
+    status.value = blankStatus(status.value.currentVersion);
   }
 
   async function download() {
@@ -158,5 +167,6 @@ export function useUpdater(currentVersion: string) {
     cancel,
     install,
     refreshStatus,
+    deferCheck,
   };
 }

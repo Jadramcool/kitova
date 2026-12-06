@@ -70,6 +70,21 @@ describe("ToolCardActions", () => {
     expect(host.querySelector(".tc-act.kebab")?.getAttribute("aria-expanded")).toBe("true");
   });
 
+  it("已展开时再次点击 ⋯ 会收起菜单", async () => {
+    const host = mount();
+    const kebab = host.querySelector<HTMLButtonElement>(".tc-act.kebab");
+    kebab?.click();
+    await settle();
+
+    kebab?.focus();
+    await nextTick();
+    kebab?.click();
+    await settle();
+
+    expect(host.querySelector(".tc-menu")).toBeNull();
+    expect(kebab?.getAttribute("aria-expanded")).toBe("false");
+  });
+
   it("复制功能标识只发 copy-id", async () => {
     const onCopyId = vi.fn();
     const host = mount({}, { onCopyId });

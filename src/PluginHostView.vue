@@ -29,6 +29,9 @@ const frame = ref<HTMLIFrameElement | null>(null);
 const iframeSrc = shallowRef("");
 const maximized = shallowRef(false);
 const alwaysOnTop = shallowRef(false);
+const frameReady = shallowRef(false);
+const initialFlushed = shallowRef(false);
+const activeFeature = shallowRef("");
 const chrome = reactive<ChromeState>({
   title: "",
   badge: "",
@@ -56,6 +59,7 @@ const pluginEntry = params.get("entry") ?? "index.html";
 const initialAction = params.get("kt_action") ?? "";
 const initialFeature = params.get("kt_feature") ?? "";
 const initialInput = params.get("kt_input") ?? "";
+activeFeature.value = initialFeature;
 
 const validPluginId = /^[a-z0-9_-]{1,64}$/.test(pluginId);
 const currentTheme = ref<"light" | "dark">(initialTheme ?? "light");
@@ -67,7 +71,7 @@ if (initialTheme) {
 const title = computed(() => chrome.title || pluginName);
 const tabs = computed(() => chrome.tabs ?? []);
 const footerItems = computed(() => chrome.footerItems ?? []);
-const contentSrc = computed(() => {
+const initialContentSrc = (() => {
   if (!validPluginId) return "";
   const entry = pluginEntry
     .split("/")
@@ -76,28 +80,43 @@ const contentSrc = computed(() => {
   // WebView2 不会为 iframe 的 `plugin:` scheme 自动安装处理器；
   // 使用 Tauri 在 Windows 上注册的 HTTP 映射地址，避免 iframe 导航被浏览器拒绝。
   return `http://plugin.localhost/${pluginId}/${entry}?kt_theme=${currentTheme.value}`;
-});
-const pluginOrigin = computed(() => {
+})();
+const pluginOrigin = (() => {
   try {
-    return new URL(contentSrc.value).origin;
+    return initialContentSrc ? new URL(initialContentSrc).origin : "";
   } catch {
     return "";
   }
-});
+})();
 
 // iframe 是插件首屏的关键路径：首次渲染就带 URL，窗口控制状态稍后并行同步。
-iframeSrc.value = contentSrc.value;
+iframeSrc.value = initialContentSrc;
+
+interface QueuedPluginEvent {
+  type: "action" | "feature" | "input" | "theme";
+  payload?: unknown;
+}
+
+const queuedPluginEvents: QueuedPluginEvent[] = [];
 
 function sendToPlugin(type: string, payload?: unknown) {
-  if (!pluginOrigin.value) return;
+  if (!pluginOrigin) return;
   frame.value?.contentWindow?.postMessage(
     { source: "kitova-host", type, payload: payload ?? null },
-    pluginOrigin.value,
+    pluginOrigin,
   );
 }
 
+function sendOrQueue(type: QueuedPluginEvent["type"], payload?: unknown) {
+  if (!frameReady.value || !initialFlushed.value) {
+    queuedPluginEvents.push({ type, payload });
+    return;
+  }
+  sendToPlugin(type, payload);
+}
+
 const hostClose = useHostChromeClose({
-  canNotify: () => Boolean(frame.value?.contentWindow && pluginOrigin.value),
+  canNotify: () => Boolean(frame.value?.contentWindow && pluginOrigin),
   notifyBeforeClose: (id) => sendToPlugin("before-close", { id }),
   destroy: () => win.destroy(),
 });
@@ -107,26 +126,53 @@ function applyHostTheme(theme: "light" | "dark", explicit = true) {
   currentTheme.value = theme;
   document.documentElement.dataset.theme = theme;
   document.documentElement.style.colorScheme = theme;
-  sendToPlugin("theme", { theme });
+  sendOrQueue("theme", { theme });
 }
 
 function flushInitialEvents() {
+  if (initialFlushed.value) return;
+  initialFlushed.value = true;
   sendToPlugin("theme", { theme: currentTheme.value });
   if (initialFeature) sendToPlugin("feature", { id: initialFeature });
   if (initialAction) sendToPlugin("action", { id: initialAction });
   if (initialInput) sendToPlugin("input", { id: initialInput });
+  for (const event of queuedPluginEvents.splice(0)) {
+    sendToPlugin(event.type, event.payload);
+  }
 }
 
 function onFrameLoad() {
+  markFrameReady();
+}
+
+function markFrameReady() {
+  if (frameReady.value) return;
+  frameReady.value = true;
   void nextTick(flushInitialEvents);
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+function applyChromeState(value: Record<string, unknown>) {
+  const state = value as ChromeState;
+  chrome.title = typeof state.title === "string" ? state.title : "";
+  chrome.badge = typeof state.badge === "string" ? state.badge : "";
+  chrome.tabs = Array.isArray(state.tabs) ? state.tabs : [];
+  chrome.activeTab = typeof state.activeTab === "string" ? state.activeTab : "";
+  chrome.footerItems = Array.isArray(state.footerItems) ? state.footerItems : [];
+  chrome.footerStatus = typeof state.footerStatus === "string" ? state.footerStatus : "";
+  chrome.footerTone =
+    state.footerTone === "ok" || state.footerTone === "err" || state.footerTone === "muted"
+      ? state.footerTone
+      : "muted";
+}
+
 function onChromeMessage(event: MessageEvent) {
-  if (
-    !frame.value ||
-    event.source !== frame.value.contentWindow ||
-    event.origin !== pluginOrigin.value
-  ) {
+  if (!frame.value || event.source !== frame.value.contentWindow || event.origin !== pluginOrigin) {
     return;
   }
   const data = event.data as {
@@ -136,12 +182,16 @@ function onChromeMessage(event: MessageEvent) {
   } | null;
   if (!data || data.source !== "kitova-plugin") return;
 
+  if (data.type === "ready") {
+    markFrameReady();
+    return;
+  }
   if (data.type === "close-response") {
     hostClose.handleCloseResponse(data.payload);
     return;
   }
-  if (data.type === "state" && data.payload) {
-    Object.assign(chrome, data.payload);
+  if (data.type === "state" && isPlainObject(data.payload)) {
+    applyChromeState(data.payload);
     return;
   }
   if (
@@ -156,17 +206,20 @@ function onChromeMessage(event: MessageEvent) {
 
 function onHostAction(event: Event) {
   const detail = (event as CustomEvent<{ id?: string }>).detail;
-  if (detail?.id) sendToPlugin("action", { id: detail.id });
+  if (detail?.id) sendOrQueue("action", { id: detail.id });
 }
 
 function onHostFeature(event: Event) {
   const detail = (event as CustomEvent<{ id?: string }>).detail;
-  if (detail?.id) sendToPlugin("feature", { id: detail.id });
+  if (detail?.id) {
+    activeFeature.value = detail.id;
+    sendOrQueue("feature", { id: detail.id });
+  }
 }
 
 function onHostInput(event: Event) {
   const detail = (event as CustomEvent<{ id?: string }>).detail;
-  if (detail?.id) sendToPlugin("input", { id: detail.id });
+  if (detail?.id) sendOrQueue("input", { id: detail.id });
 }
 
 function onHostTheme(event: Event) {
@@ -175,7 +228,9 @@ function onHostTheme(event: Event) {
 }
 
 async function syncWindowState() {
+  if (disposed) return;
   const [maxResult, topResult] = await Promise.allSettled([win.isMaximized(), win.isAlwaysOnTop()]);
+  if (disposed) return;
   if (maxResult.status === "fulfilled") maximized.value = maxResult.value;
   if (topResult.status === "fulfilled") alwaysOnTop.value = topResult.value;
 }
@@ -188,13 +243,20 @@ function toggleMaximize() {
   win.toggleMaximize().catch(() => {});
 }
 
+let alwaysOnTopInFlight = false;
+
 async function toggleAlwaysOnTop() {
+  if (alwaysOnTopInFlight) return;
+  alwaysOnTopInFlight = true;
   const next = !alwaysOnTop.value;
   try {
     await win.setAlwaysOnTop(next);
+    if (disposed) return;
     alwaysOnTop.value = next;
   } catch {
     /* 窗口能力不可用时保持当前状态 */
+  } finally {
+    alwaysOnTopInFlight = false;
   }
 }
 
@@ -211,6 +273,16 @@ let unlistenResized: (() => void) | undefined;
 let unlistenTheme: (() => void) | undefined;
 let unlistenClose: (() => void) | undefined;
 let disposed = false;
+let resizeTimer: number | undefined;
+
+function scheduleWindowStateSync() {
+  if (disposed) return;
+  window.clearTimeout(resizeTimer);
+  resizeTimer = window.setTimeout(() => {
+    resizeTimer = undefined;
+    void syncWindowState();
+  }, 80);
+}
 
 onMounted(() => {
   window.addEventListener("message", onChromeMessage);
@@ -243,7 +315,7 @@ onMounted(() => {
       /* 原生主题事件不可用不影响内容加载 */
     });
   void win
-    .onResized(() => void syncWindowState())
+    .onResized(scheduleWindowStateSync)
     .then((unlisten) => {
       if (disposed) unlisten();
       else unlistenResized = unlisten;
@@ -275,6 +347,7 @@ onBeforeUnmount(() => {
   unlistenResized?.();
   unlistenTheme?.();
   unlistenClose?.();
+  window.clearTimeout(resizeTimer);
   hostClose.dispose();
 });
 </script>
@@ -283,7 +356,7 @@ onBeforeUnmount(() => {
   <div class="plugin-host">
     <header class="host-titlebar" data-tauri-drag-region>
       <span class="host-ico" data-tauri-drag-region aria-hidden="true">
-        <ToolIcon :plugin-id="pluginId" :feature-id="initialFeature" :name="pluginName" />
+        <ToolIcon :plugin-id="pluginId" :feature-id="activeFeature" :name="pluginName" />
       </span>
       <div class="host-identity" data-tauri-drag-region>
         <strong>{{ title }}</strong>
@@ -378,8 +451,12 @@ onBeforeUnmount(() => {
     <footer class="host-footer" :class="chrome.footerTone || 'muted'">
       <span class="host-footer-status">{{ chrome.footerStatus || "就绪" }}</span>
       <span class="host-footer-spacer" />
-      <span v-for="(item, index) in footerItems" :key="index" class="host-footer-item">
-        <template v-for="key in item.keys || []" :key="key">
+      <span
+        v-for="(item, idx) in footerItems"
+        :key="`${idx}-${item.label}`"
+        class="host-footer-item"
+      >
+        <template v-for="key in item.keys || []" :key="`${idx}-${key}`">
           <kbd>{{ key }}</kbd>
         </template>
         <span>{{ item.label }}</span>

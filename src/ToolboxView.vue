@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { listen } from "@tauri-apps/api/event";
 import { useHostEvents } from "./composables/useHostEvents";
 import { useRecentTools } from "./composables/useRecentTools";
@@ -32,13 +32,12 @@ const emit = defineEmits<{
   "manage-plugin": [target: PluginPageTarget];
 }>();
 
-const entries = ref<CatalogEntry[]>([]);
+const entries = shallowRef<CatalogEntry[]>([]);
 const busy = ref("");
 const keyword = ref("");
 const cat = ref("all");
 const loading = ref(true);
 const reflowRoot = ref<HTMLElement | null>(null);
-useListReflow(reflowRoot);
 const COLLAPSED_GROUPS_STORAGE_KEY = "kitova.toolbox.collapsedGroups";
 
 function readCollapsedGroups() {
@@ -216,21 +215,35 @@ const CATS = computed(() => [
 /** 按来源分组：系统插件（宿主自带）排最前，其余按注册表顺序 */
 const groups = computed(() => groupByOrigin(filtered.value));
 
+const reflowKeys = computed(() =>
+  groups.value.flatMap((group) => [
+    `group:${group.origin}`,
+    ...(isGroupCollapsed(group.origin) ? [] : group.items.map((entry) => entry.key)),
+  ]),
+);
+useListReflow(reflowRoot, reflowKeys);
+
 const searchEmpty = computed(() => !!keyword.value.trim() && filtered.value.length === 0);
 
+let refreshRequest = 0;
+let disposed = false;
+
 async function refresh() {
+  const request = ++refreshRequest;
   try {
-    entries.value = await api.toolboxCatalog();
     // 快捷键是辅助信息：读不到就不显示角标，不该连带把目录也判成失败
-    try {
-      hotkeys.value = (await api.getConfig()).featureHotkeys ?? {};
-    } catch {
-      hotkeys.value = {};
-    }
+    const [catalog, config] = await Promise.all([
+      api.toolboxCatalog(),
+      api.getConfig().catch(() => null),
+    ]);
+    if (disposed || request !== refreshRequest) return;
+    entries.value = catalog;
+    hotkeys.value = config?.featureHotkeys ?? {};
   } catch (e) {
+    if (disposed || request !== refreshRequest) return;
     showToast(String(e), "err");
   } finally {
-    loading.value = false;
+    if (!disposed && request === refreshRequest) loading.value = false;
   }
 }
 
@@ -242,9 +255,10 @@ async function refresh() {
  */
 async function refreshHidden() {
   try {
-    hiddenWindows.value = await api.hiddenWindows();
+    const windows = await api.hiddenWindows();
+    if (!disposed) hiddenWindows.value = windows;
   } catch {
-    hiddenWindows.value = [];
+    if (!disposed) hiddenWindows.value = [];
   }
 }
 
@@ -324,6 +338,12 @@ onMounted(async () => {
   track(await listen(EVENTS.PLUGINS_CHANGED, () => scheduleSync()));
   // 在本页之外（插件页）改了开关时同步
   track(await listen(EVENTS.TOOLBOX_CHANGED, () => scheduleSync()));
+});
+
+onBeforeUnmount(() => {
+  disposed = true;
+  refreshRequest += 1;
+  window.clearTimeout(pending);
 });
 </script>
 <template>
