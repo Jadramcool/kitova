@@ -130,6 +130,53 @@ describe("LauncherPanel 实时插件结果", () => {
     expect(activated).toEqual([result]);
   });
 
+  it("最多展示 5 条插件结果，并固定排在最下方", async () => {
+    const manyResults: LauncherResult[] = Array.from({ length: 6 }, (_, index) => ({
+      ...result,
+      key: `weather:${index}`,
+      title: `天气 ${index + 1}`,
+    }));
+    const root = mountPanel(undefined, { items: [appItem], results: manyResults });
+    await typeQuery(root, "计算器");
+
+    const rows = root.querySelectorAll(".launcher-result-row");
+    expect(rows).toHaveLength(5);
+    expect(root.textContent).toContain("天气 5");
+    expect(root.textContent).not.toContain("天气 6");
+
+    const blocks = Array.from(
+      root.querySelectorAll(".launcher-section, .launcher-results-section"),
+    );
+    expect(blocks[blocks.length - 1]?.classList.contains("launcher-results-section")).toBe(true);
+  });
+
+  it("应用/工具结果优先选择，方向键下移后才进入插件结果", async () => {
+    const activated: LauncherResult[] = [];
+    const root = mountPanel(undefined, {
+      items: [appItem],
+      results: [result],
+      onActivateResult: (value: LauncherResult) => activated.push(value),
+    });
+    await typeQuery(root, "计算器");
+
+    const input = root.querySelector<HTMLInputElement>(".search-input");
+    expect(input).not.toBeNull();
+    if (!input) return;
+    const row = root.querySelector<HTMLButtonElement>(".launcher-result-row");
+    expect(row?.classList.contains("selected")).toBe(false);
+
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }),
+    );
+    await nextTick();
+    expect(row?.classList.contains("selected")).toBe(true);
+
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
+    expect(activated).toEqual([result]);
+  });
+
   it("查询中禁用旧结果，并展示 provider 与传输错误", async () => {
     const activated: LauncherResult[] = [];
     const root = mountPanel(undefined, {

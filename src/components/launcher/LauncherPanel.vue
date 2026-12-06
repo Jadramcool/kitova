@@ -97,49 +97,48 @@ const searchResults = computed(() =>
     : rankLauncherItems(props.items, query.value).slice(0, 12),
 );
 const browse = computed(() => browseLauncherItems(props.items));
+const MAX_VISIBLE_PLUGIN_RESULTS = 5;
 const visibleResults = computed(() =>
-  quickInput.value || !query.value.trim() ? [] : props.results,
+  quickInput.value || !query.value.trim() ? [] : props.results.slice(0, MAX_VISIBLE_PLUGIN_RESULTS),
 );
 const coreItems = computed(() => (browsing.value ? browse.value.flat : searchResults.value));
 type LauncherSelection =
   { kind: "result"; result: LauncherResult } | { kind: "item"; item: LauncherItem };
 const currentSelections = computed<LauncherSelection[]>(() => [
-  ...visibleResults.value.map((result): LauncherSelection => ({ kind: "result", result })),
   ...coreItems.value.map((item): LauncherSelection => ({ kind: "item", item })),
+  ...visibleResults.value.map((result): LauncherSelection => ({ kind: "result", result })),
 ]);
-const preferredSelection = computed(() =>
-  coreItems.value.length ? visibleResults.value.length : 0,
-);
+const resultSelectionIndex = computed(() => selected.value - coreItems.value.length);
 const currentCount = computed(() => currentSelections.value.length);
 const navigationSections = computed<LauncherNavigationSection[]>(() => {
   const sections: LauncherNavigationSection[] = [];
-  if (visibleResults.value.length) {
-    sections.push({ start: 0, count: visibleResults.value.length, columns: 1 });
-  }
-  if (!browsing.value) {
-    if (searchResults.value.length) {
+  if (browsing.value) {
+    if (browse.value.apps.length) {
+      sections.push({ start: 0, count: browse.value.apps.length, columns: 6 });
+    }
+    if (browse.value.tools.length) {
       sections.push({
-        start: visibleResults.value.length,
-        count: searchResults.value.length,
+        start: browse.value.apps.length,
+        count: browse.value.tools.length,
+        columns: 4,
+      });
+    }
+    if (browse.value.pinned.length) {
+      sections.push({
+        start: browse.value.apps.length + browse.value.tools.length,
+        count: browse.value.pinned.length,
         columns: 6,
       });
     }
-    return sections;
+  } else if (searchResults.value.length) {
+    sections.push({ start: 0, count: searchResults.value.length, columns: 6 });
   }
 
-  const appStart = visibleResults.value.length;
-  const toolStart = browse.value.apps.length;
-  if (browse.value.apps.length) {
-    sections.push({ start: appStart, count: browse.value.apps.length, columns: 6 });
-  }
-  if (browse.value.tools.length) {
-    sections.push({ start: appStart + toolStart, count: browse.value.tools.length, columns: 4 });
-  }
-  if (browse.value.pinned.length) {
+  if (visibleResults.value.length) {
     sections.push({
-      start: appStart + toolStart + browse.value.tools.length,
-      count: browse.value.pinned.length,
-      columns: 6,
+      start: coreItems.value.length,
+      count: visibleResults.value.length,
+      columns: 1,
     });
   }
   return sections;
@@ -163,8 +162,8 @@ const countLabel = computed(() =>
   quickInput.value
     ? `${searchResults.value.length} 个可用工具`
     : browsing.value
-      ? `${browse.value.apps.length} 个应用 · ${browse.value.tools.length} 个工具 · ${visibleResults.value.length} 个插件结果 · ${browse.value.pinned.length} 个固定`
-      : `${visibleResults.value.length} 个插件结果 · ${searchResults.value.length} 个应用/工具结果`,
+      ? `${browse.value.apps.length} 个应用 · ${browse.value.tools.length} 个工具 · ${browse.value.pinned.length} 个固定 · ${visibleResults.value.length} 个插件结果`
+      : `${searchResults.value.length} 个应用/工具结果 · ${visibleResults.value.length} 个插件结果`,
 );
 
 watch(query, (value) => {
@@ -174,7 +173,7 @@ watch(query, (value) => {
 watch(
   [query, () => visibleResults.value.length, () => coreItems.value.length],
   () => {
-    selected.value = preferredSelection.value;
+    selected.value = 0;
   },
   { immediate: true },
 );
@@ -219,7 +218,7 @@ function activateSelected() {
 function clearQuickInput() {
   quickInput.value = null;
   quickInputError.value = "";
-  selected.value = preferredSelection.value;
+  selected.value = 0;
   void nextTick(() => inputEl.value?.focus());
 }
 
@@ -229,7 +228,7 @@ function clearInput() {
     return;
   }
   query.value = "";
-  selected.value = preferredSelection.value;
+  selected.value = 0;
   void nextTick(() => inputEl.value?.focus());
 }
 
@@ -346,7 +345,7 @@ function onKeydown(event: KeyboardEvent) {
 
 function reset() {
   query.value = "";
-  selected.value = preferredSelection.value;
+  selected.value = 0;
   quickInput.value = null;
   quickInputError.value = "";
   void nextTick(() => inputEl.value?.focus());
@@ -441,19 +440,6 @@ defineExpose({ reset });
       </template>
 
       <template v-else>
-        <LauncherResultsSection
-          v-if="showPluginResults"
-          :results="visibleResults"
-          :errors="resultErrors"
-          :selected-index="selected"
-          :loading="resultLoading"
-          :stale="resultStale"
-          :running-key="resultRunningKey"
-          :query="query"
-          :transport-error="resultError"
-          @activate="activateResult"
-        />
-
         <template v-if="browsing">
           <section v-if="browse.apps.length" class="launcher-section">
             <div class="section-head">
@@ -465,7 +451,7 @@ defineExpose({ reset });
                 v-for="(item, index) in browse.apps"
                 :key="item.key"
                 :item="item"
-                :selected="visibleResults.length + index === selected"
+                :selected="index === selected"
                 :running="runningKey === item.key"
                 @contextmenu.prevent.stop="openItemContextMenu(item, $event)"
                 @activate="activate"
@@ -484,7 +470,7 @@ defineExpose({ reset });
                 :key="item.key"
                 class="launcher-tool-chip"
                 :item="item"
-                :selected="visibleResults.length + browse.apps.length + index === selected"
+                :selected="browse.apps.length + index === selected"
                 :running="runningKey === item.key"
                 @contextmenu.prevent.stop="openItemContextMenu(item, $event)"
                 @activate="activate"
@@ -508,10 +494,7 @@ defineExpose({ reset });
                 :key="item.key"
                 class="launcher-pinned-item"
                 :item="item"
-                :selected="
-                  visibleResults.length + browse.apps.length + browse.tools.length + index ===
-                  selected
-                "
+                :selected="browse.apps.length + browse.tools.length + index === selected"
                 :running="runningKey === item.key"
                 @contextmenu.prevent.stop="openItemContextMenu(item, $event)"
                 @activate="activate"
@@ -536,13 +519,26 @@ defineExpose({ reset });
               v-for="(item, index) in searchResults"
               :key="item.key"
               :item="item"
-              :selected="visibleResults.length + index === selected"
+              :selected="index === selected"
               :running="runningKey === item.key"
               @contextmenu.prevent.stop="openItemContextMenu(item, $event)"
               @activate="activate"
             />
           </div>
         </section>
+
+        <LauncherResultsSection
+          v-if="showPluginResults"
+          :results="visibleResults"
+          :errors="resultErrors"
+          :selected-index="resultSelectionIndex"
+          :loading="resultLoading"
+          :stale="resultStale"
+          :running-key="resultRunningKey"
+          :query="query"
+          :transport-error="resultError"
+          @activate="activateResult"
+        />
       </template>
 
       <div
@@ -786,6 +782,7 @@ defineExpose({ reset });
 }
 
 .launcher-results-section {
+  margin-top: var(--kt-space-3);
   margin-bottom: var(--kt-space-3);
 }
 
