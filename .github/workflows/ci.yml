@@ -59,6 +59,7 @@ jobs:
             plugin-sdk/market/packages/api-workbench-src/native/api-sidecar -> target
             plugin-sdk/market/packages/file-toolkit-src/native/file-sidecar -> target
             plugin-sdk/market/packages/flutter-packager-src/native/flutter-sidecar -> target
+            plugin-sdk/market/packages/local-search-src/native/local-search-sidecar -> target
             plugin-sdk/market/packages/network-toolbox-src/native/network-sidecar -> target
             plugin-sdk/market/packages/qrcode-src/native/qr-core -> target
             plugin-sdk/market/packages/qrcode-src/native/qr-sidecar -> target
@@ -85,6 +86,7 @@ jobs:
             "plugin-sdk/market/packages/api-workbench-src/native/api-sidecar/Cargo.toml",
             "plugin-sdk/market/packages/file-toolkit-src/native/file-sidecar/Cargo.toml",
             "plugin-sdk/market/packages/flutter-packager-src/native/flutter-sidecar/Cargo.toml",
+            "plugin-sdk/market/packages/local-search-src/native/local-search-sidecar/Cargo.toml",
             "plugin-sdk/market/packages/network-toolbox-src/native/network-sidecar/Cargo.toml",
             "plugin-sdk/market/packages/qrcode-src/native/qr-core/Cargo.toml",
             "plugin-sdk/market/packages/qrcode-src/native/qr-sidecar/Cargo.toml",
