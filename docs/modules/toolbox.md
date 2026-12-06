@@ -54,6 +54,10 @@
 - 功能启用状态和快捷键由 `toolbox/prefs.rs` 持久化；执行分派在 `toolbox/run.rs`。
 - 通过功能启动插件时，能力桥会同时校验该 Feature 的 `permissions`；从插件页直接打开完整插件则使用插件级权限。
 
+## 插件结果不是工具箱功能
+
+全局快捷面板会把非空输入实时查询给运行中的插件 provider，并按来源展示结果；它们没有 `featureId`，不能放进工具箱或当作固定应用。主窗口 `Ctrl+K` 仍用于查找 Kitova 工具。插件如何注册 provider 见[实时结果接入指南](../PLUGIN_LAUNCHER_RESULTS.md)。
+
 ## 宿主功能（8 个）
 
 | key                 | 类型   | 说明                              |

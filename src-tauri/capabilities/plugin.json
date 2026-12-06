@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "plugin-base",
-  "description": "插件窗口能力：核心 IPC + 窗口自控（拖拽/置顶/最小化/最大化/关闭）+ **仅能力桥这 7 个自定义命令**。其余自定义命令（grant_plugin / revoke_plugin / market_install / set_config / run_feature / quick_input_stage 等）插件窗口一律调不到——ACL 默认拒绝。这 7 个命令内部还会按插件 manifest 声明做二次校验（PluginContext::require）。清单见 commands.txt，一致性由 src/acl.rs 的测试保证",
+  "description": "插件窗口能力：核心 IPC + 窗口自控（拖拽/置顶/最小化/最大化/关闭）+ **仅能力桥这 12 个自定义命令**。其余自定义命令（grant_plugin / revoke_plugin / market_install / set_config / run_feature / quick_input_stage / launcher_query / launcher_activate_result 等）插件窗口一律调不到——ACL 默认拒绝。这 12 个命令内部还会按插件 manifest 声明做二次校验（PluginContext::require）。清单见 commands.txt，一致性由 src/acl.rs 的测试保证",
   "windows": ["plugin-*"],
   "permissions": [
     "core:default",
@@ -18,6 +18,11 @@
     "allow-clipboard-read",
     "allow-clipboard-write",
     "allow-quick-input-take",
+    "allow-launcher-register-provider",
+    "allow-launcher-unregister-provider",
+    "allow-launcher-page-ready",
+    "allow-launcher-query-response",
+    "allow-launcher-query-error",
     "allow-notify",
     "allow-native-call"
   ]

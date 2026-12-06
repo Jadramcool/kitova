@@ -33,6 +33,9 @@ pub enum Permission {
     /// 读取用户从快捷面板显式粘贴、并交给当前功能的一次性输入
     #[serde(rename = "quick-input:read")]
     QuickInputRead,
+    /// 向快捷面板提供当前插件页面的实时搜索结果
+    #[serde(rename = "launcher:provide")]
+    LauncherProvide,
 
     // ---------- 尚未实现（不在 ALL 中，不可用于新清单） ----------
     //
@@ -64,7 +67,7 @@ impl Permission {
     ///
     /// 只收录宿主真正会强制执行的能力 —— 一个权限如果没人 `require` 它，
     /// 就不该出现在这里，否则会变成「用户以为授权了、实际什么也没发生」的幽灵权限。
-    pub const ALL: [Permission; 7] = [
+    pub const ALL: [Permission; 8] = [
         Permission::Storage,
         Permission::ClipboardRead,
         Permission::ClipboardWrite,
@@ -72,6 +75,7 @@ impl Permission {
         Permission::Hotkey,
         Permission::Native,
         Permission::QuickInputRead,
+        Permission::LauncherProvide,
     ];
 
     /// 规范名 —— 写入清单与授权记录的唯一形式
@@ -85,6 +89,7 @@ impl Permission {
             Permission::Hotkey => "hotkey",
             Permission::Native => "native",
             Permission::QuickInputRead => "quick-input:read",
+            Permission::LauncherProvide => "launcher:provide",
             Permission::Process => "process",
             Permission::Window => "window",
         }
@@ -303,6 +308,16 @@ mod tests {
 
     /// 未实现的权限不得出现在 ALL 里 —— 否则会变成「用户以为授权了、实际没人校验」的幽灵权限
     #[test]
+    fn launcher_provider_permission_replaces_publish() {
+        assert_eq!(Permission::LauncherProvide.as_str(), "launcher:provide");
+        assert_eq!(
+            Permission::parse("launcher:provide"),
+            Some(Permission::LauncherProvide)
+        );
+        assert_eq!(Permission::parse("launcher:publish"), None);
+    }
+
+    #[test]
     fn all_excludes_unimplemented_permissions() {
         for p in [
             Permission::Window,
@@ -315,7 +330,7 @@ mod tests {
                 p.as_str()
             );
         }
-        assert_eq!(Permission::ALL.len(), 7);
+        assert_eq!(Permission::ALL.len(), 8);
         // 每个可用权限的名字必须唯一，避免抄错
         let mut names: Vec<&str> = Permission::ALL.iter().map(|p| p.as_str()).collect();
         names.sort_unstable();

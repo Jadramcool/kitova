@@ -22,4 +22,5 @@
 | 文件工具箱         | [file-toolkit.md](file-toolkit.md)           | 独立市场插件、重命名/哈希/重复文件、原生 sidecar     |
 | 网络工具箱         | [network-toolbox.md](network-toolbox.md)     | 独立市场插件、一键断网、上行限速与网络诊断           |
 | API 工作台         | [api-workbench.md](api-workbench.md)         | 独立市场插件、HTTP 请求、环境变量、历史与 cURL       |
+| 本地搜索           | [local-search.md](local-search.md)           | Everything 文件名搜索、打开 / 定位与快捷面板实时结果 |
 | Flutter 调试工作台 | [flutter-packager.md](flutter-packager.md)   | 项目、设备、DAP 会话、热重载、调试、构建、测试与打包 |

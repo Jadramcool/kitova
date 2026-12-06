@@ -28,6 +28,35 @@ export interface LauncherAppsResponse {
   warning: string | null;
 }
 
+/**
+ * 插件 provider 为一次实时查询返回的一条结果。
+ *
+ * 结果不是 Windows 应用，也不是工具箱里的 Kitova 功能：不参与固定、最近使用
+ * 或 quick input 匹配。`providerName` 用于区分同一插件内的多个 provider。
+ */
+export interface LauncherResult {
+  key: string;
+  pluginId: string;
+  pluginName: string;
+  providerName?: string | null;
+  title: string;
+  subtitle?: string | null;
+}
+
+/** 某个插件 provider 在本次实时查询中返回的错误。 */
+export interface LauncherQueryError {
+  pluginId: string;
+  pluginName: string;
+  providerName?: string | null;
+  message: string;
+}
+
+/** `launcher_query` 的返回契约。 */
+export interface LauncherQueryResponse {
+  results: LauncherResult[];
+  errors: LauncherQueryError[];
+}
+
 interface LauncherItemBase {
   key: string;
   name: string;

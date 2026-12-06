@@ -29,6 +29,11 @@
 
 ## [Unreleased]
 
+### 新增
+
+- 快捷面板支持已安装、已授权插件由宿主按需启动隐藏 provider 并注册实时结果。输入 query 会转发给插件，结果按来源展示；选择后只把插件内结果 ID 交回发布结果的插件页面。
+- 本地搜索 0.5.0 通过 `launcherProvider` 提供后台实时结果，无需先打开本地搜索窗口。新增权限 `launcher:provide`，升级后需重新授权；接入见[开发指南](docs/PLUGIN_LAUNCHER_RESULTS.md)。
+
 ### 变更
 
 - **Kitova 0.1.0 干净基线**

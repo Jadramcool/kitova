@@ -45,6 +45,20 @@
       "default": "index.html",
       "description": "入口 HTML 文件（相对插件目录）"
     },
+    "launcherProvider": {
+      "type": "object",
+      "description": "后台快捷面板 provider 页面（可选）。仅在插件 permissions 包含 launcher:provide，且插件已授权、启用、非加载失败时，宿主才会创建隐藏 provider 窗口",
+      "additionalProperties": false,
+      "required": ["entry"],
+      "properties": {
+        "entry": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048,
+          "description": "provider 页面入口，必须是插件目录内的相对路径；完整插件窗口打开时宿主会把同一窗口导航回正常 entry"
+        }
+      }
+    },
     "hotkey": {
       "type": "string",
       "description": "全局热键（可选），格式如 ctrl+alt+shift+h，按下即打开插件窗口",
@@ -81,13 +95,14 @@
           "hotkey",
           "native",
           "quick-input:read",
-          "window"
+          "launcher:provide"
         ]
       },
       "description": "声明的权限集合（缺省 = [storage]）。安装后需用户在面板中授权；清单变更后需重新授权。注意：没在这里声明的权限，即使已授权也调不通",
       "x-enumDescriptions": {
         "clipboard": "【旧名，建议改用细粒度】等价于 clipboard:read + clipboard:write，宿主会自动展开",
-        "quick-input:read": "读取用户在快捷面板显式粘贴、并交给当前功能的一次性输入；需要在 feature.quickInput 中声明兼容类型"
+        "quick-input:read": "读取用户在快捷面板显式粘贴、并交给当前功能的一次性输入；需要在 feature.quickInput 中声明兼容类型",
+        "launcher:provide": "注册插件生命周期内的实时结果 provider；声明 launcherProvider 时完整窗口未打开也可由宿主启动隐藏 provider 页。空 query 返回空数组，结果最多 50 条，激活时只回传当前查询生成的 opaque id"
       }
     },
     "features": {

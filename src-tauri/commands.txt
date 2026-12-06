@@ -30,6 +30,11 @@ storage_save
 clipboard_read
 clipboard_write
 quick_input_take
+launcher_register_provider
+launcher_unregister_provider
+launcher_page_ready
+launcher_query_response
+launcher_query_error
 notify
 native_call
 
@@ -71,6 +76,10 @@ restore_hidden_window
 # ---------- 启动器 ----------
 # 应用索引、Shell 启动和固定状态只供宿主窗口使用
 launcher_apps
+# 实时 provider 查询只允许快捷面板发起；插件侧只提交注册/响应/错误
+launcher_query
+launcher_activate_result
+launcher_clear
 launcher_launch_app
 launcher_pick_app
 launcher_add_app

@@ -5,15 +5,17 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "./api";
 import LauncherPanel from "./components/launcher/LauncherPanel.vue";
 import { useLauncher } from "./composables/useLauncher";
+import { useLauncherResults } from "./composables/useLauncherResults";
 import { useHostEvents } from "./composables/useHostEvents";
 import { useToast } from "./composables/useToast";
 import type { PendingQuickInput } from "./lib/quickInput";
-import type { LauncherItem } from "./types/launcher";
+import type { LauncherItem, LauncherResult } from "./types/launcher";
 import { EVENTS } from "./types/events";
 
 const win = getCurrentWindow();
 const { message: toast, type: toastType, show: showToast } = useToast();
 const launcher = useLauncher();
+const launcherResults = useLauncherResults();
 const panel = useTemplateRef<InstanceType<typeof LauncherPanel>>("panel");
 const track = useHostEvents();
 
@@ -24,12 +26,12 @@ async function preparePanel(forceApps = false) {
   if (preparing) return;
   preparing = true;
   try {
+    panel.value?.reset();
     if (launcher.items.value.length === 0) {
       await launcher.refresh(forceApps);
       await nextTick();
       panel.value?.reset();
     } else {
-      panel.value?.reset();
       void launcher.refresh(forceApps);
     }
   } finally {
@@ -38,13 +40,35 @@ async function preparePanel(forceApps = false) {
 }
 
 async function hidePanel() {
-  await win.hide();
+  try {
+    await launcherResults.clear();
+  } finally {
+    await win.hide();
+  }
+}
+
+function onQueryChange(value: string) {
+  launcherResults.query(value);
 }
 
 async function activate(item: LauncherItem, quickInput: PendingQuickInput | null = null) {
+  if (launcherResults.activatingKey.value) {
+    showToast("正在交给插件处理，请稍候", "err");
+    return;
+  }
   const result = await launcher.launch(item, quickInput);
   showToast(result.message, result.ok ? "ok" : "err");
   if (result.ok) await hidePanel();
+}
+
+async function activateResult(result: LauncherResult) {
+  if (launcher.runningKey.value) {
+    showToast("正在打开其他条目，请稍候", "err");
+    return;
+  }
+  const action = await launcherResults.activate(result);
+  showToast(action.message, action.ok ? "ok" : "err");
+  if (action.ok) await hidePanel();
 }
 
 async function togglePin(item: LauncherItem) {
@@ -99,6 +123,7 @@ onBeforeUnmount(() => {
   window.removeEventListener("keydown", onWindowKey);
   window.removeEventListener("blur", onBlur);
   unlistenFocus?.();
+  void launcherResults.clear();
 });
 </script>
 
@@ -106,15 +131,23 @@ onBeforeUnmount(() => {
   <LauncherPanel
     ref="panel"
     :items="launcher.items.value"
+    :results="launcherResults.results.value"
     :loading="launcher.loading.value"
     :scanning="launcher.scanning.value"
     :running-key="launcher.runningKey.value"
+    :result-loading="launcherResults.loading.value"
+    :result-stale="launcherResults.stale.value"
+    :result-running-key="launcherResults.activatingKey.value"
     :warning="launcher.warning.value"
     :error="launcher.error.value"
+    :result-error="launcherResults.error.value"
+    :result-errors="launcherResults.errors.value"
     @activate="activate"
+    @activate-result="activateResult"
     @close="hidePanel"
     @open-main="openMainPage"
     @pin="togglePin"
+    @query-change="onQueryChange"
     @refresh="refreshApps"
   />
   <div v-if="toast" class="launcher-toast" :class="toastType" role="status">{{ toast }}</div>

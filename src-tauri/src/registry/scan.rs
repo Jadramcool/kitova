@@ -149,6 +149,22 @@ pub fn scan_plugins_disk<R: Runtime>(app: &AppHandle<R>) -> Result<Vec<PluginMet
     scan_roots(&plugin_roots(app))
 }
 
+fn is_installed_plugin_backup(dir_name: &str, plugin_id: &str) -> bool {
+    if dir_name == plugin_id {
+        return false;
+    }
+    let Some(suffix) = dir_name
+        .strip_prefix(plugin_id)
+        .and_then(|value| value.strip_prefix('-'))
+    else {
+        return false;
+    };
+    suffix.starts_with("backup-")
+        || suffix.contains("-backup-")
+        || suffix.starts_with("bak-")
+        || suffix.contains("-bak-")
+}
+
 /// 扫描一组插件根目录。
 ///
 /// 与 [`scan_plugins_disk`] 拆开，是为了让「物化 → 扫描 → 身份校验」这条链路
@@ -206,6 +222,13 @@ pub fn scan_roots(roots: &[PluginRoot]) -> Result<Vec<PluginMeta>, String> {
                 }
             };
 
+            // 插件升级可能把旧版本保留为 `<id>-<version>-backup-*`。备份仍在
+            // plugins 根目录下，但不是可安装插件，不能进入失败列表。
+            if kind == RootKind::Installed && is_installed_plugin_backup(&dir_name, &manifest.id) {
+                eprintln!("[Kitova] 跳过已安装插件备份目录：{}", dir.display());
+                continue;
+            }
+
             // 已安装 / 系统目录要求「目录名 == 清单 id」，防止装错位；
             // 开发目录放宽，因为仓库里的目录名通常是给人和 git 看的
             if kind != RootKind::Dev && manifest.id != dir_name {
@@ -234,6 +257,14 @@ pub fn scan_roots(roots: &[PluginRoot]) -> Result<Vec<PluginMeta>, String> {
                 continue;
             }
 
+            if let Some(provider) = manifest.launcher_provider.as_ref() {
+                if let Err(reason) = provider.validate() {
+                    eprintln!("[Kitova] {reason}（{}）", manifest_path.display());
+                    metas.push(draft_entry(&dir, &dir_name, &reason, kind));
+                    continue;
+                }
+            }
+
             let permissions = sanitize_permissions(&manifest.permissions);
             let is_system = kind == RootKind::System;
             let mut features = sanitize_features(&manifest.features, &permissions, is_system);
@@ -250,6 +281,7 @@ pub fn scan_roots(roots: &[PluginRoot]) -> Result<Vec<PluginMeta>, String> {
                 api_version: manifest.api_version,
                 min_host_version: manifest.min_host_version,
                 entry: manifest.entry,
+                launcher_provider: manifest.launcher_provider,
                 hotkey: manifest.hotkey,
                 permissions,
                 features,
@@ -309,6 +341,7 @@ fn draft_entry(dir: &Path, dir_name: &str, reason: &str, kind: RootKind) -> Plug
         api_version: 0,
         min_host_version: None,
         entry: String::new(),
+        launcher_provider: None,
         hotkey: None,
         dir: dir.to_path_buf(),
         permissions: Vec::new(),
@@ -342,6 +375,7 @@ mod tests {
             api_version: crate::core::plugin::PLUGIN_API_VERSION,
             min_host_version: None,
             entry: "index.html".into(),
+            launcher_provider: None,
             hotkey: None,
             permissions: vec![],
             native: None,
@@ -468,6 +502,106 @@ mod tests {
         assert!(open.name.contains("Hello"));
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn installed_scan_ignores_plugin_backup_directories() {
+        let tmp = std::env::temp_dir().join(format!(
+            "kitova-test-scan-plugin-backup-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&tmp);
+        let installed = tmp.join("plugins");
+        let active = installed.join("flutter-packager");
+        let backup = installed.join("flutter-packager-1.1.0-backup-20261128-174457");
+        for dir in [&active, &backup] {
+            fs::create_dir_all(dir).unwrap();
+            fs::write(
+                dir.join("plugin.json"),
+                r#"{"id":"flutter-packager","name":"Flutter","version":"1.1.0"}"#,
+            )
+            .unwrap();
+        }
+
+        let metas = scan_roots(&[PluginRoot {
+            dir: installed,
+            kind: RootKind::Installed,
+        }])
+        .unwrap();
+        assert_eq!(metas.len(), 1);
+        assert_eq!(metas[0].id, "flutter-packager");
+        assert!(metas[0].load_error.is_none());
+        assert_eq!(metas[0].dir, active);
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn scan_preserves_launcher_provider_and_rejects_unsafe_entry() {
+        let tmp = std::env::temp_dir().join(format!(
+            "kitova-test-scan-launcher-provider-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&tmp);
+        let installed = tmp.join("plugins");
+        let provider = installed.join("provider-plugin");
+        let invalid = installed.join("invalid-provider");
+        fs::create_dir_all(&provider).unwrap();
+        fs::write(
+            provider.join("plugin.json"),
+            r#"{"id":"provider-plugin","name":"Provider","version":"0.1.0","permissions":["launcher:provide"],"launcherProvider":{"entry":"provider/page.html"}}"#,
+        )
+        .unwrap();
+        fs::create_dir_all(&invalid).unwrap();
+        fs::write(
+            invalid.join("plugin.json"),
+            r#"{"id":"invalid-provider","name":"Invalid","version":"0.1.0","launcherProvider":{"entry":"../provider.html"}}"#,
+        )
+        .unwrap();
+
+        let metas = scan_roots(&[PluginRoot {
+            dir: installed,
+            kind: RootKind::Installed,
+        }])
+        .unwrap();
+        let provider = metas
+            .iter()
+            .find(|meta| meta.id == "provider-plugin")
+            .expect("provider plugin should be scanned");
+        assert_eq!(
+            provider
+                .launcher_provider
+                .as_ref()
+                .map(|config| config.entry.as_str()),
+            Some("provider/page.html")
+        );
+        assert_eq!(provider.permissions, vec!["launcher:provide"]);
+
+        let invalid = metas
+            .iter()
+            .find(|meta| meta.name == "invalid-provider")
+            .expect("invalid provider should be represented as a draft");
+        assert!(invalid.is_draft());
+        assert!(invalid
+            .load_error
+            .as_deref()
+            .unwrap_or_default()
+            .contains("launcherProvider.entry"));
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn backup_directory_detection_requires_id_prefixed_backup_suffix() {
+        assert!(is_installed_plugin_backup(
+            "flutter-packager-1.1.0-backup-20261128-174457",
+            "flutter-packager"
+        ));
+        assert!(is_installed_plugin_backup("hello-bak-20261128", "hello"));
+        assert!(!is_installed_plugin_backup(
+            "flutter-packager",
+            "flutter-packager"
+        ));
+        assert!(!is_installed_plugin_backup("hello-tool", "hello"));
+        assert!(!is_installed_plugin_backup("other-backup-1", "hello"));
     }
 
     // ---------- 开发目录解析 ----------

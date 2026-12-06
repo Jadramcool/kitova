@@ -30,16 +30,16 @@
 - `host` 模式由 `PluginHostView.vue` 提供标题栏、页签、置顶/最小化/最大化/关闭和 Footer；
   插件 iframe 只渲染内容，通过 `window.KitovaChrome` 与宿主同步状态。
 - 旧清单不写 `chrome` 时继续按 `decorations` 推断：`true → native`、`false → custom`。
-- 窗口 ACL 只放行：`core:default`、7 个能力桥命令，以及
+- 窗口 ACL 只放行：`core:default`、白名单中的能力桥命令，以及
   `core:window:allow-start-dragging / minimize / toggle-maximize / close / destroy / is-maximized`。
 - 关闭窗口即销毁 WebView；插件窗口使用独立数据目录，可以安全使用自己的 `localStorage`，敏感数据仍推荐走 `storage_*` 能力桥。
 
 ## 权限与 ACL
 
-- `commands.txt` 当前登记 **55** 个自定义命令，全部经 `src-tauri/commands.txt` + `build.rs` 生成
+- 自定义命令全部经 `src-tauri/commands.txt` + `build.rs` 生成
   `allow-<command>` 权限；没有 default 权限集，默认拒绝。
-- 插件窗口只拿到 7 个能力桥命令：`storage_load` / `storage_save` /
-  `clipboard_read` / `clipboard_write` / `quick_input_take` / `notify` / `native_call`。
+- 插件窗口只拿到白名单中的能力桥命令：`storage_load` / `storage_save` /
+  `clipboard_read` / `clipboard_write` / `quick_input_take` / `launcher_register_provider` / `launcher_unregister_provider` / `launcher_page_ready` / `launcher_query_response` / `launcher_query_error` / `notify` / `native_call`。provider 注册与响应并不授予读取面板或激活其他插件结果的能力。
 - 能力桥在宿主侧按插件 label 推导身份，再按 manifest 权限强校验；通过某个
   Feature 启动时还会额外执行该 Feature 的 permissions 范围。未授权插件不能打开、
   唤起或注册热键。

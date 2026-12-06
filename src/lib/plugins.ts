@@ -23,6 +23,7 @@ export const PERM_LABELS: Readonly<Record<string, string>> = {
   native: "原生进程",
   process: "运行脚本",
   window: "窗口控制",
+  "launcher:provide": "提供快捷面板结果",
 };
 
 /** 权限名 → 中文标签；未知权限原样返回（不隐藏宿主新加的权限） */

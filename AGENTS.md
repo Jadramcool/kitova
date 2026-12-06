@@ -43,6 +43,10 @@ Rust 分别用 `snake_case`、`CamelCase`、`SCREAMING_SNAKE_CASE` 命名函数/
 
 PR 需说明行为变化、受影响模块、验证命令和关联 issue。界面变化附截图；迁移或配置变更需说明影响。
 
+## 插件开发入口
+
+新增或升级第三方插件、对接宿主能力、制作市场包时使用 [.agents/skills/kitova-plugin-development](.agents/skills/kitova-plugin-development/SKILL.md)。修改插件窗口 UI 时同时使用 `kitova-module-ui`；宿主主界面不套用插件窗口规范。
+
 ## 安全与架构规则
 
 新增宿主命令时，同步 `commands.txt`、`generate_handler!`、capability 文件和 ACL 测试。插件权限必须经 `PluginContext::require` 校验，不得信任前端传入的插件 ID。模块依赖必须无环；仅在存在真实校验点时新增权限。

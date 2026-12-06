@@ -1,11 +1,21 @@
 # Kitova 插件开发手册
 
-> 适用版本：Kitova `0.1.0`，Plugin API `v1`。
+> 面向本仓库工作树的宿主，清单 Plugin API 为 `v1`。清单版本相同不代表旧宿主具备所有新增能力。
 > 字段级补充说明见 [plugin-sdk/README.md](../plugin-sdk/README.md)，
 > 清单 Schema 见 [plugin-sdk/schema/plugin.schema.json](../plugin-sdk/schema/plugin.schema.json)。
 
 本文面向普通第三方插件。系统插件由宿主随应用分发，普通插件不要声明
 `system` 或 `host`；这两个字段是宿主保留能力。
+
+**开发路径**：从第 3 节的最小插件开始，在第 4 节声明插件与功能所需权限，用第 8 节的开发目录验证，再按第 9 节生成可安装的 ZIP。验证时分别从「插件」页与「工具库」启动一次：两者的权限范围不一定相同。
+
+| 要交付的交互                         | 应使用的入口                                                                                   |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------- |
+| 常驻可发现的工具入口                 | `features`：见第 6 节                                                                          |
+| 用户粘贴后，把一次性内容交给一个功能 | `quick-input:read` + `features[].quickInput`；[SDK §3.8](../plugin-sdk/README.md)              |
+| 宿主后台为快捷面板提供实时查询结果   | `launcher:provide` + `launcherProvider.entry`；[实时结果 provider](PLUGIN_LAUNCHER_RESULTS.md) |
+
+后两条方向不同：`quick-input:read` 是把用户一次粘贴交给目标功能；`launcher:provide` 是快捷面板输入时向**后台 provider 页面**查询结果，用户不需要先打开完整插件窗口。两者互不授予；全局快捷面板也不是主窗口的 `Ctrl+K` 工具命令面板。
 
 ## 1. 插件是什么
 
@@ -107,15 +117,16 @@ my-plugin/
 
 ### 4.1 身份字段
 
-| 字段             | 必填 | 说明                                                                  |
-| ---------------- | ---- | --------------------------------------------------------------------- |
-| `id`             | 是   | `^[a-z0-9_-]{1,64}$`，同时用于目录名、窗口 label、存储和 sidecar 身份 |
-| `name`           | 是   | 最大 32 字符                                                          |
-| `version`        | 是   | `x.y.z` 语义化版本                                                    |
-| `apiVersion`     | 否   | 当前为 `1`；缺省按 `1` 处理                                           |
-| `minHostVersion` | 否   | 最低宿主版本，低于该版本时插件加载失败                                |
-| `description`    | 否   | 最大 200 字符                                                         |
-| `entry`          | 否   | 默认 `index.html`，必须是插件目录内的相对路径                         |
+| 字段               | 必填 | 说明                                                                                                                |
+| ------------------ | ---- | ------------------------------------------------------------------------------------------------------------------- |
+| `id`               | 是   | `^[a-z0-9_-]{1,64}$`，同时用于目录名、窗口 label、存储和 sidecar 身份                                               |
+| `name`             | 是   | 最大 32 字符                                                                                                        |
+| `version`          | 是   | `x.y.z` 语义化版本                                                                                                  |
+| `apiVersion`       | 否   | 当前为 `1`；缺省按 `1` 处理                                                                                         |
+| `minHostVersion`   | 否   | 最低宿主版本，低于该版本时插件加载失败                                                                              |
+| `description`      | 否   | 最大 200 字符                                                                                                       |
+| `entry`            | 否   | 默认 `index.html`，必须是插件目录内的相对路径                                                                       |
+| `launcherProvider` | 否   | 后台快捷面板 provider 页面，`{ "entry": "provider.html" }`；需声明 `launcher:provide`，宿主可自动启动不可见 WebView |
 
 ### 4.2 权限字段
 
@@ -241,6 +252,26 @@ const dispose = window.KitovaChrome?.onBeforeClose(() => {
 
 Host Chrome 的关闭按钮和系统关闭请求会统一经过该握手，插件允许后宿主才销毁窗口。Host iframe 内不要直接用 `getCurrentWindow().onCloseRequested()` 控制窗口生命周期。
 
+### 4.4.1 统一窗口控制：`KitovaWindow`
+
+宿主会向所有插件 HTML 自动注入 `window.KitovaWindow`，用于统一 Host iframe 和 Custom 顶层窗口的窗口操作：
+
+```js
+await window.KitovaWindow?.close();
+await window.KitovaWindow?.minimize();
+await window.KitovaWindow?.toggleMaximize();
+await window.KitovaWindow?.setAlwaysOnTop(true);
+
+const maximized = await window.KitovaWindow?.isMaximized();
+const pinned = await window.KitovaWindow?.isAlwaysOnTop();
+```
+
+- Host 模式：窗口操作转发给宿主 Shell，关闭仍经过 `before-close` 握手。
+- Custom 模式：直接调用当前 Tauri Window API，`close()` 最终执行 `destroy()`。
+- Native 模式：由系统标题栏完成，插件通常不需要调用。
+
+`close()`、`requestClose()`、`destroy()` 是统一关闭入口的等价别名。新插件不应使用浏览器 `window.close()`，Custom Chrome 也不必直接依赖 `getCurrentWindow()`。
+
 `KitovaChrome` 由宿主自动注入到每个插件的 HTML 页面，不要复制脚本到插件目录。
 如果插件的 action / feature 事件仍使用 `KitovaAction` / `KitovaFeature`，
 桥脚本路径必须带插件 ID，例如：
@@ -309,17 +340,18 @@ window.KitovaContextMenu?.show(
 
 ### 5.1 插件能调用什么
 
-插件窗口的 ACL 只放行 7 个能力桥命令：
+插件窗口可调用的自定义 IPC 如下；宿主维护者以 [`capabilities/plugin.json`](../src-tauri/capabilities/plugin.json) 为准。
 
-| 命令               | 所需权限           | 说明                                     |
-| ------------------ | ------------------ | ---------------------------------------- |
-| `storage_load`     | `storage`          | 读取当前插件的 JSON 存储                 |
-| `storage_save`     | `storage`          | 覆盖保存当前插件的 JSON 存储             |
-| `clipboard_read`   | `clipboard:read`   | 读取剪贴板文本                           |
-| `clipboard_write`  | `clipboard:write`  | 写入剪贴板文本                           |
-| `quick_input_take` | `quick-input:read` | 一次性取走快捷面板交给当前功能的粘贴内容 |
-| `notify`           | `notification`     | 发送系统通知                             |
-| `native_call`      | `native`           | 调用插件自己的 sidecar                   |
+| 命令                         | 所需权限           | 说明                                     |
+| ---------------------------- | ------------------ | ---------------------------------------- |
+| `storage_load`               | `storage`          | 读取当前插件的 JSON 存储                 |
+| `storage_save`               | `storage`          | 覆盖保存当前插件的 JSON 存储             |
+| `clipboard_read`             | `clipboard:read`   | 读取剪贴板文本                           |
+| `clipboard_write`            | `clipboard:write`  | 写入剪贴板文本                           |
+| `quick_input_take`           | `quick-input:read` | 一次性取走快捷面板交给当前功能的粘贴内容 |
+| `launcher_register_provider` | `launcher:provide` | 注册当前页面为快捷面板实时结果 provider  |
+| `notify`                     | `notification`     | 发送系统通知                             |
+| `native_call`                | `native`           | 调用插件自己的 sidecar                   |
 
 插件窗口不能直接调用：
 
@@ -344,7 +376,7 @@ window.KitovaContextMenu?.show(
 3. 插件级 `permissions` 是否包含所需权限；
 4. 如果窗口由某个 Feature 启动，该 Feature 的 `permissions` 是否也包含所需权限。
 
-因此功能页如果会调用 `storage_load`，它必须同时出现在：
+因此功能页如果会调用 `storage_load`，应把权限名（此例为 `storage`，不是命令名）同时写在：
 
 ```text
 plugin.permissions
@@ -401,7 +433,7 @@ await invoke("notify", {
 
 插件运行时需要理解以下边界：
 
-- 插件窗口只开放 7 个能力桥命令；
+- 插件窗口只开放明确列入 ACL 的能力桥命令，不能枚举或激活其他插件发布的结果；
 - 插件身份由窗口 label 推导，不能由前端传入；
 - 每个插件使用独立 WebView2 数据目录，`localStorage` / IndexedDB 不跨插件共享；
 - `plugin://` 静态资源请求会校验路径中的插件 ID 和当前窗口 label；
@@ -599,7 +631,7 @@ const result = await window.__TAURI__.core.invoke("native_call", {
 
 ### 8.1 使用开发目录
 
-推荐直接指向插件源码目录：
+指向**包含插件子目录的根目录**，不要误指向单个 `plugin.json` 或仅含 `.vue` / `.ts` 的源码目录。构建型插件须先生成包含入口 HTML 及其资源的可运行目录：
 
 ```powershell
 $env:KITOVA_PLUGIN_DIR = "D:\code\my-plugins"
@@ -737,7 +769,7 @@ my-plugin-0.1.0.zip
   但保留授权与功能开关，可直接重新启用；
 - 更新覆盖安装前会关闭旧窗口，避免文件锁；
 - 卸载会删除插件目录和授权记录；
-- `toolbox.json` 和插件存储会保留，便于重装恢复；
+- 卸载时可选择保留私有 KV 和该插件的工具箱配置；取消保留会清理这两类数据，不等于擦除 WebView2 profile 或插件 sidecar 自行写出的文件；
 - 插件目录被删除时，已打开窗口会关闭；
 - 新版本清单增加权限时，需要重新授权。
 
@@ -756,7 +788,7 @@ my-plugin-0.1.0.zip
 | `未授权或权限已变更`             | 安装后未授权，或升级新增了权限          | 重新授权                     |
 | `未声明 xxx 权限`                | 插件级 `permissions` 缺少能力           | 补声明并重新授权             |
 | 功能启动后能力被拒               | Feature 的 `permissions` 不完整         | 补齐 Feature 权限            |
-| `Command ... not allowed by ACL` | 调用了插件窗口未开放的管理命令          | 只能使用 7 个能力桥命令      |
+| `Command ... not allowed by ACL` | 调用了插件窗口未开放的管理命令          | 改用已开放的插件能力桥       |
 | `/{id}/__kitova/actions.js` 404  | 路径缺少插件 ID 或把桥脚本复制进目录    | 使用带插件 ID 的宿主路径     |
 | sidecar 启动失败                 | `native.command` 不存在、越界或不可执行 | 检查相对路径和构建产物       |
 | sidecar 超时                     | 方法超过 5 秒，或没有输出单行 JSON      | 优化方法、检查 stdout 协议   |

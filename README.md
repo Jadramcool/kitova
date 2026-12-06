@@ -94,7 +94,7 @@ pnpm run generate:icons  # 生成 SVG / PNG / ICO / ICNS；需要本机 Chrome �
 
 ## 插件源码与市场状态
 
-源码存在不等于市场已上架。当前本地开发市场上架 JSON 工具、图片工具箱、文件工具箱、网络工具箱、API 工作台与 Flutter 调试工作台；其余源码保留用于开发、
+源码存在不等于市场已上架。当前本地开发市场上架 JSON 工具、图片工具箱、文件工具箱、网络工具箱、API 工作台、本地搜索与 Flutter 调试工作台；其余源码保留用于开发、
 参考或后续重新上架。
 
 | 源码                                               | 用途                                                                                                                                             | 当前市场   |
@@ -111,6 +111,7 @@ pnpm run generate:icons  # 生成 SVG / PNG / ICO / ICNS；需要本机 Chrome �
 | `plugin-sdk/market/packages/network-toolbox-src/`  | 一键断网 / 全机上行限速 / 适配器状态 / 网络诊断 / DNS 助手、UAC sidecar                                                                          | **v1.0.0** |
 | `plugin-sdk/market/packages/api-workbench-src/`    | HTTP 请求 / 环境变量 / 历史 / cURL                                                                                                               | **v1.0.0** |
 | `plugin-sdk/market/packages/flutter-packager-src/` | Flutter 运行调试 / launch.json 抽屉 / 内嵌 DevTools / JSON 网络检查 / Android·iOS·Windows 打包 / 真实环境配置 / NSIS / 规范产物命名 / 测试 / Git | **v1.1.1** |
+| `plugin-sdk/market/packages/local-search-src/`     | Everything 后台实时 provider、分类搜索、文本/图片预览、打开 / 定位 / 复制路径                                                                    | **v0.5.0** |
 
 剪贴板历史是系统工具能力（见 [docs/modules/clipboard-history.md](docs/modules/clipboard-history.md)），
 不再以独立示例插件形式提供。
@@ -142,7 +143,7 @@ pnpm run generate:icons  # 生成 SVG / PNG / ICO / ICNS；需要本机 Chrome �
 | **剪贴板历史**           | 后台服务 `service/clipboard.rs` + 窗口 `#/clipboard`         | 宿主常驻监听系统剪贴板（独立线程 + `AddClipboardFormatListener`，不是轮询）：最多 500 条 / 8 MiB，单条超 100KB 截断，同内容上移并累计命中次数，固定项不参与淘汰且清空默认保留；记录来源进程并在入库时识别类型（链接 / 邮箱 / 代码 / JSON / 颜色 / 路径）；窗口 880×620（最小 720×460）三段式外壳，搜索 + 类型 / 固定筛选 + 已固定 / 今天 / 昨天 / 更早分组 + 全文预览，↑↓ 选择、Enter 复制回填（宿主自己关窗）、Alt+1…9 取第 N 条、Ctrl+P 固定、Delete / Shift+Delete 删除、Esc 关窗（关窗=隐藏）；列表只传 240 字预览、全文按需拉取，落盘 v2 兼容 v1 历史；来源进程黑名单在设置页「剪贴板」分区配置（一行一个进程名，大小写不敏感、`.exe` 可省，留空不过滤），点「保存并应用」即生效、不需要重启宿主。**不对插件开放** |
 | **插件热重载**           | notify 文件监控                                              | 增删改插件目录 → 自动重注册热键 + 广播 `plugins-changed`，面板列表实时刷新，无需重启                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | **插件权限系统**         | manifest 声明 + 授权记录                                     | 插件声明 `permissions` → 面板展示"授权并启用" → 记录持久化到 `plugin-auth.json`；未授权的插件无法打开/注册热键，宿主命令按权限强校验；清单变更后自动要求重新授权                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| **自定义命令纳入 ACL**   | 两份 capability + `AppManifest::commands`                    | 55 个自定义命令都经 `build.rs` 生成 `allow-<命令>` 权限，**没有 default 权限集**（默认拒绝）。插件窗口只放行 **7 个能力桥命令**；`grant_plugin` / `revoke_plugin` / `market_install` / `set_config` / `set_autostart` / `open_main_page` / `run_feature` / `quick_input_stage` 等**编译期就调不到**。二维码插件通过自己的 sidecar 调用原生能力，不额外占用宿主命令，见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) §4.1                                                                                                                                                                                                                                                                                                |
+| **自定义命令纳入 ACL**   | 窗口 capability + `AppManifest::commands`                    | 登记的自定义命令都经 `build.rs` 生成 `allow-<命令>` 权限，**没有 default 权限集**（默认拒绝）。插件窗口只放行 **白名单中的能力桥命令**；`grant_plugin` / `revoke_plugin` / `market_install` / `set_config` / `set_autostart` / `open_main_page` / `run_feature` / `quick_input_stage` 等**编译期就调不到**。二维码插件通过自己的 sidecar 调用原生能力，不额外占用宿主命令，见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) §4.1                                                                                                                                                                                                                                                                                         |
 | **插件市场（本地）**     | `market.rs`                                                  | 当前只维护本地开发市场；支持多个 https URL / 本地路径市场源，按顺序聚合去重（相对 download 自动解析）；下载 → SHA-256 校验 → zip 防穿越解压 → 包内清单一致性校验 → 覆盖安装 → 自动刷新；市场源记忆在 `config.json`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | **界面字号**             | 设置页「外观」                                               | 小 90% / 中 100% / 大 115%：字号与图标用 rem，改根字号即整体缩放；间距不变，插件窗口不受影响                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | **面板热键配置化**       | 设置页                                                       | 主窗显隐 / 输入面板热键可视化录入（点击按组合键），保存即重注册并逐项显示注册状态；持久化在 `config.json`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
@@ -185,15 +186,16 @@ const result = await invoke("native_call", { method: "info", params: {} });
 
 权限为**细粒度**声明；旧版粗粒度名 `clipboard` 仍兼容（自动展开为 read + write），老清单与老授权记录不会失效。
 
-| 权限               | 控制范围                              | 强制级别                                    |
-| ------------------ | ------------------------------------- | ------------------------------------------- |
-| `storage`          | 宿主 KV 存储命令（storage_load/save） | **宿主侧强制**                              |
-| `hotkey`           | 全局热键自动注册                      | **宿主侧强制**                              |
-| `clipboard:read`   | 读取剪贴板（clipboard_read）          | **宿主侧强制**（插件窗口 ACL 无剪贴板权限） |
-| `clipboard:write`  | 写入剪贴板（clipboard_write）         | **宿主侧强制**（同上）                      |
-| `notification`     | 系统通知（notify）                    | **宿主侧强制**（同上）                      |
-| `native`           | 原生 sidecar 子进程                   | **宿主侧强制**                              |
-| `quick-input:read` | 读取快捷面板交给当前功能的一次性输入  | **宿主侧强制**（quick_input_take）          |
+| 权限               | 控制范围                              | 强制级别                                                      |
+| ------------------ | ------------------------------------- | ------------------------------------------------------------- |
+| `storage`          | 宿主 KV 存储命令（storage_load/save） | **宿主侧强制**                                                |
+| `hotkey`           | 全局热键自动注册                      | **宿主侧强制**                                                |
+| `clipboard:read`   | 读取剪贴板（clipboard_read）          | **宿主侧强制**（插件窗口 ACL 无剪贴板权限）                   |
+| `clipboard:write`  | 写入剪贴板（clipboard_write）         | **宿主侧强制**（同上）                                        |
+| `notification`     | 系统通知（notify）                    | **宿主侧强制**（同上）                                        |
+| `native`           | 原生 sidecar 子进程                   | **宿主侧强制**                                                |
+| `launcher:provide` | 后台插件为快捷面板提供实时结果        | **宿主侧强制**（[接入指南](docs/PLUGIN_LAUNCHER_RESULTS.md)） |
+| `quick-input:read` | 读取快捷面板交给当前功能的一次性输入  | **宿主侧强制**（quick_input_take）                            |
 
 > 未实现的权限（`window`、`clipboard:watch`、`process`）**不在可用清单里**，也不在 SDK schema 中：
 > 一个权限如果没有任何 `require` 校验它，就不该出现在清单上 —— 否则会变成
@@ -292,9 +294,9 @@ src-tauri/system-plugin/          ← 唯一事实来源（编译期内嵌）
 
 **第一层 · 编译期 ACL**（`capabilities/`）
 
-- 55 个自定义命令经 `build.rs` + `AppManifest::commands` 纳入 ACL，各有 `allow-` / `deny-` 权限
+- 登记的自定义命令经 `build.rs` + `AppManifest::commands` 纳入 ACL，各有 `allow-` / `deny-` 权限
 - **没有 default 权限集**：窗口必须在自己的 capability 里显式列出才调得到，默认拒绝
-- 宿主窗口（main / quick / clipboard / quick-note / timer / script-runner / system-info）授权全部登记命令；插件窗口只授权 **7 个能力桥命令**
+- 宿主窗口（main / quick / clipboard / quick-note / timer / script-runner / system-info）按宿主 ACL 授权；插件窗口只授权 **白名单中的能力桥命令**
 - 因此插件窗口**调不到** `grant_plugin`（否则可自我授权）、`market_install`、`set_config`、
   `run_feature` 等 —— 无需任何运行时判断
 - 插件资源经 `plugin://` 协议读取，**路径规范化 + 目录白名单 + 当前窗口 label 校验**，防穿越与跨插件读取
@@ -304,14 +306,14 @@ src-tauri/system-plugin/          ← 唯一事实来源（编译期内嵌）
 **第二层 · 运行时 Manifest 校验**（`PluginContext::require`）
 
 - 插件是**运行时**从市场安装的，编译期的 ACL 无法表达「这个插件声明了什么」，
-  所以能力桥的 6 个命令内部还要按插件 manifest 的 `permissions` 二次校验
+  所以能力桥内部还要按插件 manifest 的 `permissions` 二次校验
 - `storage_load/save` 按窗口 label（`plugin-{id}`）推导身份，**只能访问自己的存储**；
   Windows 落盘使用当前用户 DPAPI 加密，旧版明文文件读取后会自动迁移
 - 通过某个 Feature 启动插件时，`PluginContext::require` 还会额外校验该 Feature 的 `permissions` 范围
 - 未授权插件的窗口根本打不开（`open_plugin` 有授权门禁），且撤销授权会关窗 + 注销热键
 
-一致性由 `src/acl.rs` 的 6 条单测守着：命令清单（`commands.txt`）、`generate_handler!`、
-两份 capability 三者不一致会直接让 `cargo test` 失败；放宽插件能力白名单也会失败。
+一致性由 `src/acl.rs` 的一致性测试守着：命令清单（`commands.txt`）、`generate_handler!`、
+各窗口 capability 不一致会直接让 `cargo test` 失败；放宽插件能力白名单也会失败。
 
 ### 已知限制 / 路线图
 
@@ -324,7 +326,7 @@ src-tauri/system-plugin/          ← 唯一事实来源（编译期内嵌）
 - [x] ~~动态 ACL~~（插件窗口剥离敏感能力，剪贴板/通知经能力桥强制校验）
 - [x] ~~自定义命令纳入 ACL~~（`AppManifest::commands` + `commands.txt` 单一来源；
       此前 22 个自定义命令对所有窗口开放，其中 15 个无任何校验 —— 现已按窗口隔离，
-      并由 `src/acl.rs` 的 6 条单测守住「插件窗口白名单」）
+      并由 `src/acl.rs` 的一致性测试守住「插件窗口白名单」）
 - [x] ~~CSP 收紧~~（宿主 self-only + 插件页响应头 CSP）
 - [ ] macOS / Linux 适配验证（热键修饰键命名差异）
 - [ ] 线上插件市场、安装回滚、下载进度 / 取消与签名信任链（见

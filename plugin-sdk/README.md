@@ -197,6 +197,31 @@ const dispose = window.KitovaChrome?.onBeforeClose(() => {
 
 Host Chrome 的关闭按钮和系统关闭请求都会先执行该检查，允许后才由顶层窗口 `destroy()`。Host iframe 内不要直接用 `getCurrentWindow().onCloseRequested()` 做窗口生命周期控制。二维码、JSON 工具与文件工具箱是当前 Host Chrome 参考实现。
 
+### 3.6.1 统一窗口桥：`KitovaWindow`
+
+宿主会自动向每个插件 HTML 注入 `window.KitovaWindow`。它屏蔽了 Host iframe 和 Custom 顶层窗口的差异，插件无需自己判断当前 `chrome` 模式。
+
+```js
+await window.KitovaWindow?.close();
+await window.KitovaWindow?.minimize();
+await window.KitovaWindow?.toggleMaximize();
+await window.KitovaWindow?.setAlwaysOnTop(true);
+
+const maximized = await window.KitovaWindow?.isMaximized();
+const pinned = await window.KitovaWindow?.isAlwaysOnTop();
+```
+
+`close()` / `requestClose()` / `destroy()` 是等价别名：
+
+| 窗口模式 | 实际行为 |
+| --- | --- |
+| `host` | 通过宿主关闭握手，执行 `before-close` 检查后销毁顶层窗口 |
+| `custom` | 直接调用当前 Tauri Window 的 `destroy()` |
+| `native` | 系统标题栏负责，插件通常无需调用 |
+
+新插件应优先使用 `KitovaWindow.close()`。不要再使用浏览器 `window.close()`；Custom Chrome 也不需要直接操作 `getCurrentWindow()`。
+`KitovaChrome.requestClose()` 仅为 Host Chrome 兼容入口保留。
+
 ### 3.7 项目右键菜单：`KitovaContextMenu`
 
 宿主会接管所有插件页面的 `contextmenu` 事件，不再显示 WebView2 默认菜单，
@@ -284,6 +309,41 @@ window.KitovaQuickInput?.onAvailable(async ({ id }) => {
 
 ---
 
+### 3.9 提供快捷面板实时结果 —— `launcher:provide`
+
+在清单中声明顶层 `launcherProvider.entry` 和 `launcher:provide` 权限，宿主会自动创建不可见的 provider WebView；用户不需要先打开完整插件窗口。页面通过 `window.KitovaLauncher.registerProvider({ name, search })` 注册。快捷面板每次接受非空输入后，宿主把 query 和 `AbortSignal` 交给 provider；provider 返回本次结果。用户选中后，`onActivate(handler)` 收到插件自己的结果 ID。
+
+```json
+{
+  "launcherProvider": { "entry": "provider.html" },
+  "permissions": ["launcher:provide"]
+}
+```
+
+```js
+const disposeProvider = await window.KitovaLauncher?.registerProvider({
+  name: "我的搜索",
+  async search(query, { signal }) {
+    const items = await searchMyData(query, signal);
+    return items.map((item) => ({
+      id: item.id,
+      title: item.title,
+      subtitle: item.subtitle,
+    }));
+  },
+});
+
+window.KitovaLauncher?.onActivate((id) => {
+  openCurrentResult(id);
+});
+```
+
+`registerProvider()` 返回一个异步注销函数。一个插件页面只有一个 provider，重复注册会替换旧 provider；页面卸载时调用注销函数。后台页面和完整插件窗口共用同一个 `plugin-{id}` WebView：完整窗口关闭后，下一次快捷面板查询可以重新创建隐藏 provider；撤权、停用、卸载或切页后宿主会清理它。
+
+每次 query 最多 1.5 秒；单 provider 最多 50 条、全局面板最多 256 条。`id` 非空且不能重复，`id` / `title` / `subtitle` 分别最多 2048 / 512 / 2048 UTF-8 字节。必须检查 `signal.aborted`，不要让旧查询覆盖新结果。provider 抛错只标记该 provider，不影响其他 provider。宿主生成的 opaque key 不应由插件缓存，宿主也不会执行插件返回的路径或命令。
+
+完整生命周期、失败语义和验收步骤见[接入指南](../docs/PLUGIN_LAUNCHER_RESULTS.md)；类型声明见 [`types/kitova-globals.d.ts`](types/kitova-globals.d.ts)。不要把它与上一节的粘贴输入通道或 `Ctrl+K` 主窗口命令面板混为一谈。
+
 ## 4. 权限模型
 
 ### 4.1 可用权限
@@ -297,6 +357,7 @@ window.KitovaQuickInput?.onAvailable(async ({ id }) => {
 | `hotkey`          | 注册全局热键（配合 `hotkey` 字段） | 热键注册服务 |
 | `native`          | 拉起并调用自带 sidecar     | `native_call`      |
 | `quick-input:read` | 读取快捷面板交给当前功能的一次性输入 | `quick_input_take` |
+| `launcher:provide` | 注册快捷面板实时结果 provider | `launcher_register_provider` / `launcher_query_response` |
 
 > 旧名 `clipboard` 等价于 `clipboard:read` + `clipboard:write`，仍可用。
 >
@@ -519,7 +580,7 @@ if !covers(&meta.permissions, &[permission.as_str().to_string()]) {
 看板子系统已经整体移除（前端卡片宿主 + Rust 侧布局/渲染），这个桥也随之消失：
 `__kitova/bridge.js` **不再被拦截**，引它会 404，`window.KitovaWidget` 不存在。
 现在宿主提供 `/<插件ID>/__kitova/actions.js`（动作通道）、
-`/<插件ID>/__kitova/chrome.js`（Host Chrome 通道）与
+`/<插件ID>/__kitova/chrome.js`（Host Chrome 与统一 `KitovaWindow` 通道）与
 `/<插件ID>/__kitova/quick-input.js`（快捷面板输入通道，HTML 响应自动注入）。
 
 需要常驻界面请写成 `module`：它跑在独立插件窗口里，身份由窗口 label 推导，
@@ -606,6 +667,6 @@ $env:KITOVA_PLUGIN_DIR = "D:\code\my-plugins;D:\code\other"
 | `plugin-sdk/examples/hello-plugin/`           | 最小可运行示例（存储 / 剪贴板 / 通知）   |
 | `plugin-sdk/examples/dev-plugin/`             | 开发目录示例：`action`（动作通道）+ `module`（独立窗口直调 `invoke`）两种形态 |
 | `plugin-sdk/schema/plugin.schema.json`        | 清单 JSON Schema，编辑器补全用           |
-| `plugin-sdk/market/packages/*-src/`           | 10 个插件源码目录（含原生 sidecar、Vue 插件；当前默认市场上架 JSON、图片、文件、API 与 Flutter 工具） |
+| `plugin-sdk/market/packages/*-src/`           | 12 个插件源码目录（含原生 sidecar、Vue 插件；当前默认市场上架 JSON、图片、文件、API、本地搜索与 Flutter 工具） |
 | `docs/ARCHITECTURE.md` §3                     | 三层功能模型与工具箱的职责划分           |
 | `docs/ARCHITECTURE.md`                        | 宿主分层与安全边界                       |

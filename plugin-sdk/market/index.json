@@ -54,6 +54,15 @@
       "author": "Kitova",
       "download": "packages/flutter-packager-1.1.1.zip",
       "sha256": "91e67309a4118a15f22230f1a92642abbf895ce98edd3249d9807bdd026e533f"
+    },
+    {
+      "id": "local-search",
+      "name": "本地搜索",
+      "version": "0.5.0",
+      "description": "Everything 驱动的本地文件搜索工作台，支持分类、预览、打开定位与快捷面板实时结果 provider",
+      "author": "Kitova",
+      "download": "packages/local-search-0.5.0.zip",
+      "sha256": "08246b18c36764416873e378134b343dc4e95a3b304826565b2ca98c13b68162"
     }
   ]
 }

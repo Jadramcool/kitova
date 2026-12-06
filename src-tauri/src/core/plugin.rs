@@ -1,7 +1,7 @@
 //! 插件领域模型：清单（`plugin.json`）、元信息、身份校验。
 
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 
 use crate::core::feature::Feature;
 use crate::core::permission::{covers, default_permissions};
@@ -21,6 +21,42 @@ pub struct NativeConfig {
     pub command: String,
     #[serde(default)]
     pub args: Vec<String>,
+}
+
+/// 后台启动器 provider 配置（可选）。
+///
+/// provider 入口与插件主入口分离：完整插件窗口未打开时，宿主仍可用同一
+/// `plugin-{id}` WebView label 加载该页面，让插件注册快捷面板 provider。
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LauncherProviderConfig {
+    /// provider 页面入口（相对插件目录）。
+    pub entry: String,
+}
+
+impl LauncherProviderConfig {
+    /// provider 入口必须是插件目录内的相对 HTML/资源路径。
+    pub fn validate(&self) -> Result<(), String> {
+        let entry = self.entry.trim();
+        if entry.is_empty() {
+            return Err("launcherProvider.entry 不能为空".to_string());
+        }
+        if entry != self.entry {
+            return Err("launcherProvider.entry 不能包含首尾空白".to_string());
+        }
+        if entry.len() > 2048 {
+            return Err("launcherProvider.entry 不能超过 2048 字节".to_string());
+        }
+        let path = Path::new(entry);
+        if path.is_absolute()
+            || path
+                .components()
+                .any(|part| !matches!(part, Component::Normal(_)))
+        {
+            return Err("launcherProvider.entry 必须是插件目录内的相对路径".to_string());
+        }
+        Ok(())
+    }
 }
 
 /// 插件窗口配置（可选）。
@@ -122,6 +158,9 @@ pub struct PluginManifest {
     pub min_host_version: Option<String>,
     #[serde(default = "default_entry")]
     pub entry: String,
+    /// 后台快捷面板 provider 页面（可选；需同时声明 launcher:provide 权限）。
+    #[serde(default)]
+    pub launcher_provider: Option<LauncherProviderConfig>,
     #[serde(default)]
     pub hotkey: Option<String>,
     /// 声明的权限（缺省 = 仅 storage）
@@ -158,6 +197,9 @@ pub struct PluginMeta {
     pub api_version: u32,
     pub min_host_version: Option<String>,
     pub entry: String,
+    /// 后台快捷面板 provider 页面（可选）。
+    #[serde(default)]
+    pub launcher_provider: Option<LauncherProviderConfig>,
     pub hotkey: Option<String>,
     pub dir: PathBuf,
     /// 清单声明的权限
@@ -334,9 +376,38 @@ mod tests {
             serde_json::from_str(r#"{"id":"a","name":"A","version":"0.1.0"}"#).unwrap();
         assert_eq!(m.entry, "index.html");
         assert_eq!(m.permissions, vec!["storage".to_string()]);
+        assert!(m.launcher_provider.is_none());
         assert!(m.native.is_none());
         assert!(m.hotkey.is_none());
         assert!(m.window.is_none());
+    }
+
+    #[test]
+    fn manifest_parses_launcher_provider_and_validates_relative_entry() {
+        let m: PluginManifest = serde_json::from_str(
+            r#"{"id":"a","name":"A","version":"0.1.0","permissions":["launcher:provide"],"launcherProvider":{"entry":"provider/page.html"}}"#,
+        )
+        .unwrap();
+        let provider = m.launcher_provider.unwrap();
+        assert_eq!(provider.entry, "provider/page.html");
+        assert!(provider.validate().is_ok());
+
+        for entry in [
+            "",
+            "../provider.html",
+            "/provider.html",
+            "nested/../provider.html",
+            "./provider.html",
+            " provider.html ",
+        ] {
+            let config = LauncherProviderConfig {
+                entry: entry.to_string(),
+            };
+            assert!(
+                config.validate().is_err(),
+                "launcherProvider.entry 不应接受 {entry:?}"
+            );
+        }
     }
 
     #[test]
@@ -423,6 +494,7 @@ mod tests {
             api_version: PLUGIN_API_VERSION,
             min_host_version: None,
             entry: "index.html".into(),
+            launcher_provider: None,
             hotkey: None,
             dir: PathBuf::new(),
             permissions: perms.iter().map(|s| s.to_string()).collect(),

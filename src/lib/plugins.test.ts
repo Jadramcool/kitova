@@ -70,6 +70,7 @@ describe("permLabel", () => {
     expect(permLabel("storage")).toBe("本地存储");
     expect(permLabel("clipboard:read")).toBe("读取剪贴板");
     expect(permLabel("quick-input:read")).toBe("读取快捷面板输入");
+    expect(permLabel("launcher:provide")).toBe("提供快捷面板结果");
   });
 
   it("未知权限原样返回（宿主新加的权限不该被藏起来）", () => {

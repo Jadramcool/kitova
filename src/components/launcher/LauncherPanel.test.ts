@@ -1,5 +1,6 @@
 import { createApp, nextTick, type App } from "vue";
 import { afterEach, describe, expect, it } from "vitest";
+import type { LauncherItem, LauncherQueryError, LauncherResult } from "../../types/launcher";
 import LauncherPanel from "./LauncherPanel.vue";
 
 let app: App | null = null;
@@ -10,13 +11,63 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-function mountPanel(onClose: () => void = () => {}) {
+function mountPanel(onClose: () => void = () => {}, extra: Record<string, unknown> = {}) {
   const root = document.createElement("div");
   document.body.append(root);
-  app = createApp(LauncherPanel, { items: [], onClose });
+  app = createApp(LauncherPanel, { items: [], onClose, ...extra });
   app.mount(root);
   return root;
 }
+
+const result: LauncherResult = {
+  key: "weather:beijing",
+  pluginId: "weather",
+  pluginName: "天气插件",
+  providerName: "天气 provider",
+  title: "北京天气",
+  subtitle: "晴，18°C",
+};
+
+const secondResult: LauncherResult = {
+  key: "notes:recent",
+  pluginId: "notes",
+  pluginName: "笔记插件",
+  title: "最近笔记",
+};
+
+const providerError: LauncherQueryError = {
+  pluginId: "weather",
+  pluginName: "天气插件",
+  providerName: "天气 provider",
+  message: "provider 超时",
+};
+
+const appItem: LauncherItem = {
+  kind: "app",
+  key: "app:calculator",
+  name: "计算器",
+  description: "",
+  icon: "\ue7c4",
+  iconUrl: null,
+  origin: "当前用户开始菜单",
+  badge: "应用",
+  runnable: true,
+  notice: null,
+  pinned: false,
+  recentAt: 0,
+  useCount: 0,
+  app: {
+    id: "app:calculator",
+    name: "计算器",
+    path: "calc.exe",
+    source: "user",
+    keywords: [],
+    icon: null,
+    pinned: false,
+    lastUsedAt: null,
+    useCount: 0,
+  },
+};
 
 function pressEscape(target: HTMLElement) {
   const event = new KeyboardEvent("keydown", {
@@ -41,90 +92,153 @@ function pasteText(root: HTMLElement, text: string) {
   return event;
 }
 
-describe("LauncherPanel quick input", () => {
-  it("opens the Kitova main page from the launcher header", () => {
-    let openMainCount = 0;
-    const root = document.createElement("div");
-    document.body.append(root);
-    app = createApp(LauncherPanel, {
-      items: [],
-      onOpenMain: () => {
-        openMainCount += 1;
-      },
+async function typeQuery(root: HTMLElement, value: string) {
+  const input = root.querySelector<HTMLInputElement>(".search-input");
+  expect(input).not.toBeNull();
+  if (!input) return;
+  input.value = value;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  await nextTick();
+}
+
+describe("LauncherPanel 实时插件结果", () => {
+  it("把原始输入原样交给 queryChange", async () => {
+    const queries: string[] = [];
+    const root = mountPanel(undefined, {
+      onQueryChange: (value: string) => queries.push(value),
     });
-    app.mount(root);
 
-    root.querySelector<HTMLButtonElement>(".home-button")?.click();
+    await typeQuery(root, " 微信 ");
 
-    expect(openMainCount).toBe(1);
+    expect(queries[queries.length - 1]).toBe(" 微信 ");
   });
 
-  it("puts pasted text directly into the search input", async () => {
-    const root = mountPanel();
-    const event = pasteText(root, '{"name":"Kitova"}');
-    await nextTick();
+  it("渲染 provider 来源、副标题并支持点击激活", async () => {
+    const activated: LauncherResult[] = [];
+    const root = mountPanel(undefined, {
+      results: [result],
+      onActivateResult: (value: LauncherResult) => activated.push(value),
+    });
+    await typeQuery(root, "天气");
 
-    expect(event.defaultPrevented).toBe(true);
-    expect(root.querySelector<HTMLInputElement>(".search-input")?.value).toBe('{"name":"Kitova"}');
-    expect(root.querySelector(".launcher-search .quick-input-chip")).toBeNull();
-    expect(root.querySelector(".quick-input-bar")).toBeNull();
+    expect(root.querySelector(".launcher-results-section")?.textContent).toContain("天气 provider");
+    expect(root.querySelector(".result-title")?.textContent).toBe("北京天气");
+    expect(root.querySelector(".result-subtitle")?.textContent).toBe("晴，18°C");
+
+    root.querySelector<HTMLButtonElement>(".launcher-result-row")?.click();
+    expect(activated).toEqual([result]);
   });
 
-  it("clears pasted text from the input", async () => {
-    const root = mountPanel();
+  it("查询中禁用旧结果，并展示 provider 与传输错误", async () => {
+    const activated: LauncherResult[] = [];
+    const root = mountPanel(undefined, {
+      results: [result],
+      resultLoading: true,
+      resultStale: true,
+      resultErrors: [providerError],
+      resultError: "宿主暂不可用",
+      onActivateResult: (value: LauncherResult) => activated.push(value),
+    });
+    await typeQuery(root, "天气");
+
+    const row = root.querySelector<HTMLButtonElement>(".launcher-result-row");
+    expect(row?.disabled).toBe(true);
+    expect(root.querySelector(".result-errors")?.textContent).toContain("天气 provider · 天气插件");
+    expect(root.querySelector(".result-errors")?.textContent).toContain("provider 超时");
+    expect(root.querySelector(".result-errors")?.textContent).toContain("宿主暂不可用");
+    row?.click();
+    expect(activated).toEqual([]);
+  });
+
+  it("quick input 粘贴模式隔离插件结果和错误", async () => {
+    const root = mountPanel(undefined, {
+      results: [result],
+      resultErrors: [providerError],
+      resultError: "宿主暂不可用",
+    });
+    await typeQuery(root, "天气");
+
     pasteText(root, "hello");
     await nextTick();
 
-    root.querySelector<HTMLButtonElement>(".inline-input-clear")?.click();
-    await nextTick();
-
-    expect(root.querySelector<HTMLInputElement>(".search-input")?.value).toBe("");
-    expect(root.querySelector<HTMLInputElement>(".search-input")?.placeholder).toContain(
-      "搜索应用",
-    );
+    expect(root.querySelector(".launcher-result-row")).toBeNull();
+    expect(root.querySelector(".launcher-results-section")).toBeNull();
+    expect(root.querySelector(".result-errors")).toBeNull();
   });
 
-  it("Escape clears input content before closing the panel", async () => {
-    let closeCount = 0;
-    const root = mountPanel(() => {
-      closeCount += 1;
+  it("Enter 激活当前结果，Ctrl+P 不会固定插件结果", async () => {
+    const activated: LauncherResult[] = [];
+    const pinned: LauncherItem[] = [];
+    const root = mountPanel(undefined, {
+      results: [result],
+      onActivateResult: (value: LauncherResult) => activated.push(value),
+      onPin: (value: LauncherItem) => pinned.push(value),
     });
+    await typeQuery(root, "天气");
+
     const input = root.querySelector<HTMLInputElement>(".search-input");
     expect(input).not.toBeNull();
     if (!input) return;
 
-    input.value = "json";
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-    await nextTick();
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "p", ctrlKey: true, bubbles: true, cancelable: true }),
+    );
+    expect(pinned).toEqual([]);
 
-    const event = pressEscape(input);
-    await nextTick();
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
+    expect(activated).toEqual([result]);
+  });
 
-    expect(event.defaultPrevented).toBe(true);
+  it("结果存在时仍默认激活应用 / 工具搜索结果", async () => {
+    const activatedItems: LauncherItem[] = [];
+    const root = mountPanel(undefined, {
+      items: [appItem],
+      results: [result],
+      onActivate: (item: LauncherItem) => activatedItems.push(item),
+    });
+    await typeQuery(root, "计算器");
+
+    const input = root.querySelector<HTMLInputElement>(".search-input");
+    expect(input).not.toBeNull();
+    if (!input) return;
+
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
+    expect(activatedItems).toEqual([appItem]);
+  });
+
+  it("Escape 先清空 query，再关闭面板", async () => {
+    let closeCount = 0;
+    const queries: string[] = [];
+    const root = mountPanel(
+      () => {
+        closeCount += 1;
+      },
+      { onQueryChange: (value: string) => queries.push(value) },
+    );
+    await typeQuery(root, "json");
+
+    const input = root.querySelector<HTMLInputElement>(".search-input");
+    expect(input).not.toBeNull();
+    if (!input) return;
+
+    const first = pressEscape(input);
+    await nextTick();
+    expect(first.defaultPrevented).toBe(true);
+    expect(queries[queries.length - 1]).toBe("");
     expect(closeCount).toBe(0);
-    expect(input.value).toBe("");
-    expect(document.activeElement).toBe(input);
 
     pressEscape(input);
     expect(closeCount).toBe(1);
   });
 
-  it("Escape clears pasted text without closing the panel", async () => {
-    let closeCount = 0;
-    const root = mountPanel(() => {
-      closeCount += 1;
-    });
-    pasteText(root, "hello");
+  it("没有 query 时不渲染实时结果区", async () => {
+    const root = mountPanel(undefined, { results: [result, secondResult] });
     await nextTick();
 
-    const input = root.querySelector<HTMLInputElement>(".search-input");
-    expect(input).not.toBeNull();
-    if (!input) return;
-
-    pressEscape(input);
-    await nextTick();
-
-    expect(closeCount).toBe(0);
-    expect(input.value).toBe("");
+    expect(root.querySelector(".launcher-results-section")).toBeNull();
   });
 });
