@@ -1,14 +1,19 @@
 import { createApp, defineComponent, h, ref, type ComponentPublicInstance } from "vue";
 import "@host/styles/tokens.css";
 import "@host/styles/base.css";
+import PackagingWorkspace from "../src/components/workbench/PackagingWorkspace.vue";
 import ProjectWorkspace from "../src/components/workbench/ProjectWorkspace.vue";
-import { defaultPackagingEnvironments } from "../src/lib/model";
-import type { FlutterDevice, FlutterProject, RunMode } from "../src/types";
+import WorkbenchSidebar from "../src/components/workbench/WorkbenchSidebar.vue";
+import WorkflowBar from "../src/components/workbench/WorkflowBar.vue";
+import { defaultInstallerConfig, defaultPackagingEnvironments } from "../src/lib/model";
+import type { FlutterDevice, FlutterProject, ImportedRootInfo, RunMode } from "../src/types";
 
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get("theme") === "dark" ? "dark" : "light";
 const canvasWidth = Number(params.get("width") || "1360");
 const canvasHeight = Number(params.get("height") || "860");
+const fluid = params.get("fluid") === "1";
+const view = params.get("view") || "debug";
 
 const project: FlutterProject = {
   path: "D:\\work\\lark-flutter-clerk-platform\\apps\\app_pos",
@@ -71,6 +76,27 @@ environmentProfiles.qa = {
   dartDefines: "ENV=qa\nFEATURE_FLAG=true\nLOG_LEVEL=debug",
 };
 
+const rootInfo: ImportedRootInfo = {
+  path: "D:\\work\\lark-flutter-clerk-platform",
+  name: "lark-flutter-clerk-platform",
+  kind: "workspace",
+  childCount: 2,
+  status: "ready",
+  error: "",
+  searchText: "lark-flutter-clerk-platform app_pos app_kds",
+};
+
+const projectOptions = [
+  { path: "D:\\work\\lark-flutter-clerk-platform\\apps\\app_pos", label: "app_pos", kind: "app" as const },
+  { path: "D:\\work\\lark-flutter-clerk-platform\\apps\\app_kds", label: "app_kds", kind: "app" as const },
+];
+
+const workflow = view === "package" ? "package" : "debug";
+const primaryAction =
+  view === "package"
+    ? { label: "开始打包", title: "构建 Windows Release" }
+    : { label: "开始调试", title: "启动 Flutter 调试会话" };
+
 const mode = ref<RunMode>("debug");
 const program = ref("lib/main.dart");
 const args = ref("--dart-define=ENV=manual\n--verbose");
@@ -90,6 +116,53 @@ function modelProps(key: string, value: { value: unknown }) {
   };
 }
 
+const content =
+  view === "package"
+    ? h(PackagingWorkspace as unknown as new () => ComponentPublicInstance, {
+        project,
+        config: defaultInstallerConfig(project),
+        sdks: [{ path: "C:/flutter", version: "3.38.3", source: "本地 SDK" }],
+        addingSdk: false,
+        activeTask: null,
+        lines: [],
+        artifacts: project.artifacts,
+        packaging: false,
+        packageTask: null,
+        packageError: "",
+        artifactBusy: false,
+        artifactBusyPath: "",
+        sdkPath: "",
+        projectVersion: project.version,
+        onUpdateConfig: () => undefined,
+        onAddSdk: () => undefined,
+      })
+    : h(ProjectWorkspace as unknown as new () => ComponentPublicInstance, {
+        ...modelProps("mode", mode),
+        ...modelProps("program", program),
+        ...modelProps("args", args),
+        ...modelProps("programArgs", programArgs),
+        ...modelProps("request", request),
+        ...modelProps("attachUri", attachUri),
+        ...modelProps("environment", environment),
+        ...modelProps("autoHotReload", autoHotReload),
+        ...modelProps("sdkPath", sdkPath),
+        project,
+        devices,
+        loading: false,
+        selectedDeviceId: "windows",
+        selectedDevice: devices[0],
+        launchImport: null,
+        launchImportLoading: false,
+        launchImportError: "",
+        selectedLaunchConfigId: "",
+        environmentProfiles,
+        sessionEnv: { TOKEN: "local-dev-token" },
+        noDebug: false,
+        stopOnEntry: false,
+        runViaFlutter: true,
+        customTool: "",
+      });
+
 const App = defineComponent({
   setup() {
     return () =>
@@ -97,42 +170,70 @@ const App = defineComponent({
         "div",
         {
           style: {
-            width: `${canvasWidth}px`,
-            height: `${canvasHeight}px`,
+            width: fluid ? "100vw" : `${canvasWidth}px`,
+            height: fluid ? "100vh" : `${canvasHeight}px`,
             display: "flex",
+            flexDirection: "column",
+            gap: "8px",
             boxSizing: "border-box",
-            padding: "12px",
+            padding: "9px",
             overflow: "hidden",
             background: "var(--kt-bg)",
           },
         },
         [
-          h(ProjectWorkspace as unknown as new () => ComponentPublicInstance, {
-            ...modelProps("mode", mode),
-            ...modelProps("program", program),
-            ...modelProps("args", args),
-            ...modelProps("programArgs", programArgs),
-            ...modelProps("request", request),
-            ...modelProps("attachUri", attachUri),
-            ...modelProps("environment", environment),
-            ...modelProps("autoHotReload", autoHotReload),
-            ...modelProps("sdkPath", sdkPath),
-            project,
-            devices,
-            loading: false,
-            selectedDeviceId: "windows",
-            selectedDevice: devices[0],
-            launchImport: null,
-            launchImportLoading: false,
-            launchImportError: "",
-            selectedLaunchConfigId: "",
-            environmentProfiles,
-            sessionEnv: { TOKEN: "local-dev-token" },
-            noDebug: false,
-            stopOnEntry: false,
-            runViaFlutter: true,
-            customTool: "",
+          h(WorkflowBar as unknown as new () => ComponentPublicInstance, {
+            activeWorkflow: workflow,
+            projectName: "app_pos",
+            projectPath: project.path,
+            kindLabel: "应用",
+            branch: project.git.branch,
+            statusLabel: "3 个未提交变更",
+            statusTone: "warning",
+            primaryAction,
           }),
+          h(
+            "div",
+            {
+              style: {
+                minWidth: "0",
+                minHeight: "0",
+                flex: "1",
+                display: "grid",
+                gridTemplateColumns: "clamp(252px, 18rem, 292px) minmax(0, 1fr)",
+                gap: "8px",
+                overflow: "hidden",
+              },
+            },
+            [
+              h(WorkbenchSidebar as unknown as new () => ComponentPublicInstance, {
+                search: "",
+                roots: [rootInfo],
+                activeRootPath: rootInfo.path,
+                activeProjectPath: project.path,
+                projectOptions,
+                projects: [project],
+                sessions: [],
+                activeSessionId: "",
+                tasks: [],
+                activeTaskId: "",
+                scanning: false,
+                "onUpdate:search": () => undefined,
+              }),
+              h(
+                "main",
+                {
+                  style: {
+                    minWidth: "0",
+                    minHeight: "0",
+                    display: "flex",
+                    overflow: "hidden",
+                  },
+                },
+                [content],
+              ),
+            ],
+          ),
         ],
       );
   },

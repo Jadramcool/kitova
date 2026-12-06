@@ -5,7 +5,6 @@ import { formatElapsed, formatSessionState, formatTaskState } from "../../lib/pr
 import type {
   FlutterProject,
   ImportedRootInfo,
-  PackagerTab,
   SessionSnapshot,
   TaskSnapshot,
 } from "../../types";
@@ -22,7 +21,6 @@ const props = defineProps<{
   activeSessionId: string;
   tasks: TaskSnapshot[];
   activeTaskId: string;
-  activeView: PackagerTab;
   scanning: boolean;
 }>();
 
@@ -34,22 +32,7 @@ const emit = defineEmits<{
   selectProject: [path: string];
   selectSession: [session: SessionSnapshot];
   selectTask: [task: TaskSnapshot];
-  openView: [view: PackagerTab];
 }>();
-
-interface ToolItem {
-  id: PackagerTab;
-  label: string;
-  mark: string;
-}
-
-const tools: ToolItem[] = [
-  { id: "run", label: "运行与调试", mark: "RUN" },
-  { id: "tests", label: "测试", mark: "TST" },
-  { id: "installer", label: "打包", mark: "PKG" },
-  { id: "git", label: "Git", mark: "GIT" },
-  { id: "commands", label: "自定义命令", mark: "CMD" },
-];
 
 function pathKey(path: string): string {
   return path.trim().replace(/\\/g, "/").replace(/\/+$/, "").toLocaleLowerCase();
@@ -113,28 +96,29 @@ const visibleSessions = computed(() => {
   );
 });
 
-const recentTasks = computed(() => props.tasks.slice(0, 7));
+const visibleTasks = computed(() => {
+  if (!props.activeRootPath) return [];
+  const projectPath = props.activeProjectPath || props.activeRootPath;
+  return props.tasks.filter(
+    (task) =>
+      pathKey(task.projectPath) === pathKey(projectPath) ||
+      (!props.activeProjectPath && isWithin(task.projectPath, props.activeRootPath)),
+  );
+});
 
-const activeCount = computed(
-  () =>
-    props.sessions.filter((session) =>
-      ["preparing", "starting", "running", "paused", "stopping"].includes(session.state),
-    ).length + props.tasks.filter((task) => task.running).length,
-);
+const recentTasks = computed(() => visibleTasks.value.slice(0, 7));
 
-function openTool(view: PackagerTab): void {
-  emit("openView", view);
-}
+
+
 </script>
 
 <template>
   <aside class="workbench-sidebar" aria-label="Flutter 工作台导航">
     <header class="sidebar-head">
       <div class="brand">
-        <span class="brand-mark" aria-hidden="true">FLT</span>
         <span class="brand-copy">
-          <strong>Flutter</strong>
-          <small>调试工作台</small>
+          <strong>项目</strong>
+          <small>导入与运行上下文</small>
         </span>
       </div>
       <button
@@ -250,9 +234,6 @@ function openTool(view: PackagerTab): void {
         <header class="section-head">
           <strong>会话</strong>
           <span>{{ visibleSessions.length }}</span>
-          <button type="button" title="打开当前项目配置" @click="emit('openView', 'project')">
-            配置
-          </button>
         </header>
         <div v-if="!visibleSessions.length" class="section-empty">
           启动项目后，会话会保留在这里
@@ -263,7 +244,7 @@ function openTool(view: PackagerTab): void {
             :key="session.sessionId"
             type="button"
             class="context-row"
-            :class="{ active: session.sessionId === activeSessionId && activeView === 'run' }"
+            :class="{ active: session.sessionId === activeSessionId }"
             @click="emit('selectSession', session)"
           >
             <span class="state-dot" :class="session.state" aria-hidden="true" />
@@ -278,10 +259,7 @@ function openTool(view: PackagerTab): void {
       <section v-if="activeProject" class="nav-section task-section">
         <header class="section-head">
           <strong>后台任务</strong>
-          <span>{{ tasks.length }}</span>
-          <button type="button" title="新建构建任务" @click="emit('openView', 'build')">
-            新建
-          </button>
+          <span>{{ visibleTasks.length }}</span>
         </header>
         <div v-if="!recentTasks.length" class="section-empty">
           构建与命令任务会在后台继续运行
@@ -292,7 +270,7 @@ function openTool(view: PackagerTab): void {
             :key="task.id"
             type="button"
             class="context-row"
-            :class="{ active: task.id === activeTaskId && activeView === 'build' }"
+            :class="{ active: task.id === activeTaskId }"
             :title="task.command ?? task.projectPath"
             @click="emit('selectTask', task)"
           >
@@ -307,28 +285,6 @@ function openTool(view: PackagerTab): void {
 
     </div>
 
-    <section v-if="activeProject" class="nav-section tools-section">
-      <header class="section-head">
-        <strong>工具</strong>
-        <span v-if="activeCount">{{ activeCount }} 运行中</span>
-      </header>
-      <nav class="tool-list" aria-label="工程工具">
-        <button
-          v-for="tool in tools"
-          :key="tool.id"
-          type="button"
-          :class="{ active: activeView === tool.id }"
-          :aria-current="activeView === tool.id ? 'page' : undefined"
-          @click="openTool(tool.id)"
-        >
-          <span class="tool-mark" aria-hidden="true">{{ tool.mark }}</span>
-          <span>{{ tool.label }}</span>
-          <span v-if="tool.id === 'installer' && activeProject.installers.length" class="tool-count">
-            {{ activeProject.installers.length }}
-          </span>
-        </button>
-      </nav>
-    </section>
   </aside>
 </template>
 
@@ -360,21 +316,6 @@ function openTool(view: PackagerTab): void {
   display: flex;
   align-items: center;
   gap: 8px;
-}
-
-.brand-mark {
-  width: 31px;
-  height: 31px;
-  display: grid;
-  flex: 0 0 31px;
-  place-items: center;
-  color: var(--kt-accent);
-  background: var(--kt-accent-soft);
-  border: 1px solid var(--kt-border);
-  border-radius: 7px;
-  font-family: var(--kt-font-mono);
-  font-size: var(--kt-fs-xs);
-  font-weight: 750;
 }
 
 .brand-copy {
@@ -478,13 +419,6 @@ function openTool(view: PackagerTab): void {
 .nav-section + .nav-section {
   margin-top: 4px;
   padding-top: 8px;
-  border-top: 1px solid var(--kt-border);
-}
-
-.tools-section {
-  flex: 0 0 auto;
-  margin: 0 6px;
-  padding: 7px 0 9px;
   border-top: 1px solid var(--kt-border);
 }
 
@@ -785,58 +719,6 @@ function openTool(view: PackagerTab): void {
   color: var(--kt-text-muted);
   font-family: var(--kt-font-mono);
   font-size: var(--kt-fs-xs);
-}
-
-.tool-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.tool-list button {
-  width: 100%;
-  min-width: 0;
-  min-height: 32px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 6px;
-  color: var(--kt-text-muted);
-  text-align: left;
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: var(--kt-radius-xs);
-  cursor: pointer;
-  font-size: var(--kt-fs-xs);
-}
-
-.tool-list button:hover {
-  color: var(--kt-text-dim);
-  background: var(--kt-surface-hover);
-}
-
-.tool-list button.active {
-  color: var(--kt-accent);
-  background: var(--kt-accent-soft);
-  border-color: var(--kt-border);
-}
-
-.tool-mark {
-  width: 25px;
-  flex: 0 0 25px;
-  color: inherit;
-  font-family: var(--kt-font-mono);
-  font-size: var(--kt-fs-xs);
-  font-weight: 700;
-}
-
-.tool-count {
-  margin-left: auto;
-  padding: 0 4px;
-  color: var(--kt-text-muted);
-  background: var(--kt-surface);
-  border-radius: 999px;
-  font-family: var(--kt-font-mono);
 }
 
 .sidebar-empty {

@@ -128,7 +128,7 @@ describe("SessionWorkspace", () => {
     const configButton = [...root.querySelectorAll<HTMLButtonElement>("button")].find(
       (button) => button.textContent?.includes("返回配置"),
     );
-    expect(configButton?.title).toContain("返回项目配置");
+    expect(configButton?.title).toContain("返回启动配置");
 
     configButton?.click();
     await nextTick();

@@ -240,6 +240,49 @@ pub fn find_installer_script(project: &Path) -> Option<(PathBuf, &'static str)> 
     candidates.into_iter().find(|(path, _)| path.is_file())
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ProjectInstallerScriptContract {
+    Positional,
+    DirectBuild,
+}
+
+fn project_installer_script_contract(script: &Path) -> ProjectInstallerScriptContract {
+    let Ok(text) = fs::read_to_string(script) else {
+        return ProjectInstallerScriptContract::Positional;
+    };
+    let lower = text.to_ascii_lowercase();
+    let Some(param_start) = lower.find("param") else {
+        return ProjectInstallerScriptContract::Positional;
+    };
+    let source = &lower[param_start..];
+    let Some(open) = source.find('(') else {
+        return ProjectInstallerScriptContract::Positional;
+    };
+    let mut depth = 0usize;
+    let mut close = None;
+    for (index, character) in source[open..].char_indices() {
+        match character {
+            '(' => depth += 1,
+            ')' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    close = Some(open + index);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let param_block = close
+        .map(|close| &source[open + 1..close])
+        .unwrap_or(source);
+    if param_block.contains("$buildnumber") && !param_block.contains("$outputdir") {
+        ProjectInstallerScriptContract::DirectBuild
+    } else {
+        ProjectInstallerScriptContract::Positional
+    }
+}
+
 fn installer_dir(project: &Path) -> PathBuf {
     project.join("installer/out")
 }
@@ -809,6 +852,46 @@ fn is_new_installer(before: &HashMap<String, (u64, u64)>, item: &Value) -> bool 
         .unwrap_or(true)
 }
 
+fn split_version_and_build(version: &str) -> (String, String) {
+    let trimmed = version.trim();
+    match trimmed.split_once('+') {
+        Some((name, build)) => {
+            let name = name.trim();
+            let build = build.trim();
+            (
+                if name.is_empty() {
+                    "0.0.0".into()
+                } else {
+                    name.to_string()
+                },
+                if build.is_empty() {
+                    "0".into()
+                } else {
+                    build.to_string()
+                },
+            )
+        }
+        None => (
+            if trimmed.is_empty() {
+                "0.0.0".into()
+            } else {
+                trimmed.to_string()
+            },
+            "0".into(),
+        ),
+    }
+}
+
+fn newest_generated_installer(
+    before: &HashMap<String, (u64, u64)>,
+    directory: &Path,
+) -> Option<PathBuf> {
+    list_installer_files_from(directory)
+        .into_iter()
+        .find(|item| is_new_installer(before, item))
+        .and_then(|item| item.get("path").and_then(Value::as_str).map(PathBuf::from))
+}
+
 fn package_windows(params: Value, job: &PackageJob) -> Result<Value, String> {
     let project = PathBuf::from(required_string(&params, "projectPath")?);
     let env_name = params
@@ -845,12 +928,14 @@ fn package_windows(params: Value, job: &PackageJob) -> Result<Value, String> {
 
     let makensis = find_makensis();
     let mut used_project_script = false;
+    let mut direct_build_output = None;
     if let Some((script, kind)) = find_installer_script(&project) {
         if kind == "nsis" {
             job.log(
                 "stdout",
                 format!("复用项目 NSIS 脚本：{}", script.display()),
             );
+            let contract = project_installer_script_contract(&script);
             let mut command = Command::new("powershell.exe");
             command
                 .args([
@@ -859,25 +944,59 @@ fn package_windows(params: Value, job: &PackageJob) -> Result<Value, String> {
                     "-ExecutionPolicy",
                     "Bypass",
                     "-File",
-                    &script.to_string_lossy(),
-                    &release.to_string_lossy(),
-                    &version,
-                    env_name,
-                    &output_dir.to_string_lossy(),
                 ])
+                .arg(&script)
                 .current_dir(&project);
+            let display = match contract {
+                ProjectInstallerScriptContract::Positional => {
+                    command
+                        .arg(&release)
+                        .arg(&version)
+                        .arg(env_name)
+                        .arg(&output_dir);
+                    format!(
+                        "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"{}\" \"{}\" \"{}\" \"{}\" \"{}\"",
+                        script.display(),
+                        release.display(),
+                        version,
+                        env_name,
+                        output_dir.display()
+                    )
+                }
+                ProjectInstallerScriptContract::DirectBuild => {
+                    let (base_version, build_number) = split_version_and_build(&version);
+                    let build_dir = project.join("build/bin");
+                    let build_before = installer_snapshot(&build_dir);
+                    direct_build_output = Some((build_dir, build_before));
+                    job.log(
+                        "stdout",
+                        format!(
+                            "适配项目脚本参数：ReleaseDir / Version={base_version} / BuildNumber={build_number} / EnvName={env_name}"
+                        ),
+                    );
+                    command
+                        .arg("-ReleaseDir")
+                        .arg(&release)
+                        .arg("-Version")
+                        .arg(&base_version)
+                        .arg("-BuildNumber")
+                        .arg(&build_number)
+                        .arg("-EnvName")
+                        .arg(env_name);
+                    format!(
+                        "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"{}\" -ReleaseDir \"{}\" -Version \"{}\" -BuildNumber \"{}\" -EnvName \"{}\"",
+                        script.display(),
+                        release.display(),
+                        base_version,
+                        build_number,
+                        env_name
+                    )
+                }
+            };
             if let Some(makensis) = makensis.as_ref() {
                 command.env("MAKENSIS", makensis);
                 job.log("stdout", format!("使用 NSIS：{}", makensis.display()));
             }
-            let display = format!(
-                "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"{}\" \"{}\" \"{}\" \"{}\" \"{}\"",
-                script.display(),
-                release.display(),
-                version,
-                env_name,
-                output_dir.display()
-            );
             let status = run_logged_command(command, job, &display)?;
             if !status.success() {
                 return Err(format!(
@@ -923,15 +1042,31 @@ fn package_windows(params: Value, job: &PackageJob) -> Result<Value, String> {
     if job.cancelled.load(Ordering::SeqCst) {
         return Err("安装包任务已停止".into());
     }
-    let generated = list_installer_files_from(&output_dir)
-        .into_iter()
-        .find(|item| is_new_installer(&before, item))
-        .and_then(|item| item.get("path").and_then(Value::as_str).map(PathBuf::from));
-    let source = generated.ok_or_else(|| {
-        format!(
+    let mut generated = newest_generated_installer(&before, &output_dir);
+    if generated.is_none() {
+        if let Some((build_dir, build_before)) = direct_build_output.as_ref() {
+            generated = newest_generated_installer(build_before, build_dir);
+            if let Some(source) = generated.as_ref() {
+                job.log(
+                    "stdout",
+                    format!(
+                        "项目脚本输出到 {}，正在回收到配置输出目录",
+                        source.display()
+                    ),
+                );
+            }
+        }
+    }
+    let source = generated.ok_or_else(|| match direct_build_output.as_ref() {
+        Some((build_dir, _)) => format!(
+            "安装脚本返回成功，但未在 {} 或 {} 中发现本次产生的新 EXE",
+            output_dir.display(),
+            build_dir.display()
+        ),
+        None => format!(
             "安装脚本返回成功，但未在 {} 中发现本次产生的新 EXE",
             output_dir.display()
-        )
+        ),
     })?;
     job.log("stdout", format!("检测到新安装包：{}", source.display()));
     let destination = output_dir.join(format!("{artifact_stem}.exe"));
@@ -1002,6 +1137,19 @@ mod tests {
             script_dir.join("build_nsis.ps1"),
             format!(
                 "param([string]$ReleaseDir,[string]$Version,[string]$EnvName,[string]$OutputDir)\n{body}\n"
+            ),
+        )
+        .unwrap();
+    }
+
+    #[cfg(target_os = "windows")]
+    fn write_direct_build_nsis_script(root: &Path, body: &str) {
+        let script_dir = root.join("installer/windows");
+        fs::create_dir_all(&script_dir).unwrap();
+        fs::write(
+            script_dir.join("build_nsis.ps1"),
+            format!(
+                "param([string]$ReleaseDir,[string]$Version,[string]$BuildNumber,[string]$EnvName='prod')\n{body}\n"
             ),
         )
         .unwrap();
@@ -1113,6 +1261,39 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.contains("未在"));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn adapts_direct_build_script_contract_and_reclaims_build_bin_output() {
+        let root = packaging_fixture("installer-direct-build-contract");
+        write_direct_build_nsis_script(
+            &root,
+            r#"$ErrorActionPreference = 'Stop'
+if ($Version -ne '1.0.0') { throw "unexpected version: $Version" }
+if ($BuildNumber -ne '1') { throw "unexpected build: $BuildNumber" }
+if ($EnvName -ne 'prod') { throw "unexpected environment: $EnvName" }
+$outDir = Join-Path $PSScriptRoot '..\..\build\bin'
+New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+Set-Content -LiteralPath (Join-Path $outDir 'legacy-script-output.exe') -Value 'fixture'"#,
+        );
+        let result = package_windows(
+            json!({
+                "projectPath": root,
+                "envName": "prod",
+                "appName": "Demo",
+                "publisher": "Kitova",
+                "outputDirectory": "installer/out"
+            }),
+            &test_job(),
+        )
+        .unwrap();
+        let newest = result.get("newest").and_then(Value::as_object).unwrap();
+        let path = PathBuf::from(newest.get("path").and_then(Value::as_str).unwrap());
+        assert_eq!(path, root.join("installer/out/Demo-prod-1.0.0.1.exe"));
+        assert!(path.is_file());
+        assert!(!root.join("build/bin/legacy-script-output.exe").exists());
         let _ = fs::remove_dir_all(root);
     }
 

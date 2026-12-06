@@ -56,21 +56,18 @@ const consoleEl = useTemplateRef<HTMLElement>("console");
 const platforms = computed(() => [
   {
     id: "android" as const,
-    mark: "AND",
     label: "Android",
     detail: props.config.androidTarget === "appbundle" ? "AAB" : "APK",
     available: props.project.hasAndroid !== false,
   },
   {
     id: "ios" as const,
-    mark: "IOS",
     label: "iOS",
     detail: props.config.iosTarget === "ipa" ? "IPA" : "APP",
     available: props.project.hasIos !== false,
   },
   {
     id: "windows" as const,
-    mark: "WIN",
     label: "Windows",
     detail: props.config.createWindowsInstaller ? "EXE + NSIS" : "Release",
     available: props.project.hasWindows,
@@ -265,7 +262,6 @@ function updateEnvironment(patch: Partial<PackagingEnvironmentProfile>): void {
         "
         @click="selectPlatform(platform.id)"
       >
-        <span class="platform-mark" aria-hidden="true">{{ platform.mark }}</span>
         <span class="platform-copy">
           <strong>{{ platform.label }}</strong>
           <small>{{ platform.available ? platform.detail : "工程未包含" }}</small>
@@ -280,7 +276,6 @@ function updateEnvironment(patch: Partial<PackagingEnvironmentProfile>): void {
             <strong>{{ targetLabel }}</strong>
             <span>{{ project.name }} · {{ project.version }}</span>
           </div>
-          <span class="platform-pill">{{ config.platform }}</span>
         </header>
 
         <div class="config-scroll">
@@ -417,27 +412,39 @@ function updateEnvironment(patch: Partial<PackagingEnvironmentProfile>): void {
               </button>
             </div>
 
-            <label v-else class="check-row">
-              <input
-                type="checkbox"
-                :checked="config.createWindowsInstaller"
-                @change="
-                  emit('updateConfig', {
-                    createWindowsInstaller: ($event.target as HTMLInputElement).checked,
-                  })
-                "
-              />
-              <span>
-                <strong>构建完成后生成 NSIS 安装包</strong>
-                <small>
-                  {{
-                    project.installerKind === "nsis" && project.installerScript
-                      ? `复用项目脚本：${project.installerScript}`
-                      : "未检测到项目 NSIS 脚本，将使用内置模板（需要 makensis.exe）"
-                  }}
-                </small>
-              </span>
-            </label>
+            <div v-else class="windows-choice">
+              <label class="check-row">
+                <input
+                  type="checkbox"
+                  :checked="config.createWindowsInstaller"
+                  @change="
+                    emit('updateConfig', {
+                      createWindowsInstaller: ($event.target as HTMLInputElement).checked,
+                    })
+                  "
+                />
+                <span>
+                  <strong>构建完成后生成 NSIS 安装包</strong>
+                  <small>
+                    {{
+                      project.installerKind === "nsis" && project.installerScript
+                        ? `复用项目脚本：${project.installerScript}`
+                        : "未检测到项目 NSIS 脚本，将使用内置模板（需要 makensis.exe）"
+                    }}
+                  </small>
+                </span>
+              </label>
+              <button
+                v-if="project.releaseDir"
+                type="button"
+                class="secondary-package-action"
+                :disabled="packaging || artifactBusy || activeTaskRunning"
+                title="复用现有 Windows Release 产物，不重新执行 Flutter 构建"
+                @click="emit('packageWindows')"
+              >
+                仅复用现有 Release 重打安装包
+              </button>
+            </div>
           </section>
 
           <template v-if="config.platform === 'windows' && config.createWindowsInstaller">
@@ -472,30 +479,36 @@ function updateEnvironment(patch: Partial<PackagingEnvironmentProfile>): void {
             </section>
           </template>
 
-          <div class="field-grid advanced-fields">
-            <label class="field args-field">
-              <span>Flutter 构建参数，每行一个</span>
-              <textarea
-                :value="config.args"
-                rows="3"
-                spellcheck="false"
-                placeholder="--release&#10;--dart-define=API_URL=https://example.com"
-                @input="emit('updateConfig', { args: ($event.target as HTMLTextAreaElement).value })"
-              />
-            </label>
-            <label class="field">
-              <span>构建完成后定位目录（可选）</span>
-              <input
-                :value="config.outputDirectory"
-                placeholder="相对项目或绝对路径"
-                @input="
-                  emit('updateConfig', {
-                    outputDirectory: ($event.target as HTMLInputElement).value,
-                  })
-                "
-              />
-            </label>
-          </div>
+          <details class="packaging-advanced">
+            <summary>
+              <strong>高级构建参数</strong>
+              <span>手动 Flutter 参数与构建完成后定位目录</span>
+            </summary>
+            <div class="field-grid advanced-fields">
+              <label class="field args-field">
+                <span>Flutter 构建参数，每行一个</span>
+                <textarea
+                  :value="config.args"
+                  rows="3"
+                  spellcheck="false"
+                  placeholder="--release&#10;--dart-define=API_URL=https://example.com"
+                  @input="emit('updateConfig', { args: ($event.target as HTMLTextAreaElement).value })"
+                />
+              </label>
+              <label class="field">
+                <span>构建完成后定位目录（可选）</span>
+                <input
+                  :value="config.outputDirectory"
+                  placeholder="相对项目或绝对路径"
+                  @input="
+                    emit('updateConfig', {
+                      outputDirectory: ($event.target as HTMLInputElement).value,
+                    })
+                  "
+                />
+              </label>
+            </div>
+          </details>
 
           <div class="platform-hint">{{ platformHint }}</div>
 
@@ -520,15 +533,6 @@ function updateEnvironment(patch: Partial<PackagingEnvironmentProfile>): void {
                 @click="archiveAllArtifacts"
               >
                 {{ artifactBusy && !artifactBusyPath ? "归档中" : "一键归档" }}
-              </button>
-              <button
-                v-if="config.platform === 'windows'"
-                type="button"
-                :disabled="packaging || artifactBusy || !project.releaseDir || activeTaskRunning"
-                title="使用现有 Windows Release 产物重新生成 NSIS"
-                @click="emit('packageWindows')"
-              >
-                {{ packaging ? "生成中" : "仅生成安装包" }}
               </button>
             </header>
             <div v-if="!packagingArtifacts.length" class="artifact-empty">
@@ -742,21 +746,6 @@ function updateEnvironment(patch: Partial<PackagingEnvironmentProfile>): void {
   opacity: 0.44;
 }
 
-.platform-mark {
-  width: 33px;
-  height: 29px;
-  display: grid;
-  flex: 0 0 33px;
-  place-items: center;
-  color: inherit;
-  background: var(--kt-surface-2);
-  border: 1px solid var(--kt-border);
-  border-radius: 5px;
-  font-family: var(--kt-font-mono);
-  font-size: var(--kt-fs-xs);
-  font-weight: 750;
-}
-
 .platform-copy {
   min-width: 0;
   display: flex;
@@ -828,7 +817,6 @@ function updateEnvironment(patch: Partial<PackagingEnvironmentProfile>): void {
   white-space: nowrap;
 }
 
-.platform-pill,
 .state-pill {
   flex: 0 0 auto;
   padding: 1px 6px;
@@ -1036,6 +1024,77 @@ function updateEnvironment(patch: Partial<PackagingEnvironmentProfile>): void {
   font-size: var(--kt-fs-xs);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.windows-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.secondary-package-action {
+  align-self: flex-start;
+  min-height: 28px;
+  padding: 0 9px;
+  color: var(--kt-accent);
+  background: var(--kt-accent-soft);
+  border: 1px solid var(--kt-border);
+  border-radius: var(--kt-radius-sm);
+  cursor: pointer;
+  font-size: var(--kt-fs-xs);
+}
+
+.secondary-package-action:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.packaging-advanced {
+  margin-top: 10px;
+  overflow: hidden;
+  background: var(--kt-surface-2);
+  border: 1px solid var(--kt-border);
+  border-radius: var(--kt-radius-sm);
+}
+
+.packaging-advanced summary {
+  min-height: 34px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  color: var(--kt-text-dim);
+  cursor: pointer;
+  list-style: none;
+}
+
+.packaging-advanced summary::-webkit-details-marker {
+  display: none;
+}
+
+.packaging-advanced summary::after {
+  content: "展开";
+  margin-left: auto;
+  color: var(--kt-text-muted);
+  font-size: var(--kt-fs-xs);
+}
+
+.packaging-advanced[open] summary::after {
+  content: "收起";
+}
+
+.packaging-advanced summary strong {
+  font-size: var(--kt-fs-xs);
+}
+
+.packaging-advanced summary span {
+  color: var(--kt-text-muted);
+  font-size: var(--kt-fs-xs);
+}
+
+.packaging-advanced .advanced-fields {
+  padding: 10px;
+  border-top: 1px solid var(--kt-border);
 }
 
 .target-choices {

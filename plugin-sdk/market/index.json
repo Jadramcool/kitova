@@ -49,11 +49,11 @@
     {
       "id": "flutter-packager",
       "name": "Flutter 调试工作台",
-      "version": "1.1.1",
-      "description": "面向 Flutter 工程的运行、调试、热重载、后台构建、测试、Git 与 Android / iOS / Windows 打包工作台",
+      "version": "2.1.0",
+      "description": "聚焦 Flutter 调试、Android / iOS / Windows 打包和 Git 的桌面工作台",
       "author": "Kitova",
-      "download": "packages/flutter-packager-1.1.1.zip",
-      "sha256": "91e67309a4118a15f22230f1a92642abbf895ce98edd3249d9807bdd026e533f"
+      "download": "packages/flutter-packager-2.1.0.zip",
+      "sha256": "be838ffbf5db3a1e5bd4d0515ffb489398094194a27e2758ba7065ba8252fb06"
     },
     {
       "id": "local-search",

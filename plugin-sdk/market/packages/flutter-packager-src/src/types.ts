@@ -1,11 +1,6 @@
-export type PackagerTab =
-  | "project"
-  | "build"
-  | "run"
-  | "tests"
-  | "installer"
-  | "git"
-  | "commands";
+export type PackagerTab = "debug" | "package" | "git";
+export type DebugView = "config" | "session" | "tests";
+export type RepositoryView = "git" | "commands";
 export type RunMode = "debug" | "profile" | "release";
 export type RunStream = "stdout" | "stderr";
 

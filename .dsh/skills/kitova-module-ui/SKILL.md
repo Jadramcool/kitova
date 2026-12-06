@@ -1,6 +1,6 @@
 ---
 name: kitova-module-ui
-description: "Kitova 插件 UI 设计与实现规范。新增、修改、重构或评审任何 Kitova 插件页面、独立插件窗口、module 插件、plugin.json 窗口配置、插件主题、表单、预览区、状态和快捷键时必须使用；触发词包括插件 UI、插件窗口、独立窗口、plugin://、plugin.json、decorations、插件主题、插件页面、模块插件、市场插件。不要把它当作宿主主应用页面规范。"
+description: "Kitova 插件 UI 设计与实现规范。新增、修改、重构或评审任何 Kitova 插件页面、独立插件窗口、module 插件、plugin.json 窗口配置、插件主题、表单、预览区、状态和快捷键时必须使用；触发词包括插件 UI、插件窗口、独立窗口、plugin://、plugin.json、decorations、插件主题、插件页面、模块插件、市场插件、高 DPI、DPI 缩放、2K、4K、字体太小、多分辨率。不要把它当作宿主主应用页面规范。"
 ---
 
 # Kitova 插件 UI 规范
@@ -11,12 +11,15 @@ description: "Kitova 插件 UI 设计与实现规范。新增、修改、重构�
 
 插件是宿主分配的 `plugin://` WebView 窗口，不是主应用里的 Vue 路由页。它需要共享 Kitova 的视觉语言，但**不能复制主应用的 48px 顶栏、224px 侧栏、白色工作纸面或一级导航**。
 
+非视觉的契约、开发目录、市场包和主程序能力接入走同级 [kitova-plugin-development](../kitova-plugin-development/SKILL.md)。本 skill 只负责插件窗口呈现；不要把插件页组件搬进宿主快捷面板。
+
 ## 适用范围
 
 适用：
 
 - `module` 类型插件及其完整独立窗口；
-- 通过 `window.decorations = false` 自绘标题栏的插件；
+- 声明 `window.chrome = "host"`、由宿主提供标题栏与 Footer 的插件；
+- 通过 `window.chrome = "custom"` / `decorations: false` 自绘标题栏的插件；
 - `plugin-sdk/market/packages/*-src/`、系统插件和开发目录里的插件 UI；
 - 插件里的表单、预览、结果、历史、空态、错误态、底部快捷键栏；
 - 插件清单中与窗口尺寸、图标和功能入口相关的 UI 决策。
@@ -52,13 +55,13 @@ description: "Kitova 插件 UI 设计与实现规范。新增、修改、重构�
 
 ## 插件窗口外壳
 
-### 使用系统标题栏
+### 原生标题栏
 
-默认 `decorations: true`。此时不要在页面顶部再造一条“假标题栏”，直接从插件页头或内容开始。
+默认 `chrome: "native"`。此时不要在页面顶部再造一条“假标题栏”，直接从插件页头或内容开始。
 
-### 自绘标题栏
+### 宿主标题栏（推荐给完整工具）
 
-需要稳定品牌、页签和窗控时，在 `plugin.json` 声明：
+需要稳定品牌、页签、窗控和 Footer 时，在 `plugin.json` 声明：
 
 ```json
 {
@@ -68,15 +71,70 @@ description: "Kitova 插件 UI 设计与实现规范。新增、修改、重构�
     "minWidth": 900,
     "minHeight": 600,
     "decorations": false,
+    "chrome": "host",
     "resizable": true
   }
 }
 ```
 
-自绘标题栏遵循二维码插件的现有模式：
+宿主 Shell 负责：
+
+- 插件名称、版本和状态徽标；
+- 2–5 个一级页签；
+- 置顶、最小化、最大化 / 还原、关闭；
+- 底部状态和快捷键提示；
+- iframe 尺寸与窗口生命周期。
+
+插件内容只渲染业务界面，通过 `window.KitovaChrome` 同步状态：
+
+```js
+window.KitovaChrome?.setState({
+  title: "JSON 工具",
+  badge: "仅本地处理",
+  tabs: [
+    { id: "edit", label: "编辑" },
+    { id: "diff", label: "比对" },
+  ],
+  activeTab: "edit",
+  footerItems: [{ keys: ["Ctrl", "Enter"], label: "格式化" }],
+  footerStatus: "已就绪",
+  footerTone: "ok",
+});
+
+window.KitovaChrome?.onTab((id) => {
+  // 切换插件内部视图
+});
+```
+
+关闭前需要保存时调用统一桥 `window.KitovaWindow?.close()`；需要阻止关闭时仍使用
+`window.KitovaChrome?.onBeforeClose(() => busy ? false : true)`，不要在 Host iframe 内直接注册 Tauri `onCloseRequested`。
+Host 内容页不得再绘制第二条标题栏或 Footer，也不要把全局快捷键重复画在页内。
+参考实现：`plugin-sdk/market/packages/qrcode-src/`、
+`plugin-sdk/market/packages/json-formatter-src/`。
+
+### 自绘标题栏
+
+只有需要完全控制窗口外壳时才使用 `chrome: "custom"`：
+
+```json
+{
+  "window": {
+    "width": 1080,
+    "height": 720,
+    "minWidth": 900,
+    "minHeight": 600,
+    "decorations": false,
+    "chrome": "custom",
+    "resizable": true
+  }
+}
+```
+
+自绘标题栏遵循旧版二维码插件的模式：
 
 - 固定 36px 高，背景/文字/边框使用 `--kt-chrome-*`；
 - 左侧放插件身份图标与标题，中部按需放 2–5 个一级 tab，右侧放置顶、最小化、最大化/还原、关闭；
+- 所有窗控统一调用 `window.KitovaWindow`：`close()`、`minimize()`、`toggleMaximize()`、`setAlwaysOnTop()`；不要使用浏览器 `window.close()`；
 - 只有 2–5 个同等层级的模式才放标题栏 tab；更多设置应进入页面工具栏或内容；
 - 标题、空白和间隔区可设置 `data-tauri-drag-region`，按钮、tab 和输入控件不可拖拽；
 - 窗控使用线性 SVG，`fill: none`、`stroke: currentColor`，每个按钮有 `aria-label`；
@@ -89,7 +147,7 @@ description: "Kitova 插件 UI 设计与实现规范。新增、修改、重构�
 
 ```text
 窗口根节点 100vh，flex column，overflow hidden
-├─ 自绘标题栏（有 decorations=false 时） 36px
+├─ 原生标题栏 / 自绘标题栏（仅 native/custom）
 ├─ 可选草稿/警告条
 ├─ 主内容 flex:1; min-height:0
 └─ 可选底部快捷键/状态栏
@@ -150,8 +208,171 @@ description: "Kitova 插件 UI 设计与实现规范。新增、修改、重构�
 - 界面字体优先 Segoe UI Variable Text / Segoe UI / Microsoft YaHei UI；
 - 技术值、载荷、版本和日志使用 Cascadia Mono / Consolas；
 - 字号集中在 `--kt-fs-xs` 到 `--kt-fs-lg`；独立窗口页标题可用 `--kt-fs-2xl`，不使用网页式 32–48px 标题；
+- 正文、输入值、按钮和可操作标签不得低于 `--kt-fs-sm`；
+- 辅助元数据不得低于 `--kt-fs-xs`；禁止为了塞内容写 6–10px 的正文；
+- 固定像素字号只允许用于画布、图片水印等**内容型渲染**，不得用于 UI 文本；
 - 间距走 4px 栅格；圆角优先 6 / 8 / 12 / 16px 令牌；
 - 数字进度、字符数、尺寸与耗时使用 `tabular-nums`。
+
+### 多分辨率、DPI 与缩放
+
+这是所有插件页面的强制规范。目标是：**1080p、2K、4K 以及 100% / 125% / 150% Windows
+缩放下，保持相同的字号层级、控件关系和视觉密度。** 不是把整个界面简单等比放大。
+
+#### 先区分四件事
+
+| 概念           | 说明                              | 用途                     |
+| -------------- | --------------------------------- | ------------------------ |
+| 物理像素       | 显示器真实像素，如 3840×2160      | 判断 2K / 4K 舒适档位    |
+| 逻辑像素 / DIP | 系统 DPI 缩放后的应用坐标         | 窗口尺寸、布局、点击区域 |
+| 窗口宽度       | 当前 WebView 可用宽度             | 响应式断点、列数、折叠   |
+| 字号倍率       | 在系统 DPI 之上额外调整文字舒适度 | 2K / 4K 字体增强         |
+
+必须遵守：
+
+- **布局看窗口宽度**
+- **字号看物理分辨率**
+- **系统 DPI 交给 Windows / WebView**
+- **图标与图片使用矢量或倍图**
+
+不能按插件窗口宽度判断“2K / 4K”。同一个 1220px 插件窗口可能出现在 1080p、2K 或 4K 屏幕上。
+
+#### 推荐的三层处理
+
+1. **系统 DPI 层**
+   - 使用逻辑像素和布局系统，不按物理像素写坐标
+   - 不关闭 Per-Monitor DPI Awareness
+   - 窗口拖动到不同 DPI 显示器后必须重新计算
+
+2. **布局响应层**
+   - 三栏、两栏、单栏按插件窗口宽度切换
+   - 面板内部独立滚动，窗口整体不滚动
+   - 始终声明并验证 `minWidth` / `minHeight`
+   - 不把整个页面写死成固定像素坐标
+
+3. **字号舒适层**
+   - 使用 `initDisplayScale()` 估算物理宽度
+   - 只放大字号、图标、行高和必要的控件高度
+   - 不做整页 `zoom` 或 `transform: scale()`
+
+#### 强制初始化
+
+仓库内 Vue 插件必须在 `createApp(...).mount(...)` 前调用：
+
+```ts
+import { initDisplayScale } from "@host/lib/displayScale";
+
+initDisplayScale();
+createApp(App).mount("#app");
+```
+
+`initDisplayScale()` 会使用 `screen.width × devicePixelRatio` 估算物理宽度，并写入：
+
+- `--kt-screen-scale`
+- `data-screen-scale="standard | high | ultra"`
+- `data-screen-scale-value`
+
+默认舒适档位：
+
+| 物理宽度    | 倍率 | 说明                 |
+| ----------- | ---: | -------------------- |
+| < 2200px    | 1.00 | 1080p / 2K 高缩放    |
+| 2200–3199px | 1.12 | 2K 100% / 4K 150% 等 |
+| >= 3200px   | 1.25 | 4K 100% / 4K 125% 等 |
+
+这些阈值是视觉基线，不是布局断点；调整前必须在完整验证矩阵下截图对比。
+
+纯 HTML 插件不能导入宿主模块时，复制同等逻辑：
+
+```js
+const physicalWidth = screen.width * devicePixelRatio;
+const scale = physicalWidth >= 3200 ? 1.25 : physicalWidth >= 2200 ? 1.12 : 1;
+document.documentElement.style.setProperty("--kt-screen-scale", String(scale));
+```
+
+```css
+html {
+  font-size: calc(16px * var(--kt-screen-scale, 1));
+}
+```
+
+#### 字号与控件尺度
+
+- UI 文本必须使用 `--kt-fs-*`、`--kt-icon-*` 或 rem，不写 6–10px 固定字号；
+- 正文、输入值、按钮和可操作标签不得低于 `--kt-fs-sm`；
+- 辅助元数据不得低于 `--kt-fs-xs`；
+- 页标题使用 `--kt-fs-lg` / `--kt-fs-xl`，不要用网页式 32–48px Hero 标题；
+- 允许固定 px 的例外：Canvas 水印、图片内容、代码画布等**非 UI 内容渲染**；
+- 字号放大后同步检查按钮高度、输入框高度、行高和图标；
+- 控件触控/点击区域不得因密度变化低于约 28px；
+- 需要梯度缩放时，优先使用 `calc(Npx * var(--kt-screen-scale))`，不要复制多套组件。
+
+#### 布局断点
+
+断点依据**窗口或容器宽度**，而不是屏幕物理宽度。典型桌面工具可使用：
+
+```text
+< 900px       单栏 / 折叠辅助面板
+900–1199px    两栏，主操作保持可见
+1200–1599px   标准三栏
+>= 1600px     增加留白或辅助信息，不无限拉宽正文
+```
+
+必须做到：
+
+- 双栏变单栏时，主操作、导入按钮和导出入口不能消失；
+- 表格/列表列多时优先内部横向滚动或减少次要列，不能裁掉关键字段；
+- 最小窗口下允许面板滚动，不允许整页横向滚动；
+- 高分辨率下不要滥用更多列，避免信息跨度过大；
+- 同一组件在不同窗口宽度下保持原有信息优先级。
+
+#### 图标与图片
+
+- UI 图标优先使用 SVG、Segoe Fluent Icons / MDL2 Assets 或 `--kt-icon-*`；
+- 不使用单一低分辨率位图作为界面图标；
+- 内容图片使用 `image-set()`、`srcset` 或原始分辨率；
+- Canvas 输出与 UI 字号缩放解耦，不能把屏幕倍率写进图片内容；
+- 主题、滤镜和缩放不得污染图片、二维码、代码高亮等业务内容。
+
+#### 多显示器与变化响应
+
+- 监听窗口 `resize`、屏幕方向变化和 DPI 变化；
+- 窗口移动到另一块显示器后重新计算字号档位；
+- 不缓存旧屏幕倍率；
+- 不依赖主显示器分辨率；
+- 截图验证时同时记录：屏幕物理尺寸、Windows 缩放、窗口逻辑尺寸和 `devicePixelRatio`。
+
+#### 禁止事项
+
+- 禁止用整页 `zoom` 解决字号；
+- 禁止用 `transform: scale()` 缩放整个应用；
+- 禁止按 1920×1080 写死坐标；
+- 禁止按插件窗口宽度冒充屏幕分辨率；
+- 禁止用 6–10px 字号塞更多内容；
+- 禁止只测 1080p 100%；
+- 禁止只调整字体却忽略行高、图标和控件高度；
+- 禁止只在 4K 上变大、1080p 上又回到不可读的小字。
+
+#### 验证矩阵
+
+至少验证以下组合：
+
+| 分辨率    | Windows 缩放 | 检查重点                          |
+| --------- | -----------: | --------------------------------- |
+| 1920×1080 |         100% | 基线字号、最小窗口、三栏/两栏切换 |
+| 2560×1440 |         100% | 2K 倍率、面板密度、表格列         |
+| 2560×1440 |         125% | 逻辑窗口变化后的布局              |
+| 3840×2160 |         100% | 4K 倍率、按钮高度、文字是否过大   |
+| 3840×2160 |         150% | 逻辑窗口约 2560px、混合 DPI 场景  |
+
+每个组合都要检查：
+
+- 默认尺寸与最小尺寸；
+- 浅色与深色主题；
+- 无文字裁切、控件重叠、整页横向滚动；
+- 字号层级一致，次要信息仍明显弱于主信息；
+- 用户主操作在最小窗口下仍可达；
+- 截图对比时保持同一信息密度和视觉节奏。
 
 ### 图标
 
@@ -195,7 +416,8 @@ description: "Kitova 插件 UI 设计与实现规范。新增、修改、重构�
 
 ## 主题初始化
 
-插件不继承宿主主窗口的手动主题选择。`decorations: false` 或需要自定义配色的插件必须主动解析原生窗口主题。
+插件内容不继承宿主主窗口的手动主题选择。`host` / `custom` 或需要自定义配色的插件
+仍必须主动解析原生窗口主题；Host Shell 本身使用宿主设计令牌。
 
 仓库内 Vue 插件采用以下顺序：
 
@@ -230,7 +452,7 @@ description: "Kitova 插件 UI 设计与实现规范。新增、修改、重构�
 插件 UI 不能管理宿主权限，也不能提供“自我授权”按钮。
 
 - 只声明业务真正需要的能力；多声明只会增加用户授权成本；
-- 插件窗口只能调用 `storage_*`、`clipboard_*`、`notify`、`native_call` 这组能力桥；
+- 插件窗口只能调用宿主白名单中的能力桥，例如 `storage_*`、`clipboard_*`、`quick_input_take`、`launcher_register_provider` / `launcher_query_response`、`notify`、`native_call`；具体以 `src-tauri/capabilities/plugin.json` 为准；
 - 调用失败时区分“未声明”“未授权”“原生进程失败”“用户取消”等不同原因；
 - 权限错误应说明用户需要到宿主的插件管理页处理，不要承诺在当前窗口内修复；
 - 原生调用处理 loading 与超时，不要在没有反馈的情况下冻结界面；
@@ -273,7 +495,8 @@ description: "Kitova 插件 UI 设计与实现规范。新增、修改、重构�
 
 - `name` 与窗口标题一致，名称不超过 32 字符；
 - 有界面的功能使用 `kind: "module"` 并提供 `entry`；
-- 声明 `decorations: false` 时，页面一定实现了完整标题栏与窗控；
+- 声明 `chrome: "host"` 时，页面没有重复标题栏，并正确提交 `KitovaChrome` 状态；
+- 声明 `chrome: "custom"` 或旧清单 `decorations: false` 时，页面实现完整标题栏与窗控；
 - `width` / `height` / `minWidth` / `minHeight` 与真实布局一致；
 - 功能的 `icon` 使用 Fluent Icons / MDL2 共有码位，不使用 emoji；
 - `features[].permissions` 是插件 `permissions` 的子集；
@@ -284,17 +507,18 @@ description: "Kitova 插件 UI 设计与实现规范。新增、修改、重构�
 
 1. 判断 `action` / `module` / `widget`，UI 工作只落在 `module`。
 2. 找到插件目录、`plugin.json` 和现有入口，不要只改一个孤立的 HTML 文件。
-3. 决定系统标题栏还是自绘标题栏；自绘时一次补齐拖动与四个窗控（置顶、最小化、最大化 / 还原、关闭）。
+3. 优先选择 `native` 或 `host`；只有完全控制外壳时才用 `custom`，并一次补齐拖动与四个窗控。
 4. 选择业务布局，明确主任务、辅助预览和唯一主操作。
 5. 建立主题、令牌、按钮、字段、panel、empty 和底部快捷键语言。
 6. 接入真实能力桥：storage、clipboard、notification、native；补齐空/加载/错误/禁用。
-7. 在默认尺寸与最小尺寸截图检查，再测浅色/深色、焦点和长文本。
+7. 在默认尺寸与最小尺寸截图检查，并在 2K/4K 模拟屏幕下验证 `initDisplayScale()`；再测浅色/深色、焦点和长文本。
 8. 构建并打包插件；若插件在市场中，同步更新版本、清单和包内容。
 
 ## 常见错误
 
 - 把插件做成主应用的精简版，重复添加一级侧栏或 48px 顶栏；
-- 声明 `decorations: false` 却没有完整实现拖动、置顶、最小化、最大化和关闭；
+- 声明 `chrome: "host"` 却仍自绘标题栏 / Footer，或没有提交 `KitovaChrome` 状态；
+- 声明 `chrome: "custom"` 却没有完整实现拖动、置顶、最小化、最大化和关闭，或没有使用 `window.KitovaWindow`；
 - 在系统标题栏已经存在时再画一条假标题栏；
 - 把插件当作宿主路由，尝试调用权限管理、市场安装或配置命令；
 - 只声明 `storage` 却调用剪贴板，导致点击后才报错；
@@ -316,7 +540,7 @@ description: "Kitova 插件 UI 设计与实现规范。新增、修改、重构�
 形态：module / action（仅说明无 UI）
 入口：plugin-sdk/... 或 <插件目录>
 窗口：decorations；默认尺寸；最小尺寸
-外壳：系统标题栏 / 自绘标题栏
+外壳：原生标题栏 / Host 标题栏 / 自绘标题栏
 页面结构：主工作区 / 辅助区 / 底栏
 能力：storage / clipboard / notification / native
 规范检查：主题、状态、空态、错误、焦点、快捷键
@@ -329,10 +553,13 @@ description: "Kitova 插件 UI 设计与实现规范。新增、修改、重构�
 
 - [ ] 这是插件 UI，没有复制主应用侧栏或白色工作纸面；
 - [ ] `action` 没被强行加入界面，`module` 有明确 `entry`；
-- [ ] `decorations: false` 时存在 36px 自绘标题栏和完整窗控；
+- [ ] `chrome: "host"` 时没有重复外壳，页签、状态与 Footer 已通过 `KitovaChrome` 同步；
+- [ ] `chrome: "custom"` / 旧清单 `decorations: false` 时存在完整自绘标题栏和窗控；
 - [ ] 拖动区与按钮/tab 分离，窗控都有可访问名称；
 - [ ] 主内容区独立滚动，整窗没有纵向或横向页面滚动；
 - [ ] 在清单声明的默认尺寸和最小尺寸下不裁切、不重叠；
+- [ ] 已调用 `initDisplayScale()`，2K/4K 下文字与图标不会仍按 1080p 尺寸显示；
+- [ ] UI 文本没有 6–10px 固定字号，正文/按钮/输入不低于 `--kt-fs-sm`；
 - [ ] 一个区域只有一个视觉主操作，次要动作层级清楚；
 - [ ] 颜色、字体、间距、圆角、阴影有统一语义来源；
 - [ ] 纯 HTML 插件自带样式，不依赖宿主 CSS 注入；
@@ -343,5 +570,6 @@ description: "Kitova 插件 UI 设计与实现规范。新增、修改、重构�
 - [ ] 内容型数据没有被主题色、滤镜或遮罩污染；
 - [ ] 键盘焦点可见，快捷键画在界面上；
 - [ ] 隐私、清空历史和覆盖数据有明确风险说明；
+- [ ] 在 1920×1080、2560×1440、3840×2160 及 125%/150% 缩放下保持统一字号层级；
 - [ ] `plugin.json` 的名称、图标、窗口、权限、features 与 UI 一致；
 - [ ] 开发目录、构建产物和市场安装包使用同一版 UI。

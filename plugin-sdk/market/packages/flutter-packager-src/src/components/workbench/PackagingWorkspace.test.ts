@@ -116,6 +116,9 @@ describe("PackagingWorkspace", () => {
     expect(root.querySelector(".artifact-history")?.textContent).toContain(
       "最近 APK",
     );
+    const advanced = root.querySelector<HTMLDetailsElement>("details.packaging-advanced");
+    expect(advanced).not.toBeNull();
+    expect(advanced?.open).toBe(false);
 
     for (const row of root.querySelectorAll<HTMLElement>(".artifact-row")) {
       const buttons = row.querySelectorAll<HTMLButtonElement>("button");
@@ -173,6 +176,7 @@ describe("PackagingWorkspace", () => {
 
     expect(root.textContent).toContain("NSIS 安装包生成中");
     expect(root.textContent).toContain("Processing script");
+    expect(root.textContent).toContain("仅复用现有 Release 重打安装包");
     const stop = [...root.querySelectorAll<HTMLButtonElement>("button")].find(
       (button) => button.textContent?.trim() === "停止",
     );

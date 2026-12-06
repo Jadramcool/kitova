@@ -52,7 +52,7 @@ export function useFlutterPackager() {
   });
   const selectedPath = ref("");
   const search = ref("");
-  const activeTab = ref<PackagerTab>("project");
+  const activeTab = ref<PackagerTab>("debug");
   const scanning = ref(false);
   const notice = ref("");
   const noticeTone = ref<NoticeTone>("muted");
@@ -92,7 +92,7 @@ export function useFlutterPackager() {
     getProjects: () => projects.value,
     refreshProject: (path) => refreshProject(path),
     notify: showNotice,
-    openPackagingTab: () => setTab("installer"),
+    openPackagingTab: () => setTab("package"),
   });
   const artifactsState = useFlutterArtifacts({
     getProject: () => selectedProject.value,
@@ -382,22 +382,15 @@ export function useFlutterPackager() {
 
   function setTab(tab: PackagerTab) {
     activeTab.value = tab;
-    if (tab === "project" && selectedProject.value?.kind !== "workspace") {
-      void sessions.loadDevices(true);
-      sessions.startPolling();
-    }
-    if (tab === "git" && !git.details.value) void git.load();
-    if (tab === "run") {
+    if (tab === "debug") {
       void sessions.loadDevices();
       sessions.startPolling();
-    }
-    if (tab === "build") {
       tasks.startPolling();
     }
-    if (tab === "tests") {
-      void tests.discover();
+    if (tab === "package") {
       tasks.startPolling();
     }
+    if (tab === "git" && !git.details.value) void git.load();
   }
 
   function updateInstallerConfig(patch: Partial<InstallerConfig>) {

@@ -1,24 +1,25 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, shallowRef, watch } from "vue";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import CommandsTab from "./components/CommandsTab.vue";
 import GitTab from "./components/GitTab.vue";
-import BuildTaskCenter from "./components/workbench/BuildTaskCenter.vue";
 import PackagingWorkspace from "./components/workbench/PackagingWorkspace.vue";
 import ProjectWorkspace from "./components/workbench/ProjectWorkspace.vue";
 import SessionWorkspace from "./components/workbench/SessionWorkspace.vue";
 import TestWorkspace from "./components/workbench/TestWorkspace.vue";
 import WorkbenchSidebar from "./components/workbench/WorkbenchSidebar.vue";
-import WorkspaceToolbar from "./components/workbench/WorkspaceToolbar.vue";
-import { useFlutterPackager } from "./composables/useFlutterPackager";
+import WorkflowBar from "./components/workbench/WorkflowBar.vue";
 import { useCompletedBuildSync } from "./composables/useCompletedBuildSync";
+import { useFlutterPackager } from "./composables/useFlutterPackager";
 import { packagingArgs, packagingArtifactPrefix, packagingTarget } from "./lib/model";
 import {
   resolvePrimaryAction,
   type WorkspaceAction,
 } from "./lib/workbenchActions";
 import type {
+  DebugView,
   PackagerTab,
+  RepositoryView,
   SessionSnapshot,
   TaskSnapshot,
 } from "./types";
@@ -31,22 +32,11 @@ const completedBuildSync = useCompletedBuildSync({
   packageInstaller: kit.packageInstaller,
 });
 
-const viewLabels: Record<PackagerTab, string> = {
-  project: "项目配置",
-  build: "构建任务",
-  run: "运行与调试",
-  tests: "测试",
-  installer: "打包",
-  git: "Git",
-  commands: "自定义命令",
-};
+const debugView = shallowRef<DebugView>("config");
+const repositoryView = shallowRef<RepositoryView>("git");
 
 function normalizePath(path: string): string {
   return path.trim().replace(/\\/g, "/").replace(/\/+$/, "").toLocaleLowerCase();
-}
-
-function projectLeaf(path: string): string {
-  return path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 }
 
 function owningRoot(path: string): string {
@@ -63,7 +53,6 @@ function owningRoot(path: string): string {
 
 const selectedProject = computed(() => kit.selectedProject.value);
 const selectedName = computed(() => selectedProject.value?.name ?? "未选择工程");
-const contextLabel = computed(() => viewLabels[kit.activeTab.value]);
 const kindLabel = computed(() => {
   if (selectedProject.value?.kind === "workspace") return "工作区";
   if (selectedProject.value?.kind === "library") return "库";
@@ -73,60 +62,73 @@ const kindLabel = computed(() => {
 const branchLabel = computed(() =>
   selectedProject.value?.git.isRepo ? selectedProject.value.git.branch || "detached" : "",
 );
-const sdkLabel = computed(() => {
-  const explicitPath = selectedProject.value
-    ? kit.store.sdkPathByProject[selectedProject.value.path]
-    : "";
-  if (explicitPath) {
-    const sdk = kit.sdks.available.value.find((item) => normalizePath(item.path) === normalizePath(explicitPath));
-    return sdk && sdk.version !== "unknown" ? sdk.version : projectLeaf(explicitPath);
-  }
-  return "自动解析";
+const selectedSession = computed(() => {
+  const session = kit.sessions.activeSession.value;
+  const project = selectedProject.value;
+  if (!session || !project) return null;
+  return normalizePath(session.projectPath) === normalizePath(project.path) ? session : null;
 });
-const deviceLabel = computed(
-  () =>
-    kit.sessions.selectedDevice.value?.name ??
-    kit.sessions.activeSession.value?.deviceId ??
-    "未选择",
+const selectedSessionLines = computed(() =>
+  selectedSession.value ? kit.sessions.activeLines.value : [],
 );
-const packagingOutputLines = computed(() =>
-  kit.packageLines.value.length || kit.packageTask.value || kit.packageError.value
-    ? kit.packageLines.value
-    : kit.tasks.activeLines.value,
+const selectedRunningSessions = computed(() => {
+  const project = selectedProject.value;
+  if (!project) return [];
+  return kit.sessions.runningSessions.value.filter(
+    (session) => normalizePath(session.projectPath) === normalizePath(project.path),
+  );
+});
+const currentTask = computed(() => kit.tasks.activeTask.value);
+const currentProjectTask = computed(() => {
+  const task = currentTask.value;
+  const project = selectedProject.value;
+  if (!task || !project) return null;
+  return normalizePath(task.projectPath) === normalizePath(project.path) ? task : null;
+});
+const activePackageTask = computed(() =>
+  currentProjectTask.value?.kind === "build" ? currentProjectTask.value : null,
 );
-const showingPackagingOutput = computed(
-  () =>
-    Boolean(kit.packageLines.value.length || kit.packageTask.value || kit.packageError.value),
+const activeTestTask = computed(() =>
+  currentProjectTask.value?.kind === "test" ? currentProjectTask.value : null,
 );
+const activeCommandTask = computed(() =>
+  currentProjectTask.value?.kind === "command" ? currentProjectTask.value : null,
+);
+const activeTestLines = computed(() =>
+  activeTestTask.value ? kit.tasks.activeLines.value : [],
+);
+const activeCommandLines = computed(() =>
+  activeCommandTask.value ? kit.tasks.activeLines.value : [],
+);
+const packageJobVisible = computed(() =>
+  Boolean(kit.packageLines.value.length || kit.packageTask.value || kit.packageError.value),
+);
+const packagingOutputLines = computed(() => {
+  if (packageJobVisible.value) return kit.packageLines.value;
+  return activePackageTask.value ? kit.tasks.activeLines.value : [];
+});
 
 const sessionActive = computed(() =>
-  kit.sessions.activeSession.value
+  selectedSession.value
     ? ["preparing", "starting", "running", "paused", "stopping"].includes(
-        kit.sessions.activeSession.value.state,
+        selectedSession.value.state,
       )
     : false,
 );
 
-const testRunning = computed(() => Boolean(kit.tasks.activeTask.value?.running));
 const primaryAction = computed<WorkspaceAction | null>(() => {
   const project = selectedProject.value;
   if (!project) return null;
   const platform = kit.installerConfig.value.platform;
   return resolvePrimaryAction({
     tab: kit.activeTab.value,
+    debugView: debugView.value,
     isWorkspace: project.kind === "workspace",
     isApp: project.kind === "app",
     sessionActive: sessionActive.value,
-    sessionStopping: kit.sessions.activeSession.value?.state === "stopping",
-    taskRunning: Boolean(kit.tasks.activeTask.value?.running),
+    sessionStopping: selectedSession.value?.state === "stopping",
+    taskRunning: Boolean(activePackageTask.value?.running),
     packaging: kit.packaging.value,
-    defaultBuildName: kit.defaultBuildCommand.value?.name ?? null,
-    testRunning: testRunning.value,
-    testLoading: kit.tests.loading.value,
-    testFileCount: kit.tests.files.value.length,
-    gitRepo: project.git.isRepo,
-    gitBusy: kit.gitBusy.value,
-    selectedCommandName: kit.selectedCommand.value?.name ?? null,
     projectVersion: project.version,
     platform,
     platformAvailable:
@@ -140,66 +142,91 @@ const primaryAction = computed<WorkspaceAction | null>(() => {
   });
 });
 
-const statusLabel = computed(() => {
-  if (kit.scanning.value) return "读取项目中";
-  if (kit.sessions.activeSession.value?.error) return "会话失败";
-  if (kit.sessions.runningSessions.value.length) {
-    return `${kit.sessions.runningSessions.value.length} 个会话运行中`;
+const operationStatus = computed<{
+  label: string;
+  detail: string;
+  tone: "idle" | "running" | "success" | "warning" | "error";
+}>(() => {
+  if (kit.scanning.value) {
+    return { label: "读取项目中", detail: "正在扫描 Flutter 工程", tone: "running" };
+  }
+  if (kit.packaging.value) {
+    return {
+      label: "生成安装包中",
+      detail: `${selectedName.value} · 正在生成安装包`,
+      tone: "running",
+    };
+  }
+  if (activePackageTask.value?.running) {
+    return {
+      label: "打包中",
+      detail: `${selectedName.value} · ${activePackageTask.value.command ?? "打包任务运行中"}`,
+      tone: "running",
+    };
+  }
+  if (selectedSession.value?.error) {
+    return {
+      label: "调试失败",
+      detail: `${selectedName.value} · ${selectedSession.value.error}`,
+      tone: "error",
+    };
+  }
+  if (selectedRunningSessions.value.length) {
+    return {
+      label: `${selectedRunningSessions.value.length} 个调试会话`,
+      detail: `${selectedName.value} · Flutter 调试会话运行中`,
+      tone: "running",
+    };
   }
   if (kit.tasks.runningTasks.value.length) {
-    return `${kit.tasks.runningTasks.value.length} 个任务运行中`;
+    return {
+      label: `${kit.tasks.runningTasks.value.length} 个后台任务`,
+      detail: `${selectedName.value} · 后台任务运行中`,
+      tone: "running",
+    };
   }
   if (selectedProject.value?.git.dirty) {
-    return `${selectedProject.value.git.dirty} 个未提交变更`;
+    return {
+      label: `${selectedProject.value.git.dirty} 个未提交变更`,
+      detail: `${selectedName.value} · ${selectedProject.value.git.dirty} 个未提交变更`,
+      tone: "warning",
+    };
   }
-  if (selectedProject.value) return "工作台就绪";
-  if (kit.hasImportedRoot.value) return "等待读取项目";
-  return "未选择项目";
+  if (selectedProject.value) {
+    return {
+      label: "工作台就绪",
+      detail: `${selectedName.value} · ${selectedProject.value.version || "未声明版本"}`,
+      tone: "success",
+    };
+  }
+  if (kit.hasImportedRoot.value) {
+    return { label: "等待读取项目", detail: "已导入项目，等待读取工程信息", tone: "idle" };
+  }
+  return { label: "未选择项目", detail: "请先从左侧导入并选择 Flutter 工程", tone: "idle" };
 });
-
-const statusTone = computed<"idle" | "running" | "success" | "warning" | "error">(() => {
-  if (kit.sessions.activeSession.value?.error) return "error";
-  if (kit.sessions.runningSessions.value.length || kit.tasks.runningTasks.value.length) {
-    return "running";
-  }
-  if (selectedProject.value?.git.dirty) return "warning";
-  if (selectedProject.value) return "success";
-  return "idle";
-});
-
-const footerStatus = computed(() => {
-  if (kit.scanning.value) return "正在扫描 Flutter 工程";
-  if (kit.sessions.runningSessions.value.length) {
-    return `${kit.sessions.runningSessions.value.length} 个 Flutter 会话运行中`;
-  }
-  if (kit.tasks.runningTasks.value.length) {
-    return `${kit.tasks.runningTasks.value.length} 个后台任务运行中`;
-  }
-  if (kit.packaging.value) return "正在生成 Windows NSIS 安装包";
-  if (selectedProject.value?.git.dirty) {
-    return `${selectedName.value} · ${selectedProject.value.git.dirty} 个未提交变更`;
-  }
-  if (selectedProject.value) return `${selectedName.value} · ${selectedProject.value.version}`;
-  if (kit.hasImportedRoot.value) return `${kit.importedRoots.value.length} 个导入项目 · 待读取`;
-  return "未选择工程";
-});
-
+const statusLabel = computed(() => operationStatus.value.label);
+const statusTone = computed(() => operationStatus.value.tone);
+const footerStatus = computed(() => operationStatus.value.detail);
 const footerTone = computed<"ok" | "err" | "muted">(() => {
-  if (kit.sessions.activeSession.value?.error) return "err";
-  if (selectedProject.value) return "ok";
-  return "muted";
+  if (operationStatus.value.tone === "error") return "err";
+  if (operationStatus.value.tone === "warning" || operationStatus.value.tone === "idle") {
+    return "muted";
+  }
+  return selectedProject.value ? "ok" : "muted";
 });
 
 function syncChrome(): void {
   window.KitovaChrome?.setState({
     title: "Flutter 调试工作台",
-    badge: "DAP 工作台",
+    badge: "本地开发工具",
+    tabs: [],
+    activeTab: "",
     footerItems: [
-      { keys: ["F5"], label: "启动 / 继续" },
-      { keys: ["Shift", "F5"], label: "停止会话" },
+      { keys: ["Ctrl", "1/2/3"], label: "切换工作流" },
+      { keys: ["F5"], label: "启动 / 继续调试" },
+      { keys: ["Shift", "F5"], label: "停止调试" },
       { keys: ["Ctrl", "R"], label: "热重载" },
-      { keys: ["Ctrl", "Shift", "B"], label: "构建项目" },
-      { keys: ["Ctrl", "I"], label: "打包" },
+      { keys: ["Ctrl", "Shift", "B"], label: "打开打包" },
     ],
     footerStatus: footerStatus.value,
     footerTone: footerTone.value,
@@ -208,11 +235,11 @@ function syncChrome(): void {
 
 watch(
   [
+    kit.activeTab,
     kit.selectedProject,
     kit.packaging,
     kit.scanning,
     () => kit.importedRoots.value.length,
-    kit.activeRootPath,
     () => kit.sessions.runningSessions.value.length,
     () => kit.tasks.runningTasks.value.length,
     kit.sessions.activeSession,
@@ -224,6 +251,26 @@ watch(
 function closeWindow(): void {
   if (window.KitovaChrome) window.KitovaChrome.requestClose();
   else win.close().catch(() => {});
+}
+
+function setDebugView(view: DebugView): void {
+  debugView.value = view;
+  if (view === "tests") void kit.tests.discover();
+  if (view === "session") kit.sessions.startPolling();
+}
+
+function setRepositoryView(view: RepositoryView): void {
+  repositoryView.value = view;
+  if (view === "git") void kit.loadGit();
+  else kit.tasks.startPolling();
+}
+
+function openWorkflow(tab: PackagerTab): void {
+  kit.setTab(tab);
+  if (tab === "debug") {
+    setDebugView(selectedSession.value ? "session" : "config");
+  }
+  if (tab === "git") setRepositoryView("git");
 }
 
 async function focusProject(path: string): Promise<void> {
@@ -238,96 +285,46 @@ async function focusProject(path: string): Promise<void> {
 
 async function selectRoot(path: string): Promise<void> {
   kit.selectRoot(path);
-  kit.setTab("project");
+  openWorkflow("debug");
+  setDebugView("config");
 }
 
 function selectProject(path: string): void {
   kit.switchProject(path);
-  kit.setTab("project");
+  openWorkflow("debug");
+  setDebugView("config");
 }
 
 async function selectSession(session: SessionSnapshot): Promise<void> {
   await focusProject(session.projectPath);
   kit.sessions.selectSession(session.sessionId);
-  kit.setTab("run");
+  openWorkflow("debug");
+  setDebugView("session");
 }
 
 async function selectTask(task: TaskSnapshot): Promise<void> {
   await focusProject(task.projectPath);
   kit.tasks.selectTask(task.id);
-  kit.setTab(task.kind === "test" ? "tests" : "build");
-}
-
-function openView(view: PackagerTab): void {
-  kit.setTab(view);
-}
-
-function openProjectConfig(): void {
-  kit.setTab("project");
+  if (task.kind === "test") {
+    openWorkflow("debug");
+    setDebugView("tests");
+  } else if (task.kind === "command") {
+    openWorkflow("git");
+    setRepositoryView("commands");
+  } else {
+    openWorkflow("package");
+  }
 }
 
 async function refreshCurrent(): Promise<void> {
-  await kit.scanProjects();
-  if (kit.activeTab.value === "git") await kit.loadGit();
-}
-
-function defaultBuildTarget(commandId?: string): string | null {
-  return (
-    {
-      "android-apk": "apk",
-      "android-aab": "appbundle",
-      "web-release": "web",
-      "windows-release": "windows",
-      "windows-debug": "windows",
-    }[commandId ?? ""] ?? null
-  );
-}
-
-async function startDefaultBuild(): Promise<void> {
-  const project = selectedProject.value;
-  const command = kit.defaultBuildCommand.value;
-  if (!project || project.kind === "workspace" || !command) return;
-  kit.resetPackagingJob();
-  const sdkPath = kit.store.sdkPathByProject[project.path] || null;
-  const refreshed = await kit.refreshProject(project.path);
-  if (!refreshed) return;
-  const target = defaultBuildTarget(command.id);
-  if (target) {
-    const debug = command.id === "windows-debug";
-    await kit.tasks.startBuild({
-      projectPath: project.path,
-      sdkPath,
-      target,
-      args: [debug ? "--debug" : "--release"],
-    });
-  } else {
-    await kit.tasks.startCommand({
-      projectPath: project.path,
-      sdkPath,
-      command: command.command,
-    });
+  if (kit.activeTab.value === "git") {
+    await kit.loadGit();
+    return;
   }
-  kit.setTab("build");
-}
-
-async function handleBuildStart(payload: {
-  target: string;
-  args: string[];
-  outputDirectory: string;
-}): Promise<void> {
   const project = selectedProject.value;
-  if (!project) return;
-  kit.resetPackagingJob();
-  const sdkPath = kit.store.sdkPathByProject[project.path] || null;
-  const refreshed = await kit.refreshProject(project.path);
-  if (!refreshed) return;
-  await kit.tasks.startBuild({
-    projectPath: project.path,
-    sdkPath,
-    target: payload.target,
-    args: payload.args,
-    outputDirectory: payload.outputDirectory,
-  });
+  if (project) await kit.refreshProject(project.path);
+  if (kit.activeTab.value === "debug") await kit.sessions.loadDevices(true);
+  if (kit.activeTab.value === "package") await kit.tasks.refreshTasks();
 }
 
 function platformAvailable(): boolean {
@@ -368,6 +365,7 @@ async function startPackaging(): Promise<void> {
   ) {
     completedBuildSync.trackPackagingTask(snapshot, project.path, config);
   }
+  kit.setTab("package");
 }
 
 async function refreshPackagingArtifacts(): Promise<void> {
@@ -376,7 +374,7 @@ async function refreshPackagingArtifacts(): Promise<void> {
 }
 
 function clearPackagingOutput(): void {
-  if (showingPackagingOutput.value) {
+  if (packageJobVisible.value) {
     kit.clearPackagingLines();
   } else {
     kit.tasks.clearActiveLogs();
@@ -391,31 +389,23 @@ async function runCommand(): Promise<void> {
     projectPath: project.path,
     command: command.command,
   });
-  kit.setTab("build");
+  openWorkflow("git");
+  setRepositoryView("commands");
 }
 
 async function handlePrimaryAction(): Promise<void> {
-  if (kit.activeTab.value === "project" || kit.activeTab.value === "run") {
-    const active = kit.sessions.activeSession.value;
-    if (kit.activeTab.value === "run" && sessionActive.value && active) {
+  if (kit.activeTab.value === "debug") {
+    const active = selectedSession.value;
+    if (sessionActive.value && active) {
       await kit.sessions.removeSession(active);
       return;
     }
     await kit.sessions.startSession();
-    kit.setTab("run");
+    setDebugView("session");
     return;
   }
-
-  if (kit.activeTab.value === "build") {
-    await startDefaultBuild();
-  } else if (kit.activeTab.value === "tests") {
-    await kit.tests.runAll();
-  } else if (kit.activeTab.value === "installer") {
+  if (kit.activeTab.value === "package") {
     await startPackaging();
-  } else if (kit.activeTab.value === "git") {
-    await kit.runGitAction("push");
-  } else if (kit.activeTab.value === "commands") {
-    await runCommand();
   }
 }
 
@@ -425,27 +415,31 @@ async function handleSessionAction(action: string): Promise<void> {
 
 function onKeydown(event: KeyboardEvent): void {
   const command = event.ctrlKey || event.metaKey;
-  if (event.key === "F5" && event.shiftKey) {
+  if (command && ["1", "2", "3"].includes(event.key)) {
     event.preventDefault();
-    const session = kit.sessions.activeSession.value;
+    openWorkflow(event.key === "1" ? "debug" : event.key === "2" ? "package" : "git");
+  } else if (event.key === "F5" && event.shiftKey) {
+    event.preventDefault();
+    const session = selectedSession.value;
     if (session) void kit.sessions.removeSession(session);
   } else if (event.key === "F5") {
     event.preventDefault();
-    if (kit.sessions.activeSession.value?.state === "paused") {
+    openWorkflow("debug");
+    if (selectedSession.value?.state === "paused") {
       void handleSessionAction("continue");
     } else {
       void kit.sessions.startSession();
-      kit.setTab("run");
+      setDebugView("session");
     }
   } else if (command && event.key.toLocaleLowerCase() === "r") {
     event.preventDefault();
     void handleSessionAction(event.shiftKey ? "hotRestart" : "hotReload");
   } else if (command && event.shiftKey && event.key.toLocaleLowerCase() === "b") {
     event.preventDefault();
-    void startDefaultBuild();
+    openWorkflow("package");
   } else if (command && event.key.toLocaleLowerCase() === "i") {
     event.preventDefault();
-    kit.setTab("installer");
+    openWorkflow("package");
   } else if (event.key === "Escape") {
     closeWindow();
   }
@@ -464,6 +458,20 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="flutter-packager">
+    <WorkflowBar
+      :active-workflow="kit.activeTab.value"
+      :project-name="selectedName"
+      :project-path="selectedProject?.path || kit.activeRootPath.value"
+      :kind-label="kindLabel"
+      :branch="branchLabel"
+      :status-label="statusLabel"
+      :status-tone="statusTone"
+      :primary-action="primaryAction"
+      @select-workflow="openWorkflow"
+      @primary="handlePrimaryAction"
+      @refresh="refreshCurrent"
+    />
+
     <div class="workbench-shell">
       <WorkbenchSidebar
         v-model:search="kit.search.value"
@@ -476,7 +484,6 @@ onBeforeUnmount(() => {
         :active-session-id="kit.sessions.activeSessionId.value"
         :tasks="kit.tasks.tasks.value"
         :active-task-id="kit.tasks.activeTaskId.value"
-        :active-view="kit.activeTab.value"
         :scanning="kit.scanning.value"
         @choose-root="kit.chooseRoot"
         @scan="kit.scanProjects()"
@@ -485,146 +492,153 @@ onBeforeUnmount(() => {
         @select-project="selectProject"
         @select-session="selectSession"
         @select-task="selectTask"
-        @open-view="openView"
       />
 
       <main class="workspace-stage">
-        <WorkspaceToolbar
-          :project-name="selectedName"
-          :context-label="contextLabel"
-          :project-path="selectedProject?.path || kit.activeRootPath.value"
-          :kind-label="kindLabel"
-          :branch="branchLabel"
-          :sdk-label="sdkLabel"
-          :device-label="deviceLabel"
-          :status-label="statusLabel"
-          :status-tone="statusTone"
-          :primary-action="primaryAction"
-          @primary="handlePrimaryAction"
-          @refresh="refreshCurrent"
-        />
-
         <div class="workspace-content">
           <template v-if="selectedProject && selectedProject.kind !== 'workspace'">
-            <ProjectWorkspace
-              v-if="kit.activeTab.value === 'project'"
-              v-model:mode="kit.sessions.sessionMode.value"
-              v-model:program="kit.sessions.sessionProgram.value"
-              v-model:args="kit.sessions.sessionArgs.value"
-              v-model:program-args="kit.sessions.sessionProgramArgs.value"
-              v-model:request="kit.sessions.sessionRequest.value"
-              v-model:attach-uri="kit.sessions.sessionAttachUri.value"
-              v-model:environment="kit.sessions.sessionEnvironmentName.value"
-              v-model:auto-hot-reload="kit.sessions.autoHotReload.value"
-              :sdk-path="kit.store.sdkPathByProject[selectedProject.path] ?? ''"
-              :sdks="kit.sdks.available.value"
-              :adding-sdk="kit.sdks.adding.value"
-              @update:sdk-path="kit.store.sdkPathByProject[selectedProject.path] = $event"
-              @add-sdk="kit.sdks.add"
-              :project="selectedProject"
-              :devices="kit.sessions.devices.value"
-              :loading="kit.sessions.devicesLoading.value"
-              :selected-device-id="kit.sessions.selectedDeviceId.value"
-              :selected-device="kit.sessions.selectedDevice.value"
-              :launch-import="kit.launchImport.value"
-              :launch-import-loading="kit.launchImportLoading.value"
-              :launch-import-error="kit.launchImportError.value"
-              :selected-launch-config-id="kit.selectedLaunchConfigId.value"
-              :environment-profiles="kit.sessions.sessionEnvironmentProfiles.value"
-              :session-env="kit.store.sessionEnvByProject[selectedProject.path] ?? {}"
-              :no-debug="kit.store.sessionNoDebugByProject[selectedProject.path] ?? false"
-              :stop-on-entry="
-                kit.store.sessionStopOnEntryByProject[selectedProject.path] ?? false
-              "
-              :run-via-flutter="
-                kit.store.sessionRunViaFlutterByProject[selectedProject.path] ?? true
-              "
-              :custom-tool="kit.store.sessionCustomToolByProject[selectedProject.path] ?? ''"
-              @refresh-devices="kit.sessions.loadDevices"
-              @select-device="kit.sessions.selectDevice"
-              @import-launch="kit.importLaunchConfig"
-              @apply-launch="kit.applyLaunchConfig"
-              @reveal-launch="kit.revealLaunchConfig"
-              @copy-text="kit.copyText"
-            />
+            <section v-if="kit.activeTab.value === 'debug'" class="workflow-workspace">
+              <nav class="workflow-tabs" role="tablist" aria-label="调试视图">
+                <button
+                  type="button"
+                  role="tab"
+                  :aria-selected="debugView === 'config'"
+                  :class="{ active: debugView === 'config' }"
+                  @click="setDebugView('config')"
+                >
+                  启动配置
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  :aria-selected="debugView === 'session'"
+                  :class="{ active: debugView === 'session' }"
+                  @click="setDebugView('session')"
+                >
+                  运行会话
+                  <span v-if="kit.sessions.runningSessions.value.length">
+                    {{ selectedRunningSessions.length }}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  :aria-selected="debugView === 'tests'"
+                  :class="{ active: debugView === 'tests' }"
+                  @click="setDebugView('tests')"
+                >
+                  测试
+                </button>
+              </nav>
 
-            <BuildTaskCenter
-              v-else-if="kit.activeTab.value === 'build'"
-              :project="selectedProject"
-              :active-task="kit.tasks.activeTask.value"
-              :lines="kit.tasks.activeLines.value"
-              :sdk-path="kit.store.sdkPathByProject[selectedProject.path] ?? ''"
-              :project-version="selectedProject.version"
-              @start="handleBuildStart"
-              @cancel="kit.tasks.cancelActive"
-              @remove="kit.tasks.removeTask"
-              @reveal="kit.tasks.openArtifact"
-              @clear-logs="kit.tasks.clearActiveLogs"
-            />
+              <div class="workflow-body">
+                <ProjectWorkspace
+                  v-if="debugView === 'config'"
+                  v-model:mode="kit.sessions.sessionMode.value"
+                  v-model:program="kit.sessions.sessionProgram.value"
+                  v-model:args="kit.sessions.sessionArgs.value"
+                  v-model:program-args="kit.sessions.sessionProgramArgs.value"
+                  v-model:request="kit.sessions.sessionRequest.value"
+                  v-model:attach-uri="kit.sessions.sessionAttachUri.value"
+                  v-model:environment="kit.sessions.sessionEnvironmentName.value"
+                  v-model:auto-hot-reload="kit.sessions.autoHotReload.value"
+                  :sdk-path="kit.store.sdkPathByProject[selectedProject.path] ?? ''"
+                  :sdks="kit.sdks.available.value"
+                  :adding-sdk="kit.sdks.adding.value"
+                  @update:sdk-path="kit.store.sdkPathByProject[selectedProject.path] = $event"
+                  @add-sdk="kit.sdks.add"
+                  :project="selectedProject"
+                  :devices="kit.sessions.devices.value"
+                  :loading="kit.sessions.devicesLoading.value"
+                  :selected-device-id="kit.sessions.selectedDeviceId.value"
+                  :selected-device="kit.sessions.selectedDevice.value"
+                  :launch-import="kit.launchImport.value"
+                  :launch-import-loading="kit.launchImportLoading.value"
+                  :launch-import-error="kit.launchImportError.value"
+                  :selected-launch-config-id="kit.selectedLaunchConfigId.value"
+                  :environment-profiles="kit.sessions.sessionEnvironmentProfiles.value"
+                  :session-env="kit.store.sessionEnvByProject[selectedProject.path] ?? {}"
+                  :no-debug="kit.store.sessionNoDebugByProject[selectedProject.path] ?? false"
+                  :stop-on-entry="
+                    kit.store.sessionStopOnEntryByProject[selectedProject.path] ?? false
+                  "
+                  :run-via-flutter="
+                    kit.store.sessionRunViaFlutterByProject[selectedProject.path] ?? true
+                  "
+                  :custom-tool="kit.store.sessionCustomToolByProject[selectedProject.path] ?? ''"
+                  @refresh-devices="kit.sessions.loadDevices"
+                  @select-device="kit.sessions.selectDevice"
+                  @import-launch="kit.importLaunchConfig"
+                  @apply-launch="kit.applyLaunchConfig"
+                  @reveal-launch="kit.revealLaunchConfig"
+                  @copy-text="kit.copyText"
+                />
 
-            <SessionWorkspace
-              v-else-if="kit.activeTab.value === 'run'"
-              :project="selectedProject"
-              :active-session="kit.sessions.activeSession.value"
-              :lines="kit.sessions.activeLines.value"
-              :devtools-loading="kit.sessions.activeDevtools.value.loading"
-              :devtools-error="kit.sessions.activeDevtools.value.error"
-              :devtools-url="kit.sessions.activeDevtools.value.url"
-              :network-requests="kit.network.requests.value"
-              :network-selected-id="kit.network.selectedId.value"
-              :network-detail="kit.network.detail.value"
-              :network-loading="kit.network.loading.value"
-              :network-detail-loading="kit.network.detailLoading.value"
-              :network-detail-truncated="kit.network.detailTruncated.value"
-              :network-error="kit.network.error.value"
-              :network-detail-error="kit.network.detailError.value"
-              :network-recording="kit.network.recording.value"
-              :debugger-paused="kit.debugger.paused.value"
-              :debugger-loading="kit.debugger.loading.value"
-              :debugger-error="kit.debugger.error.value"
-              :frames="kit.debugger.frames.value"
-              :selected-frame="kit.debugger.selectedFrame.value"
-              :scopes="kit.debugger.scopes.value"
-              :variables="kit.debugger.variables.value"
-              :evaluation="kit.debugger.evaluation.value"
-              :source="kit.debugger.source.value"
-              :breakpoints="kit.debugger.breakpoints.value"
-              @action="handleSessionAction"
-              @clear-logs="kit.sessions.clearActiveLogs"
-              @open-config="openProjectConfig"
-              @select-frame="kit.debugger.selectFrame"
-              @load-variables="kit.debugger.loadVariables"
-              @evaluate="kit.debugger.evaluate"
-              @open-devtools="kit.sessions.openDevtools"
-              @open-devtools-external="kit.sessions.openDevtoolsExternal"
-              @start-network="kit.network.start"
-              @stop-network="kit.network.stop"
-              @refresh-network="kit.network.refresh"
-              @clear-network="kit.network.clear"
-              @select-network-request="kit.network.selectRequest"
-              @copy-text="kit.copyText"
-              @toggle-breakpoint="kit.debugger.toggleBreakpoint"
-            />
+                <SessionWorkspace
+                  v-else-if="debugView === 'session'"
+                  :project="selectedProject"
+                  :active-session="selectedSession"
+                  :lines="selectedSessionLines"
+                  :devtools-loading="kit.sessions.activeDevtools.value.loading"
+                  :devtools-error="kit.sessions.activeDevtools.value.error"
+                  :devtools-url="kit.sessions.activeDevtools.value.url"
+                  :network-requests="kit.network.requests.value"
+                  :network-selected-id="kit.network.selectedId.value"
+                  :network-detail="kit.network.detail.value"
+                  :network-loading="kit.network.loading.value"
+                  :network-detail-loading="kit.network.detailLoading.value"
+                  :network-detail-truncated="kit.network.detailTruncated.value"
+                  :network-error="kit.network.error.value"
+                  :network-detail-error="kit.network.detailError.value"
+                  :network-recording="kit.network.recording.value"
+                  :debugger-paused="kit.debugger.paused.value"
+                  :debugger-loading="kit.debugger.loading.value"
+                  :debugger-error="kit.debugger.error.value"
+                  :frames="kit.debugger.frames.value"
+                  :selected-frame="kit.debugger.selectedFrame.value"
+                  :scopes="kit.debugger.scopes.value"
+                  :variables="kit.debugger.variables.value"
+                  :evaluation="kit.debugger.evaluation.value"
+                  :source="kit.debugger.source.value"
+                  :breakpoints="kit.debugger.breakpoints.value"
+                  @action="handleSessionAction"
+                  @clear-logs="kit.sessions.clearActiveLogs"
+                  @open-config="setDebugView('config')"
+                  @select-frame="kit.debugger.selectFrame"
+                  @load-variables="kit.debugger.loadVariables"
+                  @evaluate="kit.debugger.evaluate"
+                  @open-devtools="kit.sessions.openDevtools"
+                  @open-devtools-external="kit.sessions.openDevtoolsExternal"
+                  @start-network="kit.network.start"
+                  @stop-network="kit.network.stop"
+                  @refresh-network="kit.network.refresh"
+                  @clear-network="kit.network.clear"
+                  @select-network-request="kit.network.selectRequest"
+                  @copy-text="kit.copyText"
+                  @toggle-breakpoint="kit.debugger.toggleBreakpoint"
+                />
 
-            <TestWorkspace
-              v-else-if="kit.activeTab.value === 'tests'"
-              :project="selectedProject"
-              :files="kit.tests.files.value"
-              :loading="kit.tests.loading.value"
-              :active-task="kit.tasks.activeTask.value"
-              :lines="kit.tasks.activeLines.value"
-              @refresh="kit.tests.discover"
-              @run-all="kit.tests.runAll"
-              @run-file="kit.tests.runFile"
-              @cancel="kit.tasks.cancelActive"
-              @clear-logs="kit.tasks.clearActiveLogs"
-            />
+                <TestWorkspace
+                  v-else
+                  :project="selectedProject"
+                  :files="kit.tests.files.value"
+                  :loading="kit.tests.loading.value"
+                  :active-task="activeTestTask"
+                  :lines="activeTestLines"
+                  @refresh="kit.tests.discover"
+                  @run-all="kit.tests.runAll"
+                  @run-file="kit.tests.runFile"
+                  @cancel="kit.tasks.cancelActive"
+                  @clear-logs="kit.tasks.clearActiveLogs"
+                />
+              </div>
+            </section>
 
             <PackagingWorkspace
-              v-else-if="kit.activeTab.value === 'installer'"
+              v-else-if="kit.activeTab.value === 'package'"
               :project="selectedProject"
               :config="kit.installerConfig.value"
-              :active-task="kit.tasks.activeTask.value"
+              :active-task="activePackageTask"
               :lines="packagingOutputLines"
               :artifacts="kit.artifacts.value"
               :packaging="kit.packaging.value"
@@ -652,37 +666,68 @@ onBeforeUnmount(() => {
               @clear-logs="clearPackagingOutput"
             />
 
-            <GitTab
-              v-else-if="kit.activeTab.value === 'git'"
-              v-model:commit-message="kit.commitMessage.value"
-              :project="selectedProject"
-              :details="kit.gitDetails.value"
-              :loading="kit.gitLoading.value"
-              :busy="kit.gitBusy.value"
-              @refresh="kit.loadGit"
-              @fetch="kit.runGitAction('fetch')"
-              @pull="kit.runGitAction('pull')"
-              @commit="kit.commitChanges"
-              @checkout="kit.runGitAction('checkout', { branch: $event })"
-            />
+            <section v-else class="workflow-workspace">
+              <nav class="workflow-tabs" role="tablist" aria-label="仓库工具">
+                <button
+                  type="button"
+                  role="tab"
+                  :aria-selected="repositoryView === 'git'"
+                  :class="{ active: repositoryView === 'git' }"
+                  @click="setRepositoryView('git')"
+                >
+                  Git
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  :aria-selected="repositoryView === 'commands'"
+                  :class="{ active: repositoryView === 'commands' }"
+                  @click="setRepositoryView('commands')"
+                >
+                  自定义命令
+                </button>
+              </nav>
 
-            <CommandsTab
-              v-else-if="kit.activeTab.value === 'commands'"
-              :project="selectedProject"
-              :commands="kit.commands.value"
-              :selected-command="kit.selectedCommand.value"
-              @select="kit.selectCommand"
-              @update-command="kit.updateCommand"
-              @add="kit.addCommand"
-              @delete="kit.deleteCommand"
-              @reset="kit.resetCommands"
-            />
+              <div class="workflow-body">
+                <GitTab
+                  v-if="repositoryView === 'git'"
+                  v-model:commit-message="kit.commitMessage.value"
+                  :project="selectedProject"
+                  :details="kit.gitDetails.value"
+                  :loading="kit.gitLoading.value"
+                  :busy="kit.gitBusy.value"
+                  @refresh="kit.loadGit"
+                  @fetch="kit.runGitAction('fetch')"
+                  @pull="kit.runGitAction('pull')"
+                  @push="kit.runGitAction('push')"
+                  @commit="kit.commitChanges"
+                  @checkout="kit.runGitAction('checkout', { branch: $event })"
+                />
+
+                <CommandsTab
+                  v-else
+                  :project="selectedProject"
+                  :commands="kit.commands.value"
+                  :selected-command="kit.selectedCommand.value"
+                  :active-task="activeCommandTask"
+                  :lines="activeCommandLines"
+                  @select="kit.selectCommand"
+                  @update-command="kit.updateCommand"
+                  @add="kit.addCommand"
+                  @delete="kit.deleteCommand"
+                  @reset="kit.resetCommands"
+                  @run="runCommand"
+                  @cancel="kit.tasks.cancelActive"
+                  @clear-logs="kit.tasks.clearActiveLogs"
+                />
+              </div>
+            </section>
           </template>
 
           <section v-else-if="selectedProject?.kind === 'workspace'" class="workspace-empty">
             <span aria-hidden="true">WS</span>
             <strong>这是项目根目录</strong>
-            <p>从左侧子工程中选择 Flutter 应用或库，再进入运行、调试和构建。</p>
+            <p>从左侧子工程中选择 Flutter 应用或库，再进入调试、打包或 Git。</p>
             <button type="button" :disabled="kit.scanning.value" @click="kit.scanProjects()">
               {{ kit.scanning.value ? "正在读取" : "重新扫描子工程" }}
             </button>
@@ -702,8 +747,8 @@ onBeforeUnmount(() => {
             <p>
               {{
                 kit.hasImportedRoot.value
-                  ? "从左侧项目树选择应用或库；每个项目会保留自己的设备、SDK、会话和断点。"
-                  : "支持单个 Flutter 应用，也支持包含多个应用和共享库的 monorepo。"
+                  ? "从左侧项目树选择应用或库；调试、打包和 Git 会围绕当前工程展开。"
+                  : "2.0 聚焦调试、打包和 Git，同时保留测试等按需工具。"
               }}
             </p>
             <button
@@ -745,6 +790,9 @@ body {
   position: relative;
   height: 100vh;
   min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   padding: 9px;
   overflow: hidden;
   color: var(--kt-text);
@@ -753,9 +801,9 @@ body {
 
 .workbench-shell {
   width: 100%;
-  height: 100%;
   min-width: 0;
   min-height: 0;
+  flex: 1;
   display: grid;
   grid-template-columns: clamp(252px, 18rem, 292px) minmax(0, 1fr);
   gap: 8px;
@@ -772,6 +820,69 @@ body {
 }
 
 .workspace-content {
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  display: flex;
+  overflow: hidden;
+}
+
+.workflow-workspace {
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow: hidden;
+}
+
+.workflow-tabs {
+  min-height: 34px;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  background: var(--kt-surface);
+  border: 1px solid var(--kt-border);
+  border-radius: var(--kt-radius-md);
+}
+
+.workflow-tabs button {
+  min-height: 27px;
+  padding: 0 11px;
+  color: var(--kt-text-muted);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--kt-radius-xs);
+  cursor: pointer;
+  font-size: var(--kt-fs-sm);
+}
+
+.workflow-tabs button:hover {
+  color: var(--kt-text-dim);
+  background: var(--kt-surface-hover);
+}
+
+.workflow-tabs button.active {
+  color: var(--kt-accent);
+  background: var(--kt-accent-soft);
+  border-color: var(--kt-border);
+  font-weight: 650;
+}
+
+.workflow-tabs button span {
+  margin-left: 5px;
+  padding: 0 5px;
+  color: var(--kt-running);
+  background: var(--kt-surface);
+  border-radius: 999px;
+  font-family: var(--kt-font-mono);
+  font-size: var(--kt-fs-xs);
+}
+
+.workflow-body {
   min-width: 0;
   min-height: 0;
   flex: 1;
@@ -901,6 +1012,7 @@ textarea:focus-visible {
     padding: 7px;
   }
 
+  .flutter-packager,
   .workbench-shell,
   .workspace-stage {
     gap: 6px;

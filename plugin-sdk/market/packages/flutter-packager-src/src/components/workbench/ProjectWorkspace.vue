@@ -64,12 +64,6 @@ const modes: Array<{ id: RunMode; label: string; help: string }> = [
   { id: "release", label: "Release", help: "发布构建行为验证" },
 ];
 
-const kindLabel = computed(() => {
-  if (props.project.kind === "app") return "Flutter 应用";
-  if (props.project.kind === "library") return "Flutter 库";
-  return "工作区";
-});
-
 const selectedModeHelp = computed(
   () => modes.find((item) => item.id === mode.value)?.help ?? "",
 );
@@ -121,17 +115,6 @@ const environmentHelp = computed(() => {
 const launchConfigCount = computed(
   () => props.launchImport?.configurations.length ?? 0,
 );
-const latestArtifact = computed(
-  () =>
-    [...(props.project.artifacts ?? [])].sort(
-      (left, right) => right.modifiedMs - left.modifiedMs,
-    )[0] ?? null,
-);
-const artifactSummary = computed(() => {
-  const artifacts = props.project.artifacts ?? [];
-  if (!latestArtifact.value) return "尚未生成";
-  return `${artifacts.length} 个 · ${latestArtifact.value.kind.toUpperCase()}`;
-});
 const appliedLaunchConfigName = computed(
   () =>
     props.launchImport?.configurations.find(
@@ -306,28 +289,42 @@ function deviceLabel(device: FlutterDevice): string {
             <code :title="environmentArgPreview">{{ environmentArgPreview }}</code>
           </div>
 
-          <label class="field args-field">
-            <span>Flutter 工具参数</span>
-            <textarea
-              v-model="args"
-              rows="2"
-              spellcheck="false"
-              placeholder="每行一个 toolArgs，例如：&#10;--flavor&#10;production"
-            />
-          </label>
+          <details class="advanced-config">
+            <summary>
+              <strong>高级启动参数</strong>
+              <span>Flutter toolArgs、应用参数与手动覆盖</span>
+            </summary>
+            <div class="advanced-config-grid">
+              <label class="field args-field">
+                <span>Flutter 工具参数</span>
+                <textarea
+                  v-model="args"
+                  rows="3"
+                  spellcheck="false"
+                  placeholder="每行一个 toolArgs，例如：&#10;--flavor&#10;production"
+                />
+              </label>
 
-          <label class="field program-args-field">
-            <span>应用参数</span>
-            <textarea
-              v-model="programArgs"
-              rows="2"
-              spellcheck="false"
-              placeholder="每行一个程序参数"
-            />
-          </label>
+              <label class="field program-args-field">
+                <span>应用参数</span>
+                <textarea
+                  v-model="programArgs"
+                  rows="3"
+                  spellcheck="false"
+                  placeholder="每行一个程序参数"
+                />
+              </label>
+            </div>
+          </details>
         </div>
 
-        <LaunchCommandPreview
+
+
+      </section>
+    </div>
+
+    <aside class="command-panel">
+      <LaunchCommandPreview
           :request="request"
           :cwd="project.path"
           :device-id="selectedDeviceId"
@@ -343,56 +340,7 @@ function deviceLabel(device: FlutterDevice): string {
           :run-via-flutter="runViaFlutter"
           :custom-tool="customTool"
           @copy="emit('copyText', $event, '已复制启动命令')"
-        />
-
-        <footer class="setup-note">
-          <span aria-hidden="true">F5</span>
-          使用右上角主操作启动调试；Launch 配置会覆盖当前草稿字段。
-        </footer>
-      </section>
-    </div>
-
-    <aside class="project-summary">
-      <header class="panel-head">
-        <div>
-          <strong>工程状态</strong>
-          <span>{{ kindLabel }}</span>
-        </div>
-      </header>
-
-      <dl class="summary-list">
-        <div>
-          <dt>项目路径</dt>
-          <dd :title="project.path">{{ project.path }}</dd>
-        </div>
-        <div>
-          <dt>工程版本</dt>
-          <dd>{{ project.version || "未声明" }}</dd>
-        </div>
-        <div>
-          <dt>Git 分支</dt>
-          <dd>{{ project.git.branch || (project.git.isRepo ? "detached" : "非 Git 工程") }}</dd>
-        </div>
-        <div>
-          <dt>工作区</dt>
-          <dd :class="{ warning: project.git.dirty > 0, success: project.git.dirty === 0 }">
-            {{ project.git.isRepo ? (project.git.dirty ? project.git.dirty + " 个变更" : "干净") : "—" }}
-          </dd>
-        </div>
-        <div>
-          <dt>Windows</dt>
-          <dd>{{ project.hasWindows ? "已启用" : "未配置" }}</dd>
-        </div>
-        <div>
-          <dt>打包产物</dt>
-          <dd :title="latestArtifact?.name">{{ artifactSummary }}</dd>
-        </div>
-      </dl>
-
-      <section class="summary-block">
-        <strong>测试与调试</strong>
-        <p>从左侧打开测试文件，或启动应用后在会话内切换日志、调试器和 DevTools。</p>
-      </section>
+      />
     </aside>
 
     <LaunchConfigDrawer
@@ -415,7 +363,7 @@ function deviceLabel(device: FlutterDevice): string {
   min-height: 0;
   flex: 1;
   display: grid;
-  grid-template-columns: minmax(0, 1.5fr) minmax(250px, 0.75fr);
+  grid-template-columns: minmax(0, 1.35fr) minmax(300px, 0.65fr);
   gap: 8px;
   overflow: hidden;
 }
@@ -432,8 +380,7 @@ function deviceLabel(device: FlutterDevice): string {
   flex: 1;
 }
 
-.run-setup,
-.project-summary {
+.run-setup {
   min-width: 0;
   min-height: 0;
   display: flex;
@@ -508,12 +455,12 @@ function deviceLabel(device: FlutterDevice): string {
 
 .setup-grid {
   min-height: 0;
-  flex: 1 1 auto;
+  flex: 0 0 auto;
   display: grid;
   grid-template-columns: minmax(200px, 1fr) minmax(220px, 1fr);
-  grid-template-rows: auto auto auto auto minmax(108px, 1fr);
+  grid-template-rows: none;
   align-items: start;
-  align-content: stretch;
+  align-content: start;
   gap: 13px 12px;
   overflow-y: auto;
   padding: 13px 12px;
@@ -690,9 +637,7 @@ function deviceLabel(device: FlutterDevice): string {
   white-space: nowrap;
 }
 
-.args-field {
-  grid-column: 1;
-  grid-row: 5;
+.advanced-config-grid .args-field {
   align-self: stretch;
 }
 
@@ -704,9 +649,7 @@ function deviceLabel(device: FlutterDevice): string {
   line-height: 1.5;
 }
 
-.program-args-field {
-  grid-column: 2;
-  grid-row: 5;
+.advanced-config-grid .program-args-field {
   align-self: stretch;
 }
 
@@ -731,86 +674,63 @@ function deviceLabel(device: FlutterDevice): string {
   color: var(--kt-warning);
 }
 
-.setup-note {
+.advanced-config {
+  grid-column: 1 / -1;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--kt-surface-2);
+  border: 1px solid var(--kt-border);
+  border-radius: var(--kt-radius-sm);
+}
+
+.advanced-config summary {
   min-height: 34px;
-  flex: 0 0 auto;
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 0 12px;
-  color: var(--kt-text-muted);
-  background: var(--kt-surface-2);
-  border-top: 1px solid var(--kt-border);
-  font-size: var(--kt-fs-xs);
-}
-
-.setup-note span {
-  padding: 1px 5px;
-  color: var(--kt-text-dim);
-  border: 1px solid var(--kt-border);
-  border-radius: 3px;
-  font-family: var(--kt-font-mono);
-}
-
-.summary-list {
-  min-height: 0;
-  flex: 1;
-  overflow-y: auto;
-  margin: 0;
-  padding: 7px 11px 11px;
-}
-
-.summary-list > div {
-  display: grid;
-  grid-template-columns: 74px minmax(0, 1fr);
   gap: 8px;
-  padding: 9px 0;
-  border-bottom: 1px solid color-mix(in srgb, var(--kt-border) 70%, transparent);
+  padding: 0 10px;
+  color: var(--kt-text-dim);
+  cursor: pointer;
+  list-style: none;
 }
 
-.summary-list > div:last-child {
-  border-bottom: 0;
+.advanced-config summary::-webkit-details-marker {
+  display: none;
 }
 
-.summary-list dt {
+.advanced-config summary::after {
+  content: "展开";
+  margin-left: auto;
   color: var(--kt-text-muted);
   font-size: var(--kt-fs-xs);
 }
 
-.summary-list dd {
-  min-width: 0;
-  margin: 0;
-  overflow: hidden;
-  color: var(--kt-text-dim);
-  font-family: var(--kt-font-mono);
+.advanced-config[open] summary::after {
+  content: "收起";
+}
+
+.advanced-config summary strong {
   font-size: var(--kt-fs-xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-.summary-list dd.warning {
-  color: var(--kt-warning);
+.advanced-config summary span {
+  color: var(--kt-text-muted);
+  font-size: var(--kt-fs-xs);
 }
 
-.summary-list dd.success {
-  color: var(--kt-success);
-}
-
-.summary-block {
-  padding: 10px 11px;
-  background: var(--kt-surface-2);
+.advanced-config-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  padding: 10px;
   border-top: 1px solid var(--kt-border);
 }
 
-.summary-block strong {
-  font-size: var(--kt-fs-xs);
-}
-
-.summary-block p {
-  margin: 5px 0 0;
-  color: var(--kt-text-muted);
-  font-size: var(--kt-fs-xs);
-  line-height: 1.55;
+.advanced-config-grid textarea {
+  min-height: 92px;
+  resize: vertical;
+  font-family: var(--kt-font-mono);
+  line-height: 1.5;
 }
 
 button:disabled {
@@ -826,11 +746,23 @@ textarea:focus-visible {
   outline-offset: 1px;
 }
 
-@media (max-width: 1080px) {
+@media (max-width: 1180px) {
   .project-workspace {
-    grid-template-columns: minmax(0, 1fr) 244px;
+    display: flex;
+    flex-direction: column;
   }
 
+  .run-stack {
+    flex: 1;
+  }
+
+  .command-panel {
+    min-height: 190px;
+    flex: 0 0 clamp(170px, 24vh, 220px);
+  }
+}
+
+@media (max-width: 1080px) {
   .setup-grid {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: none;

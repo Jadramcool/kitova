@@ -11,6 +11,8 @@ description: "Kitova 插件 UI 设计与实现规范。新增、修改、重构�
 
 插件是宿主分配的 `plugin://` WebView 窗口，不是主应用里的 Vue 路由页。它需要共享 Kitova 的视觉语言，但**不能复制主应用的 48px 顶栏、224px 侧栏、白色工作纸面或一级导航**。
 
+非视觉的契约、开发目录、市场包和主程序能力接入走同级 [kitova-plugin-development](../kitova-plugin-development/SKILL.md)。本 skill 只负责插件窗口呈现；不要把插件页组件搬进宿主快捷面板。
+
 ## 适用范围
 
 适用：
@@ -104,7 +106,7 @@ window.KitovaChrome?.onTab((id) => {
 });
 ```
 
-关闭前需要保存时调用 `window.KitovaChrome?.requestClose()`。需要阻止关闭时使用
+关闭前需要保存时调用统一桥 `window.KitovaWindow?.close()`；需要阻止关闭时仍使用
 `window.KitovaChrome?.onBeforeClose(() => busy ? false : true)`，不要在 Host iframe 内直接注册 Tauri `onCloseRequested`。
 Host 内容页不得再绘制第二条标题栏或 Footer，也不要把全局快捷键重复画在页内。
 参考实现：`plugin-sdk/market/packages/qrcode-src/`、
@@ -132,6 +134,7 @@ Host 内容页不得再绘制第二条标题栏或 Footer，也不要把全局�
 
 - 固定 36px 高，背景/文字/边框使用 `--kt-chrome-*`；
 - 左侧放插件身份图标与标题，中部按需放 2–5 个一级 tab，右侧放置顶、最小化、最大化/还原、关闭；
+- 所有窗控统一调用 `window.KitovaWindow`：`close()`、`minimize()`、`toggleMaximize()`、`setAlwaysOnTop()`；不要使用浏览器 `window.close()`；
 - 只有 2–5 个同等层级的模式才放标题栏 tab；更多设置应进入页面工具栏或内容；
 - 标题、空白和间隔区可设置 `data-tauri-drag-region`，按钮、tab 和输入控件不可拖拽；
 - 窗控使用线性 SVG，`fill: none`、`stroke: currentColor`，每个按钮有 `aria-label`；
@@ -449,7 +452,7 @@ html {
 插件 UI 不能管理宿主权限，也不能提供“自我授权”按钮。
 
 - 只声明业务真正需要的能力；多声明只会增加用户授权成本；
-- 插件窗口只能调用 `storage_*`、`clipboard_*`、`notify`、`native_call` 这组能力桥；
+- 插件窗口只能调用宿主白名单中的能力桥，例如 `storage_*`、`clipboard_*`、`quick_input_take`、`launcher_register_provider` / `launcher_query_response`、`notify`、`native_call`；具体以 `src-tauri/capabilities/plugin.json` 为准；
 - 调用失败时区分“未声明”“未授权”“原生进程失败”“用户取消”等不同原因；
 - 权限错误应说明用户需要到宿主的插件管理页处理，不要承诺在当前窗口内修复；
 - 原生调用处理 loading 与超时，不要在没有反馈的情况下冻结界面；
@@ -515,7 +518,7 @@ html {
 
 - 把插件做成主应用的精简版，重复添加一级侧栏或 48px 顶栏；
 - 声明 `chrome: "host"` 却仍自绘标题栏 / Footer，或没有提交 `KitovaChrome` 状态；
-- 声明 `chrome: "custom"` 却没有完整实现拖动、置顶、最小化、最大化和关闭；
+- 声明 `chrome: "custom"` 却没有完整实现拖动、置顶、最小化、最大化和关闭，或没有使用 `window.KitovaWindow`；
 - 在系统标题栏已经存在时再画一条假标题栏；
 - 把插件当作宿主路由，尝试调用权限管理、市场安装或配置命令；
 - 只声明 `storage` 却调用剪贴板，导致点击后才报错；

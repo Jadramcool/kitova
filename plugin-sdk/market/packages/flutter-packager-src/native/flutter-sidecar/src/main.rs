@@ -3,6 +3,7 @@
 //! 能力包括：扫描 Flutter 工程、异步运行自定义命令、Git 快捷操作、Windows
 //! release 产物检测，以及复用项目 NSIS 脚本或生成通用 NSIS 安装包。
 
+mod android_compat;
 mod dap;
 mod launch;
 mod log;
