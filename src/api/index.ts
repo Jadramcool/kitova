@@ -22,7 +22,7 @@ import type {
   ScriptSession,
   RuntimeInfo,
 } from "../types/scriptRunner";
-import type { LauncherApp, LauncherAppsResponse } from "../types/launcher";
+import type { LauncherApp, LauncherAppsResponse, LauncherQueryResponse } from "../types/launcher";
 import type {
   NetworkSpeedProvider,
   NetworkSpeedTestResult,
@@ -38,6 +38,40 @@ function launcherApps(
 ): Promise<LauncherAppsResponse | null>;
 function launcherApps(forceRefresh = false, knownRevision: number | null = null) {
   return invoke<LauncherAppsResponse | null>("launcher_apps", { forceRefresh, knownRevision });
+}
+
+/**
+ * Tauri 的 invoke 本身不接受 AbortSignal；这里只负责让调用方能在换 query 时
+ * 立刻丢弃旧 Promise。底层命令仍会跑完，但旧结果不会再进入组合式状态。
+ */
+function invokeLauncherQuery(query: string, signal?: AbortSignal): Promise<LauncherQueryResponse> {
+  const request = invoke<LauncherQueryResponse>("launcher_query", { query });
+  if (!signal) return request;
+
+  return new Promise<LauncherQueryResponse>((resolve, reject) => {
+    const abort = () => {
+      cleanup();
+      reject(new DOMException("插件结果查询已取消", "AbortError"));
+    };
+    const cleanup = () => signal.removeEventListener("abort", abort);
+
+    if (signal.aborted) {
+      abort();
+      return;
+    }
+
+    signal.addEventListener("abort", abort, { once: true });
+    request.then(
+      (value) => {
+        cleanup();
+        resolve(value);
+      },
+      (cause) => {
+        cleanup();
+        reject(cause);
+      },
+    );
+  });
 }
 
 /**
@@ -179,6 +213,15 @@ export const api = {
   /** 固定 / 取消固定一个应用或 Kitova 功能 */
   launcherSetPinned: (id: string, pinned: boolean) =>
     invoke<boolean>("launcher_set_pinned", { id, pinned }),
+
+  /** 按原始输入实时查询所有插件 provider；空 query 由调用方负责跳过。 */
+  launcherQuery: (query: string, signal?: AbortSignal) => invokeLauncherQuery(query, signal),
+
+  /** 把结果 key 交回发布它的插件页面；成功只代表已投递。 */
+  launcherActivateResult: (key: string) => invoke<void>("launcher_activate_result", { key }),
+
+  /** 清空宿主侧当前查询结果。 */
+  launcherClear: () => invoke<void>("launcher_clear"),
 
   /**
    * 当前还活着的「已隐藏窗口」。

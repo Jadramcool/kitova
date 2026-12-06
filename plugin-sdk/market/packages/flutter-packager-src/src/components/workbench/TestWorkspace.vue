@@ -18,6 +18,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   refresh: [];
+  runAll: [];
   runFile: [file: FlutterTestFile];
   cancel: [];
   clearLogs: [];
@@ -85,7 +86,15 @@ watch(
           <strong>测试文件</strong>
           <span>{{ files.length }}</span>
         </div>
-        <button type="button" :disabled="loading" @click="emit('refresh')">
+        <button
+          type="button"
+          class="primary"
+          :disabled="loading || !files.length || activeTask?.running"
+          @click="emit('runAll')"
+        >
+          {{ activeTask?.running ? "测试运行中" : "运行全部" }}
+        </button>
+        <button type="button" :disabled="loading || activeTask?.running" @click="emit('refresh')">
           {{ loading ? "发现中" : "重新发现" }}
         </button>
       </header>
@@ -222,6 +231,13 @@ watch(
   border-radius: var(--kt-radius-sm);
   cursor: pointer;
   font-size: var(--kt-fs-xs);
+}
+
+.test-header button.primary {
+  color: var(--kt-accent-fg);
+  background: var(--kt-accent);
+  border-color: var(--kt-accent);
+  font-weight: 650;
 }
 
 .test-header button.danger {

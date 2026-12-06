@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef } from "vue";
+import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import ToolIcon from "./components/ToolIcon.vue";
 import { useHostChromeClose } from "./composables/useHostChromeClose";
@@ -22,6 +23,21 @@ interface ChromeState {
   footerItems?: FooterItem[];
   footerStatus?: string;
   footerTone?: "ok" | "err" | "muted";
+}
+
+/** iframe 消息的联合载荷；具体字段由各消息分支自行校验。 */
+interface PluginMessagePayload {
+  requestId?: unknown;
+  name?: unknown;
+  pageToken?: unknown;
+  pageUrl?: unknown;
+  registrationId?: unknown;
+  queryId?: unknown;
+  items?: unknown;
+  message?: unknown;
+  method?: unknown;
+  action?: unknown;
+  enabled?: unknown;
 }
 
 const win = getCurrentWindow();
@@ -148,7 +164,10 @@ function onFrameLoad() {
 function markFrameReady() {
   if (frameReady.value) return;
   frameReady.value = true;
-  void nextTick(flushInitialEvents);
+  void nextTick(() => {
+    flushInitialEvents();
+    sendToPlugin("launcher-page-ready-request");
+  });
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -178,29 +197,196 @@ function onChromeMessage(event: MessageEvent) {
   const data = event.data as {
     source?: string;
     type?: string;
-    payload?: ChromeState | { action?: string } | { id?: string; allowed?: boolean };
+    payload?:
+      | ChromeState
+      | { action?: string; enabled?: unknown }
+      | { id?: string; allowed?: boolean }
+      | { id?: string; queryId?: string; pageToken?: string; pageUrl?: string }
+      | {
+          requestId?: string;
+          name?: string;
+          pageToken?: string;
+          pageUrl?: string;
+          registrationId?: number;
+          queryId?: string;
+          items?: unknown;
+          message?: string;
+          ok?: boolean;
+          value?: unknown;
+          error?: string;
+        }
+      | { requestId?: unknown; method?: unknown };
   } | null;
   if (!data || data.source !== "kitova-plugin") return;
+  const payload = data.payload as PluginMessagePayload | null;
 
   if (data.type === "ready") {
     markFrameReady();
     return;
   }
   if (data.type === "close-response") {
-    hostClose.handleCloseResponse(data.payload);
+    hostClose.handleCloseResponse(payload);
     return;
   }
   if (data.type === "state" && isPlainObject(data.payload)) {
     applyChromeState(data.payload);
     return;
   }
-  if (
-    data.type === "request" &&
-    data.payload &&
-    "action" in data.payload &&
-    data.payload.action === "close"
-  ) {
-    void hostClose.requestClose();
+  if (data.type === "launcher-register-provider" && payload) {
+    const requestId = payload.requestId;
+    const name = payload.name;
+    const pageToken = payload.pageToken;
+    const pageUrl = payload.pageUrl;
+    if (
+      typeof requestId !== "string" ||
+      typeof name !== "string" ||
+      typeof pageToken !== "string" ||
+      typeof pageUrl !== "string"
+    ) {
+      return;
+    }
+    void invoke<number>("launcher_register_provider", { name, pageToken, pageUrl })
+      .then((value) =>
+        sendToPlugin("launcher-register-provider-response", { requestId, ok: true, value }),
+      )
+      .catch((error) =>
+        sendToPlugin("launcher-register-provider-response", {
+          requestId,
+          ok: false,
+          error: String(error),
+        }),
+      );
+    return;
+  }
+
+  if (data.type === "launcher-unregister-provider" && payload) {
+    const requestId = payload.requestId;
+    const registrationId = payload.registrationId;
+    const pageToken = payload.pageToken;
+    if (
+      typeof requestId !== "string" ||
+      typeof registrationId !== "number" ||
+      typeof pageToken !== "string"
+    ) {
+      return;
+    }
+    void invoke<void>("launcher_unregister_provider", { registrationId, pageToken })
+      .then(() => sendToPlugin("launcher-unregister-provider-response", { requestId, ok: true }))
+      .catch((error) =>
+        sendToPlugin("launcher-unregister-provider-response", {
+          requestId,
+          ok: false,
+          error: String(error),
+        }),
+      );
+    return;
+  }
+
+  if (data.type === "launcher-page-ready" && payload) {
+    const pageToken = payload.pageToken;
+    const pageUrl = payload.pageUrl;
+    if (typeof pageToken === "string" && typeof pageUrl === "string") {
+      void invoke<void>("launcher_page_ready", { pageToken, pageUrl }).catch((error) => {
+        console.error("[Kitova] provider 页面清理失败", error);
+      });
+    }
+    return;
+  }
+
+  if (data.type === "launcher-query-response" && payload) {
+    const queryId = payload.queryId;
+    const registrationId = payload.registrationId;
+    const pageToken = payload.pageToken;
+    const pageUrl = payload.pageUrl;
+    const items = payload.items;
+    if (
+      typeof queryId === "string" &&
+      typeof registrationId === "number" &&
+      typeof pageToken === "string" &&
+      typeof pageUrl === "string" &&
+      Array.isArray(items)
+    ) {
+      void invoke<void>("launcher_query_response", {
+        queryId,
+        registrationId,
+        pageToken,
+        pageUrl,
+        items,
+      }).catch((error) => console.error("[Kitova] provider 结果提交失败", error));
+    }
+    return;
+  }
+
+  if (data.type === "launcher-query-error" && payload) {
+    const queryId = payload.queryId;
+    const registrationId = payload.registrationId;
+    const pageToken = payload.pageToken;
+    const pageUrl = payload.pageUrl;
+    const message = payload.message;
+    if (
+      typeof queryId === "string" &&
+      typeof registrationId === "number" &&
+      typeof pageToken === "string" &&
+      typeof pageUrl === "string" &&
+      typeof message === "string"
+    ) {
+      void invoke<void>("launcher_query_error", {
+        queryId,
+        registrationId,
+        pageToken,
+        pageUrl,
+        message,
+      }).catch((error) => console.error("[Kitova] provider 错误提交失败", error));
+    }
+    return;
+  }
+
+  if (data.type === "window-query" && payload && "requestId" in payload) {
+    const requestId = payload.requestId;
+    if (typeof requestId !== "string") return;
+    const method = "method" in payload ? payload.method : "";
+    const reply = (ok: boolean, value: unknown, error = "") =>
+      sendToPlugin("window-query-response", { requestId, ok, value, error });
+    if (method === "is-maximized") {
+      void win
+        .isMaximized()
+        .then((value) => reply(true, value))
+        .catch((error) => reply(false, null, String(error)));
+    } else if (method === "is-always-on-top") {
+      void win
+        .isAlwaysOnTop()
+        .then((value) => reply(true, value))
+        .catch((error) => reply(false, null, String(error)));
+    } else {
+      reply(false, null, `unknown window query: ${String(method)}`);
+    }
+    return;
+  }
+
+  if (data.type === "request" && payload && "action" in payload) {
+    const action = payload.action;
+    if (action === "close") {
+      void hostClose.requestClose();
+    } else if (action === "minimize") {
+      win.minimize().catch(() => {});
+    } else if (action === "toggle-maximize") {
+      void win
+        .toggleMaximize()
+        .then(syncWindowState)
+        .catch(() => {});
+    } else if (
+      action === "set-always-on-top" &&
+      "enabled" in payload &&
+      typeof payload.enabled === "boolean"
+    ) {
+      const enabled = payload.enabled;
+      void win
+        .setAlwaysOnTop(enabled)
+        .then(() => {
+          alwaysOnTop.value = enabled;
+        })
+        .catch(() => {});
+    }
   }
 }
 
@@ -225,6 +411,88 @@ function onHostInput(event: Event) {
 function onHostTheme(event: Event) {
   const theme = (event as CustomEvent<{ theme?: string }>).detail?.theme;
   if (theme === "dark" || theme === "light") applyHostTheme(theme);
+}
+
+function onHostLauncherQuery(event: Event) {
+  const detail = (
+    event as CustomEvent<{
+      queryId?: string;
+      query?: string;
+      registrationId?: number;
+      pageToken?: string;
+      pageUrl?: string;
+    }>
+  ).detail;
+  if (
+    typeof detail?.queryId !== "string" ||
+    !detail.queryId ||
+    typeof detail.query !== "string" ||
+    typeof detail.registrationId !== "number" ||
+    typeof detail.pageToken !== "string" ||
+    !detail.pageToken ||
+    typeof detail.pageUrl !== "string" ||
+    !detail.pageUrl
+  ) {
+    return;
+  }
+  sendToPlugin("launcher-query", detail);
+}
+
+function onHostLauncherCancel(event: Event) {
+  const detail = (
+    event as CustomEvent<{
+      queryId?: string;
+      registrationId?: number;
+      pageToken?: string;
+      pageUrl?: string;
+    }>
+  ).detail;
+  if (
+    typeof detail?.queryId !== "string" ||
+    !detail.queryId ||
+    typeof detail.registrationId !== "number" ||
+    typeof detail.pageToken !== "string" ||
+    !detail.pageToken ||
+    typeof detail.pageUrl !== "string" ||
+    !detail.pageUrl
+  ) {
+    return;
+  }
+  sendToPlugin("launcher-cancel", detail);
+}
+
+function onHostLauncherActivate(event: Event) {
+  const detail = (
+    event as CustomEvent<{
+      id?: string;
+      queryId?: string;
+      registrationId?: number;
+      pageToken?: string;
+      pageUrl?: string;
+    }>
+  ).detail;
+  if (
+    typeof detail?.id !== "string" ||
+    !detail.id ||
+    typeof detail.queryId !== "string" ||
+    !detail.queryId ||
+    typeof detail.registrationId !== "number" ||
+    typeof detail.pageToken !== "string" ||
+    !detail.pageToken ||
+    typeof detail.pageUrl !== "string" ||
+    !detail.pageUrl
+  ) {
+    return;
+  }
+  // Rust 只把激活事件定向 eval 到原插件窗口。Host Chrome 再定向投递给
+  // 当前 iframe；页内桥会用 pageToken + queryId 拒绝旧页面/旧查询。
+  sendToPlugin("launcher-activate", {
+    id: detail.id,
+    queryId: detail.queryId,
+    registrationId: detail.registrationId,
+    pageToken: detail.pageToken,
+    pageUrl: detail.pageUrl,
+  });
 }
 
 async function syncWindowState() {
@@ -290,6 +558,9 @@ onMounted(() => {
   window.addEventListener("kitova:feature", onHostFeature as EventListener);
   window.addEventListener("kitova:input", onHostInput as EventListener);
   window.addEventListener("kitova:theme", onHostTheme as EventListener);
+  window.addEventListener("kitova:launcher-query", onHostLauncherQuery as EventListener);
+  window.addEventListener("kitova:launcher-cancel", onHostLauncherCancel as EventListener);
+  window.addEventListener("kitova:launcher-activate", onHostLauncherActivate as EventListener);
   void syncWindowState();
   void win
     .theme()
@@ -344,6 +615,9 @@ onBeforeUnmount(() => {
   window.removeEventListener("kitova:feature", onHostFeature as EventListener);
   window.removeEventListener("kitova:input", onHostInput as EventListener);
   window.removeEventListener("kitova:theme", onHostTheme as EventListener);
+  window.removeEventListener("kitova:launcher-query", onHostLauncherQuery as EventListener);
+  window.removeEventListener("kitova:launcher-cancel", onHostLauncherCancel as EventListener);
+  window.removeEventListener("kitova:launcher-activate", onHostLauncherActivate as EventListener);
   unlistenResized?.();
   unlistenTheme?.();
   unlistenClose?.();

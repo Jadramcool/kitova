@@ -60,6 +60,12 @@ pub fn resolve_sdk(project_path: &Path, explicit: Option<&str>) -> Result<SdkInf
         return Ok(sdk);
     }
 
+    if let Some(local_sdk) = local_properties_flutter_sdk(project_path) {
+        if let Ok(sdk) = validate_sdk(&local_sdk, "local.properties") {
+            return Ok(sdk);
+        }
+    }
+
     if let Some(root) = std::env::var_os("FLUTTER_ROOT") {
         if let Ok(sdk) = validate_sdk(Path::new(&root), "FLUTTER_ROOT") {
             return Ok(sdk);
@@ -89,6 +95,22 @@ fn validate_sdk(path: &Path, source: &str) -> Result<SdkInfo, String> {
         source: source.to_owned(),
         version,
     })
+}
+
+fn local_properties_flutter_sdk(project: &Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(project.join("android/local.properties")).ok()?;
+    let value = text
+        .lines()
+        .map(str::trim)
+        .find_map(|line| line.strip_prefix("flutter.sdk="))?
+        .trim()
+        .trim_matches(['"', '\''])
+        .replace("\\\\", "\\");
+    if value.is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(value))
+    }
 }
 
 fn canonical_sdk_root(path: &Path) -> Result<PathBuf, String> {
@@ -208,6 +230,42 @@ pub fn environment_for_sdk(sdk: &SdkInfo) -> Result<[(OsString, OsString); 2], S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resolves_flutter_sdk_from_android_local_properties() {
+        let temp = std::env::temp_dir().join(format!(
+            "kitova-sdk-local-properties-test-{}",
+            std::process::id()
+        ));
+        let project = temp.join("app");
+        let sdk_root = temp.join("sdk");
+        let dart = if cfg!(windows) { "dart.exe" } else { "dart" };
+        for file in [
+            sdk_root.join("bin/cache/dart-sdk/bin").join(dart),
+            sdk_root.join("bin/cache/flutter_tools.snapshot"),
+            sdk_root.join("packages/flutter_tools/.dart_tool/package_config.json"),
+        ] {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "").unwrap();
+        }
+        std::fs::write(
+            sdk_root.join("bin/cache/flutter.version.json"),
+            serde_json::json!({"frameworkVersion": "3.47.7"}).to_string(),
+        )
+        .unwrap();
+        std::fs::create_dir_all(project.join("android")).unwrap();
+        let escaped = sdk_root.to_string_lossy().replace('\\', "\\\\");
+        std::fs::write(
+            project.join("android/local.properties"),
+            format!("flutter.sdk={escaped}\n"),
+        )
+        .unwrap();
+        let sdk = resolve_sdk(&project, None).unwrap();
+        assert_eq!(sdk.version, "3.47.7");
+        assert_eq!(sdk.root, sdk_root);
+        assert_eq!(sdk.source, "local.properties");
+        let _ = std::fs::remove_dir_all(temp);
+    }
 
     #[test]
     fn discovers_complete_sdks_and_honors_selection_over_project_fvm() {

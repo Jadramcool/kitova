@@ -27,6 +27,7 @@ export default mergeConfig(
         "plugin-sdk/market/packages/api-workbench-src/src/**/*.test.ts",
         "plugin-sdk/market/packages/flutter-packager-src/src/**/*.test.ts",
         "plugin-sdk/market/packages/network-toolbox-src/src/**/*.test.ts",
+        "plugin-sdk/market/packages/local-search-src/src/**/*.test.ts",
         /**
          * 插件是纯 JS（无构建步骤），纯逻辑放在 `js/lib/` 并用普通 ESM 导入，
          * 因此可以一并纳入 vitest —— 折叠 / 差异 / 转换这些算法不测就是盲写。

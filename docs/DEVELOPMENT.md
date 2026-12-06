@@ -3,9 +3,20 @@
 > 只记录**当前开发状态、下一步和验收缺口**；功能细节放在 [`modules/`](modules/)，
 > 架构约定放在 [`ARCHITECTURE.md`](ARCHITECTURE.md)，界面规范放在 [`UI.md`](UI.md)。
 
-## 当前状态（2026-11）
+## 当前状态（发布基线与工作树开发进展分列）
 
-- 当前开发基线为 `0.1.0`，以 `package.json` 为版本单一来源。
+### 版本与主干
+
+- 当前开发基线为 **`0.2.0-beta.1`**，`package.json`、`src-tauri/Cargo.toml` 和
+  `src-tauri/tauri.conf.json` 三处版本一致。
+- `master` 已启用 `Windows / full check` 必需检查；最近一次全量门禁和 Windows CI
+  均通过。
+- 当前主线已完成 Windows CI、Beta 更新链路、应用内更新和对应宿主状态机测试；
+  `v0.2.0-beta.1` 与固定 `updater-beta` 通道已正式发布。下一阶段是准备后续 Beta，
+  完成真实的应用内下载、安装、重启和数据保留验收。
+
+### 宿主与插件系统
+
 - 主窗口已形成五个一级页面：工作台 / 插件 / 工具库 / 插件市场 / 设置。
   自绘标题栏、可折叠侧栏、页面切换和导航动画已落地；窄窗口默认使用图标栏。
 - 系统插件「系统工具」声明并实现了 8 个宿主功能：置顶 / 隐藏 / 唤回窗口、
@@ -14,84 +25,117 @@
 - 插件页支持授权、撤销授权、插件级禁用 / 启用、卸载；卸载可选择保留或删除插件
   私有存储与工具箱配置。系统插件不可撤销、禁用或卸载。
 - 插件窗口支持 `native` / `host` / `custom` 三种外壳；Host Chrome 提供标题栏、
-  页签、窗控与 Footer。插件使用独立 WebView2 数据目录（位于 `%LOCALAPPDATA%`），并按窗口身份隔离静态资源。
-- 全局输入面板可搜索 Windows 开始菜单、`AppsFolder` 和手动添加的应用，也搜索 Kitova 工具，支持拼音、最近使用、固定、
-  网格键盘导航与本地索引缓存；主窗口 `Ctrl+K` 是只看 Kitova 工具的命令面板。
-- 统一右键菜单已覆盖主窗口、输入面板和插件宿主，支持结构化菜单、快捷键提示与键盘导航。
-- 插件市场仍按本地开发市场运行：只维护 `plugin-sdk/market/index.json`、
-  当前引用的 ZIP 和本地默认市场副本；线上服务、账号、签名、评论和排行榜均未实现。
-  当前设计与维护流程见 [`modules/plugin-market.md`](modules/plugin-market.md)。
-- 二维码已从宿主抽离为独立市场插件 + Rust sidecar：
-  - 插件源码：`plugin-sdk/market/packages/qrcode-src/`
-  - 共享算法：`plugin-sdk/market/packages/qrcode-src/native/qr-core/`
-  - 本地构建包：`plugin-sdk/market/packages/qrcode-1.0.0.zip`（按需生成，当前默认市场未上架）
-  - 模块文档：[`modules/qrcode.md`](modules/qrcode.md)
-- 宿主只保留 `native_call` 能力桥；`qr_*` 命令、`qrcode` capability 和内置二维码模块已删除。
-- 插件窗口配置、窗口 ACL、系统主题跟随已完成。
-- P0 补充验证已通过：窗口拖动/最小化/最大化/关闭、原生多选、复制图片、
-  PNG 512/1024/2048/4096、SVG、历史兼容/损坏/回退、市场安装/授权/卸载/重装。
-- 生成侧 50 张可扫码验收：zxing-cpp **50/50** UTF-8 原始字节一致。
-- 快速上手、架构、UI、插件开发、插件市场和各功能模块文档已按当前实现重新校对。
+  页签、窗控与 Footer。插件使用独立 WebView2 数据目录（位于 `%LOCALAPPDATA%`），
+  并按窗口身份隔离静态资源。
+- 全局输入面板可搜索 Windows 开始菜单、`AppsFolder` 和手动添加的应用，也搜索
+  Kitova 工具；支持拼音、最近使用、固定、网格键盘导航与本地索引缓存。主窗口
+  `Ctrl+K` 是只看 Kitova 工具的命令面板。工作树新增[快捷面板实时结果 provider](PLUGIN_LAUNCHER_RESULTS.md)，未因此改变已发布 Beta 的能力。
+- 统一右键菜单已覆盖主窗口、输入面板和插件宿主，支持结构化菜单、快捷键提示与
+  键盘导航。
+- 插件权限、窗口 ACL、Feature 级权限范围、系统主题跟随和独立插件数据目录均已落地。
+
+### 本地插件市场
+
+- 插件市场仍按本地开发市场运行：只维护 `plugin-sdk/market/index.json`、当前引用的
+  ZIP 和本地默认市场副本；线上服务、账号、评论、排行榜和第三方提交均未实现。
+- 工作树的本地市场清单以 [`plugin-sdk/market/index.json`](../plugin-sdk/market/index.json) 为准；其中本地搜索是快捷面板实时结果 provider 的首个接入方。
+- 二维码、文本工具等源码保留在仓库中，但当前未上架；源码存在不等于市场已发布。
+- 二维码已从宿主抽离为独立市场插件 + Rust sidecar。生成侧 50 张可扫码验收为
+  **50/50** UTF-8 原始字节一致；真实手机 50 张照片门禁按用户决定暂缓。
+
+### 发布与应用内更新
+
+- 当前只支持 **Windows x64 + NSIS**。Beta 包未配置 Windows Authenticode 证书，
+  安装时仍可能显示“未知发布者”。
+- Tauri updater 签名已启用，与 Authenticode 相互独立；签名私钥只保存在 GitHub
+  `release` Environment Secrets。
+- 已配置两条 GitHub Actions：
+  - `Windows CI`：在 `windows-latest` 执行完整 `pnpm run check`。
+  - `Beta Release`：手动触发，构建 NSIS、生成 `.sig` 和 `latest.json`，可选发布并
+    更新固定 `updater-beta` 清单入口。
+- `v0.2.0-beta.1` 已通过 `publish=true` 正式发布为 GitHub Pre-release，包含 NSIS
+  安装包、`.exe.sig` 和 `latest.json`；固定 `updater-beta` Release 已同步维护可变
+  `latest.json`。
+- 更新端点已返回 `200` 且 JSON 通过校验；本地安装 `0.2.0-beta.1` 后，客户端检查更新
+  已成功返回“当前已经是最新版本”。
+- 设置页「更新」分区已支持手动检查、下载进度、取消下载、安装与宿主重启；下载和
+  安装运行在 Rust 宿主后台任务中，设置页通过 `updater_status` 轮询进度。
+- 宿主状态机已覆盖未检查时禁止下载 / 安装、检查成功 / 空结果 / 错误、取消限制和
+  跨语言序列化。当前缺少的是从 `0.2.0-beta.1` 到后续版本的站内下载 / 安装端到端验收。
+
+### 质量与兼容性
+
+- 2026-11-29 最近一次完整门禁通过：前端 766 项测试、主宿主 Rust 288 项测试通过，
+  2 项按设计忽略；Clippy、格式检查和全部插件构建 / 测试通过。
+- Windows 11 26200 已完成主要功能和窗口冒烟；Windows 10 尚未实机验证。
+- 150% 显示缩放已通过；100% / 125% 尚未回归。
+- 浅色启动与深色 token 已验证；系统深浅主题实机切换和高对比度模式仍待验证。
+- 卸载器默认勾选 **Keep application settings and data**，取消勾选才会删除应用数据。
 
 ## 待办
 
-### 发布前
+### P0：首个公开 Beta 与升级验收
 
-- [ ] 若重新上架二维码，执行真实手机 50 张照片门禁：**按用户决定暂缓**；
-      恢复时按
-      `≥92%`（至少 46/50）执行，样本要求见 [`modules/qrcode.md`](modules/qrcode.md) 的验证状态。
-- [ ] 当前本地市场正式打包时执行：
+- [x] 执行 `pnpm run check`，确认发布提交与 `master` CI 全绿。
+- [x] 运行 `Beta Release` 并使用 `publish=true` 发布 `v0.2.0-beta.1`。
+- [x] 检查版本化 Release 包含 NSIS 安装包、`.exe.sig` 和 `latest.json`。
+- [x] 检查固定 `updater-beta` Release 存在，且
+      `https://github.com/Jadramcool/kitova/releases/download/updater-beta/latest.json`
+      返回 `200` 并指向当前 Beta。
+- [x] 安装 `0.2.0-beta.1` 作为升级基线，确认客户端检查更新返回“当前已经是最新版本”。
+- [ ] 准备并发布 `0.2.0-beta.2`，完成真实应用内下载、取消、重试、安装和重启验收。
+- [ ] 验证升级后插件、配置、市场缓存和用户数据不丢失。
+- [ ] 验证签名失败时会拒绝安装，并给出可恢复的错误提示。
 
-  ```powershell
-  pnpm run check
-  pnpm run build:file-toolkit-plugin  # 改动哪个插件就运行对应脚本
-  python scripts/make_demo_market.py
-  pnpm run tauri build
-  ```
-
-  插件内容变化后必须升级版本并重新生成 ZIP / SHA-256；`check_versions.py`
-  会检查索引、源码清单和当前引用包是否一致。
-
-### 环境/兼容性
+### P1：兼容性与发布质量
 
 - [ ] Windows 10 实机验证（当前只在 Windows 11 26200 验证）。
-- [ ] 100% / 125% 显示缩放验证（当前 150% 通过；切换系统缩放后再测）。
+- [ ] 100% / 125% 显示缩放验证（当前 150% 通过）。
 - [ ] 高对比度模式验证；当前设计令牌没有 `forced-colors` 专项分支。
-- [ ] 深色系统主题实机切换验证（代码已监听 `onThemeChanged`，浅色启动与深色
-      token 已验证）。
+- [ ] 深色系统主题实机切换验证（代码已监听 `onThemeChanged`）。
+- [ ] 正式 Stable 前评估 Windows Authenticode 证书；当前 Beta 继续使用未签名安装包。
+- [ ] 若重新上架二维码，执行真实手机 50 张照片门禁；恢复时按 `>=92%`
+      （至少 46/50）执行，样本要求见 [`modules/qrcode.md`](modules/qrcode.md)。
 
-### 功能
+### P2：插件市场下一阶段
 
-- [ ] 插件市场下一阶段（尚未开始）：SemVer 更新判断、下载进度/取消、市场缓存、
-      事务化安装与失败回滚，详见 [`modules/plugin-market.md`](modules/plugin-market.md)。
-- [ ] 线上市场和第三方插件提交暂不建设；当前继续使用仓库内 `index.json` 白名单
-      与本地默认市场副本。
-- [ ] P2 相机扫码（P0 未包含）：方案选型、权限、取帧、sidecar 解码、失败提示。
-- [ ] 宿主手动主题 / 字号 / 密度与插件窗口的同步策略：当前架构明确不跨源继承，
+- [ ] 实现 SemVer 更新判断、下载进度 / 取消、市场缓存。
+- [ ] 实现事务化安装、失败回滚和损坏包隔离。当前覆盖前会先删除旧目录；验收应包含替换失败后旧版仍能启动。
+- [ ] 安装器显式比对索引版本与 ZIP 根清单版本；现有校验 ID、API 和可选哈希不能代替这一检查。
+- [ ] 建立插件签名与发布者信任链，避免仅依赖市场索引哈希。
+- [ ] 线上市场、第三方插件提交和排行榜暂不建设；当前继续使用仓库内
+      `index.json` 白名单与本地默认市场副本。
+- [ ] P2 相机扫码：方案选型、权限、取帧、sidecar 解码和失败提示。
+- [ ] 宿主手动主题 / 字号 / 密度与插件窗口的同步策略。当前架构不跨源继承，
       插件只跟随系统主题；若要同步，需要宿主显式传参或增加能力桥。
 
-### 文档
+### P3：持续维护
 
+- [ ] 插件内容变化后升级插件版本、重新生成 ZIP / SHA-256，并运行
+      `pnpm run check:versions`。
 - [ ] 新增功能时在 `docs/modules/` 增加独立页面，并更新
-      [`modules/README.md`](modules/README.md)。
-- [ ] 过程性材料（调研、评审、验收快照）不再放进 `docs/`；需要留档时放
+      [`modules/README.md`](modules/README.md) 与本文件状态。
+- [ ] 过程性材料（调研、评审、验收快照）不放 `docs/`；需要留档时放
       `_archive/`（已加入 `.gitignore`）。
 
 ## 常用命令
 
 ```bash
 pnpm run tauri dev             # 启动开发宿主
-pnpm run check                 # 依赖/版本/前端/Rust/二维码插件全门禁
-pnpm run check:versions        # 应用、插件、市场和 ZIP 哈希
-pnpm run check:qrcode-plugin   # 插件 typecheck + Vite build + sidecar cargo check
-pnpm run build:json-plugin     # 生成当前上架的 JSON 工具包
-python scripts/make_demo_market.py  # 复用预构建 ZIP，校验后同步本地默认市场
-pnpm run build:qrcode-plugin   # 生成二维码市场包
+pnpm run tauri build           # 构建 NSIS 安装包和便携版
+pnpm run check                 # 完整门禁：依赖、版本、前端、插件和 Rust
+pnpm run check:versions        # 应用版本、插件清单、市场索引和 ZIP 哈希
+pnpm run check:rust            # rustfmt + clippy + 宿主测试
+python scripts/make_demo_market.py  # 同步开发市场到本地默认市场
+pnpm run build:json-plugin     # 重新生成 JSON 工具市场包
+pnpm run build:file-toolkit-plugin  # 重新生成文件工具箱市场包
+pnpm run build:qrcode-plugin   # 按需生成二维码市场包
 ```
 
 ## 文档约定
 
 - 功能模块文档：`docs/modules/<module>.md`，一个模块一页，自包含。
-- 跨模块架构：`docs/ARCHITECTURE.md`；界面规范：`docs/UI.md`；上手：`docs/GETTING_STARTED.md`。
-- 状态/待办：本文件。
+- 跨模块架构：`docs/ARCHITECTURE.md`；界面规范：`docs/UI.md`；上手：
+  `docs/GETTING_STARTED.md`；发布与更新：`docs/RELEASE.md`。
+- 状态、当前里程碑和验收缺口：本文件。
 - 调研、评审、历史设计：不进 `docs/`，归档在 `_archive/`。

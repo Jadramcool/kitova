@@ -47,13 +47,22 @@
       "sha256": "d138192c3ff13935f877207871df9aad262893c5550ddf496e67df35224a2479"
     },
     {
+      "id": "local-search",
+      "name": "本地搜索",
+      "version": "0.5.0",
+      "description": "Everything 驱动的本地文件搜索工作台，支持分类、预览、打开定位与快捷面板实时结果 provider",
+      "author": "Kitova",
+      "download": "packages/local-search-0.5.0.zip",
+      "sha256": "08246b18c36764416873e378134b343dc4e95a3b304826565b2ca98c13b68162"
+    },
+    {
       "id": "flutter-packager",
       "name": "Flutter 调试工作台",
-      "version": "1.1.1",
-      "description": "面向 Flutter 工程的运行、调试、热重载、后台构建、测试、Git 与 Android / iOS / Windows 打包工作台",
+      "version": "2.1.0",
+      "description": "聚焦 Flutter 调试、Android / iOS / Windows 打包和 Git 的桌面工作台",
       "author": "Kitova",
-      "download": "packages/flutter-packager-1.1.1.zip",
-      "sha256": "486df2ae609bf7a891aaed8ce9b518e8661dfdfffa179f66ba5b26c5e370f52d"
+      "download": "packages/flutter-packager-2.1.0.zip",
+      "sha256": "4859c96ae380092d2428cba214dbeccb0eef7671ccd64ef2ed855b465c1b3b00"
     }
   ]
 }

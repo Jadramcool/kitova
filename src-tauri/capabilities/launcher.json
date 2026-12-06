@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "quick-launcher-results",
+  "description": "只授予快捷面板发起实时 provider 查询、清空活动查询和激活结果的 IPC。插件窗口不能调用这些命令；宿主会按 opaque key 回查原窗口、授权、启用、页面与 Feature 状态",
+  "windows": ["quick"],
+  "permissions": ["allow-launcher-query", "allow-launcher-activate-result", "allow-launcher-clear"]
+}

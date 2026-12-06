@@ -12,6 +12,7 @@
 //! 不再需要反向依赖 `plugin_manager`。
 
 pub mod clipboard;
+pub mod launcher;
 pub mod notification;
 pub mod quick_input;
 pub mod storage;

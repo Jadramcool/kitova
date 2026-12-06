@@ -7,7 +7,7 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
-## [0.2.0-beta.1] - 2026-11-28
+## [0.2.0-beta.1] - 2026-11-30
 
 ### 新增
 
@@ -29,8 +29,25 @@
 
 ## [Unreleased]
 
+### 新增
+
+- 快捷面板支持已安装、已授权插件由宿主按需启动隐藏 provider 并注册实时结果。输入 query 会转发给插件，结果按来源展示；选择后只把插件内结果 ID 交回发布结果的插件页面。
+- 本地搜索 0.5.0 通过 `launcherProvider` 提供后台实时结果，无需先打开本地搜索窗口。新增权限 `launcher:provide`，升级后需重新授权；接入见[开发指南](docs/PLUGIN_LAUNCHER_RESULTS.md)。
+
 ### 变更
 
+- **Flutter 调试工作台 2.1.0：独立顶部工作流栏**
+  - 将调试、打包和 Git 从宿主标题栏移入插件独立顶部工作流栏，三个主模式始终完整可见
+  - 选中模式使用高对比整块状态，项目信息、运行状态、刷新与主操作集中在同一工作流栏
+  - 宿主标题栏只保留产品身份、版本、运行状态、置顶和窗控
+  - 重新整理工作台壳层，左侧项目栏与主画布在工作流栏下方独立布局
+  - 1360×860 与 1080×720 浅色/深色 Visual QA 通过，无标题与支持宽度溢出问题
+- **Flutter 调试工作台 2.0.0：三工作流重构**
+  - 一级入口收敛为调试、打包和 Git，宿主标题栏直接承载 `Ctrl+1/2/3` 切换
+  - 调试配置、运行会话和测试合并为调试工作区，删除重复工程状态栏并折叠高级启动参数
+  - 构建任务与打包合并为单一打包流程，统一平台配置、任务日志和产物管理
+  - Git 页独立承载 Fetch、Pull、Commit、Push 和分支切换，移除全局默认 Push
+  - 测试降为调试次级视图，自定义命令降为 Git 旁的仓库工具并增加实时任务输出
 - **Kitova 0.1.0 干净基线**
   - 项目从 Kitova `0.1.0` 重新开始，不包含旧品牌兼容或数据迁移
   - 产品名、Rust crate、npm 包名、托盘、标识和界面文案统一为 Kitova
@@ -38,6 +55,18 @@
 
 ### 修复
 
+- **Flutter 调试工作台 1.1.4：项目 SDK 与 Android 跨盘构建兼容**
+  - SDK 解析新增项目 `android/local.properties` 的 `flutter.sdk`，避免 monorepo 子工程错误落到 PATH SDK
+  - Windows 下 Pub 缓存与项目跨盘时自动关闭 Kotlin 增量编译，规避第三方插件 Kotlin 缓存失败
+- **插件扫描忽略升级备份目录**
+  - `plugins/<id>-...-backup-*` 不再作为损坏插件进入加载失败列表
+  - 插件升级备份可保存在应用数据目录的 `plugin-backups/` 下，不影响插件扫描
+- **Flutter 调试工作台 1.1.3：Android 旧工具链兼容**
+  - 读取 Flutter SDK 的 Gradle / AGP / Kotlin 支持阈值，仅在项目工具链低于阈值时自动追加 Android 依赖校验跳过参数
+  - 已使用 `lark-flutter` 的 Gradle 8.11.1、AGP 8.9.1、Kotlin 2.1.0 验证 Release APK 构建成功
+- **Flutter 调试工作台 1.1.2：项目 NSIS 参数契约兼容**
+  - 自动识别 `Version + BuildNumber` 型项目脚本并按命名参数调用，避免 `VIFileVersion` 收到带 `+` 的完整版本
+  - 兼容项目脚本输出到 `build/bin`，自动回收并规范化到配置的 installer 输出目录
 - **Flutter 调试工作台 1.1.1：Windows NSIS 工具链与项目脚本兼容**
   - 自动查找 PATH、系统安装和 Tauri 下载的 `makensis.exe`
   - 复用项目 `build_nsis.ps1` 时通过 `MAKENSIS` 注入解析结果

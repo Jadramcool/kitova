@@ -495,12 +495,46 @@ const QUICK_INPUT_BRIDGE_JS: &str = r#"/* Kitova 快捷面板输入通道（宿�
 /// Host Chrome 通道：插件内容向宿主 Shell 提交标题栏页签、Footer 模型和关闭请求。
 ///
 /// 由 `plugin://` 响应自动注入到每个 HTML 页面，插件无需复制脚本或直接操作宿主 DOM。
-const CHROME_BRIDGE_JS: &str = r#"/* Kitova Host Chrome（宿主动态提供） */
+const CHROME_BRIDGE_JS: &str = r#"/* Kitova Chrome + Window + Launcher Provider（宿主动态提供） */
 (function () {
   "use strict";
   var tabHandlers = [];
   var beforeCloseHandlers = [];
+  var launcherHandlers = [];
+  var launcherPageToken = newLauncherPageToken();
+  var launcherPageUrl = String(location.href || "");
+  var launcherProvider = null;
+  var launcherQueryId = "";
+  var launcherAbort = null;
+  var launcherRequests = Object.create(null);
+  var launcherRequestSequence = 0;
+  var windowQueries = Object.create(null);
+  var windowQuerySequence = 0;
   var inShell = window.parent && window.parent !== window;
+
+  function newLauncherPageToken() {
+    try {
+      if (window.crypto && typeof window.crypto.randomUUID === "function") {
+        return window.crypto.randomUUID().replace(/-/g, "");
+      }
+      if (window.crypto && typeof window.crypto.getRandomValues === "function") {
+        var bytes = new Uint8Array(16);
+        window.crypto.getRandomValues(bytes);
+        return Array.prototype.map
+          .call(bytes, function (byte) {
+            return byte.toString(16).padStart(2, "0");
+          })
+          .join("");
+      }
+    } catch (_) {
+      /* 老 WebView 回退到非安全随机值；token 不是权限凭证 */
+    }
+    return (
+      Date.now().toString(36) +
+      Math.random().toString(36).slice(2) +
+      Math.random().toString(36).slice(2)
+    );
+  }
 
   function post(type, payload) {
     if (!inShell) return;
@@ -508,6 +542,230 @@ const CHROME_BRIDGE_JS: &str = r#"/* Kitova Host Chrome（宿主动态提供） 
       { source: "kitova-plugin", type: type, payload: payload || null },
       "*",
     );
+  }
+
+  function invokeHost(command, payload) {
+    var api = window.__TAURI__;
+    if (!api || !api.core || typeof api.core.invoke !== "function") {
+      return Promise.reject(new Error("Kitova 宿主能力不可用"));
+    }
+    return api.core.invoke(command, payload || {});
+  }
+
+  function requestHost(type, command, payload) {
+    if (!inShell) return invokeHost(command, payload);
+    return new Promise(function (resolve, reject) {
+      var requestId = "launcher-" + ++launcherRequestSequence;
+      launcherRequests[requestId] = { resolve: resolve, reject: reject };
+      var request = { requestId: requestId };
+      Object.keys(payload || {}).forEach(function (key) {
+        request[key] = payload[key];
+      });
+      post(type, request);
+    });
+  }
+
+  function notifyPageReady() {
+    var payload = { pageToken: launcherPageToken, pageUrl: launcherPageUrl };
+    if (inShell) {
+      post("launcher-page-ready", payload);
+      return;
+    }
+    invokeHost("launcher_page_ready", payload).catch(function (error) {
+      console.error("[Kitova] provider 页面清理失败:", error);
+    });
+  }
+
+  function cancelLauncherQuery(payload) {
+    if (payload) {
+      if (
+        payload.pageToken !== launcherPageToken ||
+        payload.queryId !== launcherQueryId ||
+        !launcherProvider ||
+        payload.registrationId !== launcherProvider.registrationId ||
+        (payload.pageUrl && payload.pageUrl !== launcherPageUrl)
+      ) {
+        return;
+      }
+    }
+    if (launcherAbort) {
+      launcherAbort.abort();
+      launcherAbort = null;
+    }
+    launcherQueryId = "";
+  }
+
+  function rotateLauncherScope() {
+    cancelLauncherQuery();
+    launcherProvider = null;
+    launcherPageToken = newLauncherPageToken();
+    launcherPageUrl = String(location.href || "");
+    notifyPageReady();
+  }
+
+  // 宿主 Feature / action 切换前会调用它；旧 provider 必须先失效。
+  window.__KitovaRotateLauncherScope = rotateLauncherScope;
+
+  function deliverLauncherActivation(payload) {
+    if (!payload || typeof payload.id !== "string" || !payload.id) return;
+    if (payload.pageToken !== launcherPageToken) return;
+    if (payload.queryId !== launcherQueryId) return;
+    if (!launcherProvider || payload.registrationId !== launcherProvider.registrationId) return;
+    if (payload.pageUrl && payload.pageUrl !== launcherPageUrl) return;
+    for (var i = 0; i < launcherHandlers.length; i++) {
+      try {
+        launcherHandlers[i](payload.id);
+      } catch (error) {
+        console.error("[Kitova] 快捷结果激活失败:", error);
+      }
+    }
+  }
+
+  function postLauncherQueryResponse(queryId, registrationId, pageToken, pageUrl, items) {
+    var payload = {
+      queryId: queryId,
+      registrationId: registrationId,
+      pageToken: pageToken,
+      pageUrl: pageUrl,
+      items: items,
+    };
+    if (inShell) {
+      post("launcher-query-response", payload);
+    } else {
+      invokeHost("launcher_query_response", payload).catch(function (error) {
+        console.error("[Kitova] provider 结果提交失败:", error);
+      });
+    }
+  }
+
+  function postLauncherQueryError(queryId, registrationId, pageToken, pageUrl, message) {
+    var payload = {
+      queryId: queryId,
+      registrationId: registrationId,
+      pageToken: pageToken,
+      pageUrl: pageUrl,
+      message: String(message || "provider 查询失败"),
+    };
+    if (inShell) {
+      post("launcher-query-error", payload);
+    } else {
+      invokeHost("launcher_query_error", payload).catch(function (error) {
+        console.error("[Kitova] provider 错误提交失败:", error);
+      });
+    }
+  }
+
+  function handleLauncherQuery(payload) {
+    if (!payload || typeof payload.queryId !== "string" || !payload.queryId) return;
+    if (typeof payload.registrationId !== "number") return;
+    if (payload.pageToken !== launcherPageToken || payload.pageUrl !== launcherPageUrl) return;
+    if (typeof payload.query !== "string" || !payload.query.trim()) return;
+    if (!launcherProvider) {
+      postLauncherQueryError(
+        payload.queryId,
+        payload.registrationId,
+        payload.pageToken,
+        payload.pageUrl,
+        "provider 未注册",
+      );
+      return;
+    }
+    if (payload.registrationId !== launcherProvider.registrationId) return;
+
+    cancelLauncherQuery();
+    var controller = new AbortController();
+    var provider = launcherProvider;
+    var registrationId = provider.registrationId;
+    launcherAbort = controller;
+    launcherQueryId = payload.queryId;
+    Promise.resolve()
+      .then(function () {
+        return provider.search(payload.query, { signal: controller.signal });
+      })
+      .then(function (items) {
+        if (
+          launcherQueryId !== payload.queryId ||
+          launcherAbort !== controller ||
+          !launcherProvider ||
+          launcherProvider.registrationId !== registrationId
+        ) {
+          return;
+        }
+        if (!Array.isArray(items)) {
+          throw new TypeError("KitovaLauncher provider.search 必须返回结果数组");
+        }
+        postLauncherQueryResponse(
+          payload.queryId,
+          registrationId,
+          payload.pageToken,
+          payload.pageUrl,
+          items,
+        );
+      })
+      .catch(function (error) {
+        if (
+          launcherQueryId !== payload.queryId ||
+          launcherAbort !== controller ||
+          !launcherProvider ||
+          launcherProvider.registrationId !== registrationId
+        ) {
+          return;
+        }
+        postLauncherQueryError(
+          payload.queryId,
+          registrationId,
+          payload.pageToken,
+          payload.pageUrl,
+          error,
+        );
+      });
+  }
+
+  function registerLauncherProvider(provider) {
+    if (
+      !provider ||
+      typeof provider.name !== "string" ||
+      !provider.name.trim() ||
+      typeof provider.search !== "function"
+    ) {
+      return Promise.reject(new TypeError("KitovaLauncher.registerProvider 需要 { name, search }"));
+    }
+    cancelLauncherQuery();
+    var pageToken = launcherPageToken;
+    var pageUrl = launcherPageUrl;
+    return requestHost("launcher-register-provider", "launcher_register_provider", {
+      name: provider.name,
+      pageToken: pageToken,
+      pageUrl: pageUrl,
+    }).then(function (registrationId) {
+      if (typeof registrationId !== "number") {
+        throw new Error("宿主没有返回 provider registration id");
+      }
+      launcherProvider = {
+        name: provider.name,
+        search: provider.search,
+        registrationId: registrationId,
+        pageToken: pageToken,
+        pageUrl: pageUrl,
+      };
+      return function dispose() {
+        if (
+          !launcherProvider ||
+          launcherProvider.registrationId !== registrationId ||
+          launcherProvider.pageToken !== pageToken
+        ) {
+          return Promise.resolve();
+        }
+        launcherProvider = null;
+        cancelLauncherQuery();
+        return requestHost("launcher-unregister-provider", "launcher_unregister_provider", {
+          registrationId: registrationId,
+          pageToken: pageToken,
+        }).then(function () {
+          return undefined;
+        });
+      };
+    });
   }
 
   function postCloseResponse(id, allowed) {
@@ -547,6 +805,83 @@ const CHROME_BRIDGE_JS: &str = r#"/* Kitova Host Chrome（宿主动态提供） 
     next();
   }
 
+  function currentTauriWindow() {
+    try {
+      var api = window.__TAURI__;
+      if (api && api.window && typeof api.window.getCurrentWindow === "function") {
+        return api.window.getCurrentWindow();
+      }
+    } catch (_) {
+      /* 非 Tauri 环境 */
+    }
+    return null;
+  }
+
+  function invokeTauriWindow(method, args) {
+    var api = window.__TAURI__;
+    if (!api || !api.core || typeof api.core.invoke !== "function") {
+      return Promise.reject(new Error("窗口能力不可用"));
+    }
+    var commands = {
+      destroy: "destroy",
+      minimize: "minimize",
+      toggleMaximize: "toggle_maximize",
+      setAlwaysOnTop: "set_always_on_top",
+      isMaximized: "is_maximized",
+      isAlwaysOnTop: "is_always_on_top",
+    };
+    return api.core.invoke("plugin:window|" + (commands[method] || method), args || {});
+  }
+
+  function callTauriWindow(method, args) {
+    var win = currentTauriWindow();
+    if (win && typeof win[method] === "function") {
+      try {
+        return Promise.resolve(win[method](args));
+      } catch (error) {
+        return Promise.reject(error);
+      }
+    }
+    return invokeTauriWindow(method, args);
+  }
+
+  function hostQuery(method) {
+    return new Promise(function (resolve, reject) {
+      if (!inShell) {
+        reject(new Error("Host 窗口能力不可用"));
+        return;
+      }
+      var requestId = "window-" + ++windowQuerySequence;
+      var timer = window.setTimeout(function () {
+        delete windowQueries[requestId];
+        reject(new Error("窗口状态查询超时"));
+      }, 1500);
+      windowQueries[requestId] = {
+        resolve: function (value) {
+          window.clearTimeout(timer);
+          resolve(value);
+        },
+        reject: function (error) {
+          window.clearTimeout(timer);
+          reject(error);
+        },
+      };
+      post("window-query", { requestId: requestId, method: method });
+    });
+  }
+
+  function hostAction(action, extra) {
+    if (!inShell) return Promise.reject(new Error("Host 窗口能力不可用"));
+    var payload = { action: action };
+    if (extra) {
+      Object.keys(extra).forEach(function (key) {
+        payload[key] = extra[key];
+      });
+    }
+    post("request", payload);
+    return Promise.resolve();
+  }
+
   window.addEventListener("message", function (event) {
     var data = event && event.data;
     if (event.source !== window.parent || !data || data.source !== "kitova-host") return;
@@ -560,11 +895,55 @@ const CHROME_BRIDGE_JS: &str = r#"/* Kitova Host Chrome（宿主动态提供） 
       }
       return;
     }
+
+    if (data.type === "window-query-response") {
+      var queryPayload = data.payload || {};
+      var pending = windowQueries[queryPayload.requestId];
+      if (!pending) return;
+      delete windowQueries[queryPayload.requestId];
+      if (queryPayload.ok === true) pending.resolve(queryPayload.value);
+      else pending.reject(new Error(queryPayload.error || "窗口状态查询失败"));
+      return;
+    }
+
+    if (
+      data.type === "launcher-register-provider-response" ||
+      data.type === "launcher-unregister-provider-response"
+    ) {
+      var response = data.payload || {};
+      var request = launcherRequests[response.requestId];
+      if (!request) return;
+      delete launcherRequests[response.requestId];
+      if (response.ok === true) request.resolve(response.value);
+      else request.reject(new Error(response.error || "provider 注册失败"));
+      return;
+    }
+
+    if (data.type === "launcher-page-ready-request") {
+      notifyPageReady();
+      return;
+    }
+    if (data.type === "launcher-query") {
+      handleLauncherQuery(data.payload);
+      return;
+    }
+    if (data.type === "launcher-cancel") {
+      cancelLauncherQuery(data.payload);
+      return;
+    }
+    if (data.type === "launcher-activate") {
+      deliverLauncherActivation(data.payload);
+      return;
+    }
+
     var id = data.payload && data.payload.id;
     if (typeof id !== "string" || !id) return;
     if (data.type === "before-close") {
       runBeforeClose(id);
       return;
+    }
+    if (data.type === "action" || data.type === "feature") {
+      rotateLauncherScope();
     }
     if (data.type === "action" || data.type === "feature" || data.type === "input") {
       window.dispatchEvent(
@@ -583,15 +962,12 @@ const CHROME_BRIDGE_JS: &str = r#"/* Kitova Host Chrome（宿主动态提供） 
   });
 
   window.KitovaChrome = {
-    /** 提交完整 Chrome 状态；宿主只接受结构化数据，不执行 HTML。 */
     setState: function (state) {
       post("state", state);
     },
-    /** 监听宿主标题栏页签点击。 */
     onTab: function (handler) {
       if (typeof handler === "function") tabHandlers.push(handler);
     },
-    /** 注册关闭前检查；返回 false 会阻止窗口关闭。 */
     onBeforeClose: function (handler) {
       if (typeof handler !== "function") return function () {};
       beforeCloseHandlers.push(handler);
@@ -600,11 +976,73 @@ const CHROME_BRIDGE_JS: &str = r#"/* Kitova Host Chrome（宿主动态提供） 
         if (index >= 0) beforeCloseHandlers.splice(index, 1);
       };
     },
-    /** 请求宿主关闭插件窗口，让插件仍可先保存自己的状态。 */
     requestClose: function () {
       post("request", { action: "close" });
     },
   };
+
+  var windowApi = {
+    close: function () {
+      return inShell ? hostAction("close") : callTauriWindow("destroy");
+    },
+    requestClose: function () {
+      return windowApi.close();
+    },
+    destroy: function () {
+      return windowApi.close();
+    },
+    minimize: function () {
+      return inShell ? hostAction("minimize") : callTauriWindow("minimize");
+    },
+    toggleMaximize: function () {
+      return inShell ? hostAction("toggle-maximize") : callTauriWindow("toggleMaximize");
+    },
+    setAlwaysOnTop: function (enabled) {
+      var value = enabled === true;
+      return inShell
+        ? hostAction("set-always-on-top", { enabled: value })
+        : callTauriWindow("setAlwaysOnTop", value);
+    },
+    isMaximized: function () {
+      return inShell ? hostQuery("is-maximized") : callTauriWindow("isMaximized");
+    },
+    isAlwaysOnTop: function () {
+      return inShell ? hostQuery("is-always-on-top") : callTauriWindow("isAlwaysOnTop");
+    },
+    toggleAlwaysOnTop: function () {
+      return windowApi.isAlwaysOnTop().then(function (value) {
+        return windowApi.setAlwaysOnTop(!value);
+      });
+    },
+  };
+
+  window.KitovaWindow = windowApi;
+
+  window.addEventListener("kitova:launcher-query", function (event) {
+    handleLauncherQuery(event && event.detail);
+  });
+  window.addEventListener("kitova:launcher-cancel", function (event) {
+    cancelLauncherQuery(event && event.detail);
+  });
+  window.addEventListener("kitova:launcher-activate", function (event) {
+    deliverLauncherActivation(event && event.detail);
+  });
+
+  window.KitovaLauncher = {
+    registerProvider: function (provider) {
+      return registerLauncherProvider(provider);
+    },
+    onActivate: function (handler) {
+      if (typeof handler !== "function") return function () {};
+      launcherHandlers.push(handler);
+      return function () {
+        var index = launcherHandlers.indexOf(handler);
+        if (index >= 0) launcherHandlers.splice(index, 1);
+      };
+    },
+  };
+
+  notifyPageReady();
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", function () {
@@ -616,7 +1054,7 @@ const CHROME_BRIDGE_JS: &str = r#"/* Kitova Host Chrome（宿主动态提供） 
 })();
 "#;
 
-/// 插件右键菜单能力：接管 WebView2 默认菜单，并暴露
+/// 插件右键菜单能力：接管 WebView2 默认菜单，并暴露：接管 WebView2 默认菜单，并暴露
 /// `window.KitovaContextMenu.use/show/close` 给插件。
 const CONTEXT_MENU_BRIDGE_JS: &str = include_str!("../plugin-context-menu.js");
 
@@ -936,6 +1374,34 @@ mod tests {
         assert!(CHROME_BRIDGE_JS.contains("before-close"));
         assert!(CHROME_BRIDGE_JS.contains("close-response"));
         assert!(CHROME_BRIDGE_JS.contains("allowed === false"));
+        assert!(CHROME_BRIDGE_JS.contains("window.KitovaWindow"));
+        assert!(CHROME_BRIDGE_JS.contains("plugin:window|"));
+        assert!(CHROME_BRIDGE_JS.contains("window-query-response"));
+        assert!(CHROME_BRIDGE_JS.contains("return inShell ? hostAction(\"close\")"));
+    }
+
+    #[test]
+    fn chrome_bridge_exposes_launcher_provider_contract() {
+        assert!(CHROME_BRIDGE_JS.contains("window.KitovaLauncher"));
+        assert!(CHROME_BRIDGE_JS.contains("registerProvider"));
+        assert!(CHROME_BRIDGE_JS.contains("launcher_register_provider"));
+        assert!(CHROME_BRIDGE_JS.contains("launcher_unregister_provider"));
+        assert!(CHROME_BRIDGE_JS.contains("launcher_page_ready"));
+        assert!(CHROME_BRIDGE_JS.contains("launcher_query_response"));
+        assert!(CHROME_BRIDGE_JS.contains("launcher_query_error"));
+        assert!(CHROME_BRIDGE_JS.contains("launcher-page-ready-request"));
+        assert!(CHROME_BRIDGE_JS.contains("onActivate"));
+        assert!(CHROME_BRIDGE_JS.contains("kitova:launcher-query"));
+        assert!(CHROME_BRIDGE_JS.contains("kitova:launcher-cancel"));
+        assert!(CHROME_BRIDGE_JS.contains("kitova:launcher-activate"));
+        assert!(CHROME_BRIDGE_JS.contains("__KitovaRotateLauncherScope"));
+        assert!(CHROME_BRIDGE_JS.contains("rotateLauncherScope();"));
+        assert!(CHROME_BRIDGE_JS.contains("payload.pageToken !== launcherPageToken"));
+        assert!(CHROME_BRIDGE_JS.contains("payload.queryId !== launcherQueryId"));
+        assert!(
+            CHROME_BRIDGE_JS.contains("payload.registrationId !== launcherProvider.registrationId")
+        );
+        assert!(CHROME_BRIDGE_JS.contains("registrationId: registrationId"));
     }
 
     #[test]

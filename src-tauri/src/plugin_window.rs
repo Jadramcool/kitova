@@ -18,10 +18,12 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::ThreadId;
+use std::time::Duration;
+use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 use crate::core::plugin::{
-    is_authorized, plugin_id_from_label, valid_plugin_id, PluginWindowChrome,
+    is_authorized, plugin_id_from_label, valid_plugin_id, PluginWindowChrome, ResolvedPluginWindow,
 };
 use crate::registry::PluginRegistry;
 
@@ -36,6 +38,7 @@ const PATH_SEGMENT: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'.')
     .remove(b'~')
     .remove(b'/');
+const PLUGIN_PAGE_LOAD_TIMEOUT: Duration = Duration::from_secs(5);
 
 // ---------------- 主线程守卫（防止「命令里建窗口」把界面卡死） ----------------
 
@@ -209,6 +212,10 @@ fn open_plugin_window_inner<R: Runtime>(
         .state::<PluginRegistry>()
         .get(id)
         .ok_or_else(|| format!("未找到插件 '{id}'（请确认插件目录）"))?;
+    let _provider_creation_guard = meta
+        .launcher_provider
+        .is_some()
+        .then(crate::launcher_provider::provider_window_creation_guard);
     if !meta.system && crate::store::plugin_state::is_disabled(app, id) {
         return Err(format!("插件 '{id}' 已停用，请先在插件页启用"));
     }
@@ -251,18 +258,23 @@ fn open_plugin_window_inner<R: Runtime>(
         .unwrap_or_else(|error| error.into_inner());
 
     if let Some(win) = app.get_webview_window(&label) {
-        let _ = win.unminimize();
-        let _ = win.show();
-        let _ = win.set_focus();
-        let _ = win.set_theme(Some(native_theme(host_theme)));
-        // 主题同步失败不应阻断打开 / 切换功能；窗口仍可通过下次主题广播恢复。
-        let _ = dispatch_plugin_theme(&win, host_theme);
+        let provider_window = crate::launcher_provider::is_pending_provider_window(win.label())
+            || !win.is_visible().unwrap_or(true)
+            || win.url().ok().is_some_and(|url| {
+                crate::launcher_provider::provider_entry_matches_url(&meta, id, &url)
+            });
+        if provider_window {
+            // 隐藏 provider 窗口与正常插件窗口共用 label。先注销 provider，
+            // 再导航到正常入口，最后才显示，避免把后台页面短暂推到前台。
+            crate::launcher_provider::clear_window_provider_lifecycle(app, win.label());
+            restore_plugin_window_presentation(&win, &meta, window);
+        }
 
         if host_chrome {
             // Host Shell 的 entry 存在 URL fragment 里，navigate 同一个 shell
             // 页面但换 entry 时会重建 iframe；不判断会把旧 iframe 静默留着。
             let entry_changed = loaded_host_entry(&win, &label).as_deref() != Some(entry);
-            if entry_changed {
+            if provider_window || entry_changed {
                 let shell_path = host_shell_path(HostShellSpec {
                     id,
                     name: &meta.name,
@@ -273,52 +285,51 @@ fn open_plugin_window_inner<R: Runtime>(
                     quick_input,
                     theme: host_theme,
                 });
-                let url = win.url().map_err(|e| e.to_string())?;
-                let target = url.join(&shell_path).map_err(|e| e.to_string())?;
-                win.navigate(target).map_err(|e| e.to_string())?;
-                remember_host_entry(&label, entry);
-                // 只有 navigate 成功后才更新权限范围；失败时保留原 feature scope。
-                commit_feature_scope(app, &label, action, feature);
-                return Ok(label);
+                let target = host_shell_navigation_url(app, &shell_path)?;
+                navigate_plugin_page(&win, target, true)?;
+            } else {
+                if let Some(feature_id) = action {
+                    dispatch_feature_event(app, &win, "kitova:action", feature_id)?;
+                }
+                if let Some(feature_id) = feature {
+                    dispatch_feature_event(app, &win, "kitova:feature", feature_id)?;
+                }
+                if let Some(input_id) = quick_input {
+                    dispatch_feature_event(app, &win, "kitova:input", input_id)?;
+                }
             }
-
-            if let Some(feature_id) = action {
-                dispatch_feature_event(&win, "kitova:action", feature_id)?;
-            }
-            if let Some(feature_id) = feature {
-                dispatch_feature_event(&win, "kitova:feature", feature_id)?;
-            }
-            if let Some(input_id) = quick_input {
-                dispatch_feature_event(&win, "kitova:input", input_id)?;
-            }
+            // 只有导航或事件派发全部成功后才提交新的 entry / 权限范围。
             remember_host_entry(&label, entry);
             commit_feature_scope(app, &label, action, feature);
         } else {
             let target = target
                 .as_ref()
                 .ok_or_else(|| "缺少插件内容 URL".to_string())?;
-            let same_entry = win
-                .url()
-                .map(|url| url.path() == target.path())
-                .unwrap_or(false);
+            let same_entry = !provider_window
+                && win
+                    .url()
+                    .map(|url| url.path() == target.path())
+                    .unwrap_or(false);
             if same_entry {
                 if let Some(feature_id) = action {
-                    dispatch_feature_event(&win, "kitova:action", feature_id)?;
+                    dispatch_feature_event(app, &win, "kitova:action", feature_id)?;
                 }
                 if let Some(feature_id) = feature {
-                    dispatch_feature_event(&win, "kitova:feature", feature_id)?;
+                    dispatch_feature_event(app, &win, "kitova:feature", feature_id)?;
                 }
                 if let Some(input_id) = quick_input {
-                    dispatch_feature_event(&win, "kitova:input", input_id)?;
+                    dispatch_feature_event(app, &win, "kitova:input", input_id)?;
                 }
                 // 事件全部派发成功后才切换功能范围，避免半途失败留下错误权限。
                 commit_feature_scope(app, &label, action, feature);
             } else {
-                win.navigate(target.clone()).map_err(|e| e.to_string())?;
+                crate::launcher_provider::clear_window_provider_lifecycle(app, win.label());
+                navigate_plugin_page(&win, target.clone(), provider_window)?;
                 // navigate 成功后页面会从 URL 读取新的 action / feature；失败时不改 scope。
                 commit_feature_scope(app, &label, action, feature);
             }
         }
+        reveal_plugin_window(&win, host_theme);
         return Ok(label);
     }
 
@@ -352,6 +363,20 @@ fn open_plugin_window_inner<R: Runtime>(
     } else {
         builder
     };
+    let page_load_app = app.clone();
+    let page_load_label = label.clone();
+    let builder = builder.on_page_load(move |_, payload| {
+        if matches!(payload.event(), PageLoadEvent::Started) {
+            crate::launcher_provider::handle_page_load_started(
+                &page_load_app,
+                &page_load_label,
+                payload.url(),
+            );
+        }
+        if matches!(payload.event(), PageLoadEvent::Finished) {
+            crate::launcher_provider::observe_page_load_finished(&page_load_label, payload.url());
+        }
+    });
     let win = builder
         .title(format!("{} v{}", meta.name, meta.version))
         .inner_size(window.width, window.height)
@@ -369,14 +394,16 @@ fn open_plugin_window_inner<R: Runtime>(
     // 插件窗口销毁时，回收其原生 sidecar 进程
     let app2 = app.clone();
     let id2 = id.to_string();
+    let label2 = label.clone();
     win.on_window_event(move |event| {
         if matches!(event, tauri::WindowEvent::Destroyed) {
             use tauri::Manager as _;
+            crate::launcher_provider::clear_window_provider_lifecycle(&app2, &label2);
             app2.state::<crate::native::NativeManager>()
                 .kill_plugin(&id2);
             app2.state::<crate::feature_scope::FeatureScopeRegistry>()
-                .clear(&format!("plugin-{id2}"));
-            forget_host_entry(&format!("plugin-{id2}"));
+                .clear(&label2);
+            forget_host_entry(&label2);
         }
     });
 
@@ -439,6 +466,57 @@ fn host_shell_path(spec: HostShellSpec<'_>) -> String {
     format!("index.html#/plugin-host?{}", query.join("&"))
 }
 
+fn join_host_shell_url(base: &tauri::Url, path: &str) -> Result<tauri::Url, String> {
+    base.join(path).map_err(|error| error.to_string())
+}
+
+/// 找到宿主自身页面的基地址。优先复用现有 main/quick 窗口，确保 dev server、
+/// 生产 `tauri.localhost` 与自定义 https scheme 都保持一致。
+fn host_app_base_url<R: Runtime>(app: &AppHandle<R>) -> Result<tauri::Url, String> {
+    for label in ["main", "quick"] {
+        if let Some(win) = app.get_webview_window(label) {
+            if let Ok(url) = win.url() {
+                if url.join("index.html").is_ok() {
+                    return Ok(url);
+                }
+            }
+        }
+    }
+    for (label, win) in app.webview_windows() {
+        if label.starts_with("plugin-") {
+            continue;
+        }
+        if let Ok(url) = win.url() {
+            if url.join("index.html").is_ok() {
+                return Ok(url);
+            }
+        }
+    }
+    #[cfg(dev)]
+    if let Some(url) = app.config().build.dev_url.as_ref() {
+        return Ok(url.clone());
+    }
+    #[cfg(not(dev))]
+    if let Some(tauri::utils::config::FrontendDist::Url(url)) =
+        app.config().build.frontend_dist.as_ref()
+    {
+        return Ok(url.clone());
+    }
+    let fallback = if cfg!(windows) {
+        "http://tauri.localhost/"
+    } else {
+        "tauri://localhost/"
+    };
+    tauri::Url::parse(fallback).map_err(|error| error.to_string())
+}
+
+fn host_shell_navigation_url<R: Runtime>(
+    app: &AppHandle<R>,
+    path: &str,
+) -> Result<tauri::Url, String> {
+    join_host_shell_url(&host_app_base_url(app)?, path)
+}
+
 /// 构造插件入口 URL；执行通道参数统一由桥脚本消费。
 fn plugin_url(
     id: &str,
@@ -487,6 +565,49 @@ fn dispatch_plugin_theme<R: Runtime>(win: &WebviewWindow<R>, theme: &str) -> Res
         .map_err(|e| format!("同步插件窗口主题失败: {e}"))
 }
 
+fn reveal_plugin_window<R: Runtime>(win: &WebviewWindow<R>, theme: &str) {
+    let _ = win.unminimize();
+    let _ = win.show();
+    let _ = win.set_focus();
+    let _ = win.set_theme(Some(native_theme(theme)));
+    let _ = dispatch_plugin_theme(win, theme);
+}
+
+fn restore_plugin_window_presentation<R: Runtime>(
+    win: &WebviewWindow<R>,
+    meta: &crate::core::plugin::PluginMeta,
+    window: ResolvedPluginWindow,
+) {
+    let _ = win.set_title(&format!("{} v{}", meta.name, meta.version));
+    let _ = win.set_size(tauri::LogicalSize::new(window.width, window.height));
+    let _ = win.set_min_size(Some(tauri::LogicalSize::new(
+        window.min_width,
+        window.min_height,
+    )));
+    let _ = win.set_decorations(window.decorations);
+    let _ = win.set_resizable(window.resizable);
+    let _ = win.set_skip_taskbar(false);
+    let _ = win.center();
+}
+
+fn navigate_plugin_page<R: Runtime>(
+    win: &WebviewWindow<R>,
+    target: tauri::Url,
+    wait_for_load: bool,
+) -> Result<(), String> {
+    let target = crate::webview_navigation::navigation_url(&target)?;
+    if !wait_for_load {
+        return win.navigate(target).map_err(|error| error.to_string());
+    }
+
+    let wait = crate::launcher_provider::prepare_page_load_wait(win.label(), &target);
+    if let Err(error) = win.navigate(target) {
+        crate::launcher_provider::cancel_page_load_wait(wait);
+        return Err(error.to_string());
+    }
+    crate::launcher_provider::wait_for_page_load(wait, PLUGIN_PAGE_LOAD_TIMEOUT)
+}
+
 #[tauri::command]
 pub fn set_host_theme(app: AppHandle, dark: bool) {
     HOST_THEME_DARK.store(dark, Ordering::Relaxed);
@@ -503,14 +624,32 @@ pub fn set_host_theme(app: AppHandle, dark: bool) {
 ///
 /// 用 `eval` 派发 `CustomEvent` 而不是改 `location.search` —— 后者会重新加载，
 /// 插件正在编辑的内容与滚动位置全丢。ID 用 `serde_json` 序列化，避免拼出可执行代码。
+fn feature_event_changes_scope(event: &str) -> bool {
+    matches!(event, "kitova:action" | "kitova:feature")
+}
+
 fn dispatch_feature_event<R: Runtime>(
+    app: &AppHandle<R>,
     win: &WebviewWindow<R>,
     event: &str,
     feature_id: &str,
 ) -> Result<(), String> {
+    let rotates_scope = feature_event_changes_scope(event);
+    if rotates_scope {
+        // Feature / action 变化表示当前页面作用域已切换；先注销旧 provider。
+        crate::launcher_provider::clear_window_provider(app, win.label());
+    }
     let detail = serde_json::json!({ "id": feature_id }).to_string();
     let event = serde_json::json!(event).to_string();
-    let js = format!("window.dispatchEvent(new CustomEvent({event}, {{ detail: {detail} }}))");
+    let rotate_script = if rotates_scope {
+        // 页内 token 必须先轮换，旧 provider 的响应/激活才会被页面拒绝。
+        "try { if (typeof window.__KitovaRotateLauncherScope === 'function') window.__KitovaRotateLauncherScope(); } catch (_) {}\n"
+    } else {
+        ""
+    };
+    let js = format!(
+        "{rotate_script}window.dispatchEvent(new CustomEvent({event}, {{ detail: {detail} }}))"
+    );
     win.eval(&js)
         .map_err(|e| format!("通知插件切换功能失败: {e}"))
 }
@@ -518,6 +657,7 @@ fn dispatch_feature_event<R: Runtime>(
 /// 关闭插件窗口并立即回收 sidecar（窗口 Destroyed 事件也会回收一次，重复调用安全）。
 pub fn close_plugin_window<R: Runtime>(app: &AppHandle<R>, id: &str) {
     let label = format!("plugin-{id}");
+    crate::launcher_provider::clear_window_provider_lifecycle(app, &label);
     if let Some(win) = app.get_webview_window(&label) {
         let _ = win.close();
     }
@@ -530,6 +670,7 @@ pub fn close_plugin_window<R: Runtime>(app: &AppHandle<R>, id: &str) {
 /// 插件目录更新后重载已打开的插件窗口，让新资源立即生效。
 pub fn reload_plugin_window<R: Runtime>(app: &AppHandle<R>, id: &str) {
     let label = format!("plugin-{id}");
+    crate::launcher_provider::clear_window_provider(app, &label);
     if let Some(win) = app.get_webview_window(&label) {
         let _ = win.reload();
     }
@@ -559,19 +700,23 @@ pub fn reconcile_plugin_windows_for<R: Runtime>(
             continue;
         };
         let meta = app.state::<PluginRegistry>().get(&id);
+        let hidden_provider = !win.is_visible().unwrap_or(true);
         let valid = meta
             .as_ref()
             .map(|m| {
                 !m.is_draft()
                     && is_authorized(m)
                     && (m.system || !crate::store::plugin_state::is_disabled(app, &id))
+                    && (!hidden_provider || m.launcher_provider.is_some())
             })
             .unwrap_or(false);
         if valid {
             if affected_ids.contains(&id) {
+                crate::launcher_provider::clear_window_provider(app, &label);
                 let _ = win.reload();
             }
         } else {
+            crate::launcher_provider::clear_window_provider_lifecycle(app, &label);
             let _ = win.close();
             app.state::<crate::native::NativeManager>().kill_plugin(&id);
             app.state::<crate::feature_scope::FeatureScopeRegistry>()
@@ -661,6 +806,21 @@ mod tests {
         assert!(path.contains("kt_theme=dark"));
     }
 
+    #[test]
+    fn provider_window_reuses_host_origin_when_navigating_to_plugin_shell() {
+        let dev = tauri::Url::parse("http://localhost:1420/").unwrap();
+        let dev_target = join_host_shell_url(&dev, "index.html#/plugin-host?id=hello").unwrap();
+        assert_eq!(dev_target.host_str(), Some("localhost"));
+        assert_eq!(dev_target.path(), "/index.html");
+        assert_eq!(dev_target.fragment(), Some("/plugin-host?id=hello"));
+
+        let production = tauri::Url::parse("http://tauri.localhost/").unwrap();
+        let production_target =
+            join_host_shell_url(&production, "index.html#/plugin-host?id=hello").unwrap();
+        assert_eq!(production_target.host_str(), Some("tauri.localhost"));
+        assert_eq!(production_target.path(), "/index.html");
+    }
+
     /// 在登记过的主线程上建窗口 → 必须当场报错，而不是让界面静默卡死
     #[test]
     #[should_panic(expected = "不能在主线程上调用")]
@@ -678,6 +838,14 @@ mod tests {
             .unwrap();
         assert_ne!(other, std::thread::current().id());
         assert_off_main_thread("打开插件窗口", Some(other));
+    }
+
+    #[test]
+    fn only_scope_changing_events_rotate_launcher_page_token() {
+        assert!(feature_event_changes_scope("kitova:action"));
+        assert!(feature_event_changes_scope("kitova:feature"));
+        assert!(!feature_event_changes_scope("kitova:input"));
+        assert!(!feature_event_changes_scope("kitova:tab"));
     }
 
     #[test]

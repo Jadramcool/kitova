@@ -16,6 +16,7 @@ const emit = defineEmits<{
   refresh: [];
   fetch: [];
   pull: [];
+  push: [];
   commit: [];
   checkout: [branch: string];
 }>();
@@ -39,6 +40,7 @@ watch(
       <button type="button" class="btn ghost" :disabled="loading || busy" @click="emit('refresh')">刷新状态</button>
       <button type="button" class="btn ghost" :disabled="busy" @click="emit('fetch')">Fetch</button>
       <button type="button" class="btn ghost" :disabled="busy" @click="emit('pull')">Pull --ff-only</button>
+      <button type="button" class="btn ghost" :disabled="busy" @click="emit('push')">Push</button>
     </header>
 
     <div v-if="!project" class="empty-state">

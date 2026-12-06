@@ -34,7 +34,7 @@ function project(): FlutterProject {
 }
 
 describe("WorkbenchSidebar", () => {
-  it("keeps the tool rail outside the scrolling content region", async () => {
+  it("keeps primary workflow navigation in host chrome instead of the sidebar", async () => {
     const root = document.createElement("div");
     document.body.append(root);
     const demo = project();
@@ -58,7 +58,6 @@ describe("WorkbenchSidebar", () => {
       activeSessionId: "",
       tasks: [],
       activeTaskId: "",
-      activeView: "project",
       scanning: false,
     });
     app.mount(root);
@@ -66,12 +65,9 @@ describe("WorkbenchSidebar", () => {
     apps.push(app);
     await nextTick();
 
-    const scroll = root.querySelector(".sidebar-scroll");
-    const tools = root.querySelector(".tools-section");
-    expect(scroll).not.toBeNull();
-    expect(tools).not.toBeNull();
-    expect(scroll?.contains(tools!)).toBe(false);
-    expect(tools?.parentElement?.classList.contains("workbench-sidebar")).toBe(true);
-    expect(tools?.querySelectorAll(".tool-list button")).toHaveLength(5);
+    expect(root.querySelector(".sidebar-scroll")).not.toBeNull();
+    expect(root.querySelector(".tools-section")).toBeNull();
+    expect(root.querySelector(".tool-list")).toBeNull();
+    expect(root.textContent).toContain("项目");
   });
 });

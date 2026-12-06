@@ -21,8 +21,11 @@ use std::collections::BTreeSet;
 const COMMANDS_TXT: &str = include_str!("../commands.txt");
 const DEFAULT_CAPABILITY: &str = include_str!("../capabilities/default.json");
 const PLUGIN_CAPABILITY: &str = include_str!("../capabilities/plugin.json");
+const LAUNCHER_CAPABILITY: &str = include_str!("../capabilities/launcher.json");
 /// 从 lib.rs 源码里解析 `generate_handler!` 的注册列表
 const LIB_RS: &str = include_str!("lib.rs");
+const PLUGIN_SCHEMA: &str = include_str!("../../plugin-sdk/schema/plugin.schema.json");
+const PLUGIN_GLOBALS: &str = include_str!("../../plugin-sdk/types/kitova-globals.d.ts");
 
 /// **插件窗口允许调用的自定义命令**（白名单，故意写死在这里当契约）。
 ///
@@ -37,8 +40,29 @@ const PLUGIN_GRANTED_COMMANDS: &[&str] = &[
     "clipboard_read",
     "clipboard_write",
     "quick_input_take",
+    "launcher_register_provider",
+    "launcher_unregister_provider",
+    "launcher_page_ready",
+    "launcher_query_response",
+    "launcher_query_error",
     "notify",
     "native_call",
+];
+
+/// 只允许快捷面板（label=`quick`）查询、清空和激活 provider 结果的命令。
+const LAUNCHER_ONLY_COMMANDS: &[&str] = &[
+    "launcher_query",
+    "launcher_activate_result",
+    "launcher_clear",
+];
+
+/// 只允许插件窗口调用的 provider 生命周期/响应命令。
+const PLUGIN_ONLY_LAUNCHER_COMMANDS: &[&str] = &[
+    "launcher_register_provider",
+    "launcher_unregister_provider",
+    "launcher_page_ready",
+    "launcher_query_response",
+    "launcher_query_error",
 ];
 
 /// 命令名 → 自动生成的 ACL 权限标识符（下划线转短横线，这是 tauri-build 的规则）
@@ -143,15 +167,38 @@ fn commands_txt_matches_generate_handler() {
     );
 }
 
-/// ② 全权限宿主窗口（main / quick）必须拿到全部命令的权限（否则主界面直接不可用）。
+/// ② 普通宿主窗口必须拿到除快捷面板专属命令外的全部命令权限。
 ///
-/// main / quick 不渲染任何插件内容，全授全部命令是安全的。
+/// launcher_query / launcher_activate_result / launcher_clear 单独由 `launcher.json`
+/// 只授予 label=`quick` 的窗口，避免主窗和其他宿主工具也能读取插件结果。
 #[test]
-fn default_capability_grants_every_command_to_host_windows() {
+fn default_capability_grants_every_non_launcher_command_to_host_windows() {
     let declared = declared_commands();
+    let launcher_only: BTreeSet<String> = LAUNCHER_ONLY_COMMANDS
+        .iter()
+        .map(|command| (*command).to_string())
+        .collect();
+    let plugin_only: BTreeSet<String> = PLUGIN_ONLY_LAUNCHER_COMMANDS
+        .iter()
+        .map(|command| (*command).to_string())
+        .collect();
+    let excluded: BTreeSet<String> = launcher_only.union(&plugin_only).cloned().collect();
+    let expected_host_commands: BTreeSet<String> =
+        declared.difference(&excluded).cloned().collect();
     let granted = capability_commands(DEFAULT_CAPABILITY);
 
-    let missing: Vec<_> = declared.difference(&granted).cloned().collect();
+    assert!(
+        launcher_only.is_disjoint(&granted),
+        "快捷面板专属命令不得进入 default.json：{launcher_only:?}"
+    );
+    assert!(
+        plugin_only.is_disjoint(&granted),
+        "插件专属 provider 命令不得进入 default.json：{plugin_only:?}"
+    );
+    let missing: Vec<_> = expected_host_commands
+        .difference(&granted)
+        .cloned()
+        .collect();
     let expected: Vec<String> = missing.iter().map(|c| allow_perm(c)).collect();
     assert!(
         missing.is_empty(),
@@ -163,6 +210,24 @@ fn default_capability_grants_every_command_to_host_windows() {
 ///
 /// 这条是本模块存在的首要理由 —— 放宽插件能力必须是一次显式的、
 /// 能被 review 到的改动，而不是「顺手也给它加上」。
+#[test]
+fn launcher_capability_is_quick_only_and_exactly_covers_launcher_commands() {
+    assert_eq!(
+        capability_windows(LAUNCHER_CAPABILITY),
+        vec!["quick".to_string()]
+    );
+    let granted = capability_commands(LAUNCHER_CAPABILITY);
+    let expected: BTreeSet<String> = LAUNCHER_ONLY_COMMANDS
+        .iter()
+        .map(|command| (*command).to_string())
+        .collect();
+    assert_eq!(granted, expected);
+    assert!(
+        expected.is_subset(&declared_commands()),
+        "launcher capability 授权了不存在的命令"
+    );
+}
+
 #[test]
 fn plugin_capability_grants_only_the_whitelist() {
     let granted = capability_commands(PLUGIN_CAPABILITY);
@@ -226,6 +291,7 @@ fn plugin_capability_allows_custom_titlebar_controls() {
 fn plugin_windows_are_strictly_less_privileged_than_host_windows() {
     let host = capability_commands(DEFAULT_CAPABILITY);
     let plugin = capability_commands(PLUGIN_CAPABILITY);
+    let declared = declared_commands();
     assert!(
         plugin.len() < host.len(),
         "插件窗口与宿主窗口拿到了同样多的命令（{} vs {}）—— ACL 隔离失效",
@@ -233,9 +299,27 @@ fn plugin_windows_are_strictly_less_privileged_than_host_windows() {
         host.len()
     );
     assert!(
-        plugin.is_subset(&host),
-        "插件窗口的命令集合不是宿主窗口的子集，说明插件被单独授了额外命令"
+        plugin.is_subset(&declared),
+        "插件窗口授权了 commands.txt 中不存在的命令"
     );
+    for command in PLUGIN_ONLY_LAUNCHER_COMMANDS {
+        assert!(
+            !host.contains(*command),
+            "插件专属 provider 命令不得授予宿主窗口：{command}"
+        );
+    }
+}
+
+/// ④b 快捷面板专属命令绝不能下放给插件窗口。
+#[test]
+fn plugin_capability_never_grants_launcher_result_commands() {
+    let granted = capability_commands(PLUGIN_CAPABILITY);
+    for command in LAUNCHER_ONLY_COMMANDS {
+        assert!(
+            !granted.contains(*command),
+            "插件窗口不得调用快捷面板专属命令 '{command}'"
+        );
+    }
 }
 
 /// ⑤ 禁止 `windows: ["*"]`。
@@ -249,6 +333,7 @@ fn no_capability_uses_wildcard_windows() {
     for (name, json) in [
         ("default.json", DEFAULT_CAPABILITY),
         ("plugin.json", PLUGIN_CAPABILITY),
+        ("launcher.json", LAUNCHER_CAPABILITY),
     ] {
         let windows = capability_windows(json);
         assert!(
@@ -260,15 +345,55 @@ fn no_capability_uses_wildcard_windows() {
     }
 }
 
-/// ⑥ 各 capability 必须覆盖互相不重叠的窗口标签，避免意外合并
+/// ⑥ 插件 capability 不能覆盖任何宿主窗口；launcher capability 与 quick 的
+/// 有意的权限并集由上面的精确集合测试兜住。
 #[test]
-fn capabilities_target_disjoint_windows() {
+fn plugin_capability_targets_no_host_windows() {
     let host = capability_windows(DEFAULT_CAPABILITY);
     let plugin = capability_windows(PLUGIN_CAPABILITY);
     for w in &host {
         assert!(
             !plugin.contains(w),
             "窗口 '{w}' 同时被宿主与插件 capability 覆盖 —— 权限会被合并"
+        );
+    }
+}
+
+/// ⑦ Rust 权限清单、SDK schema 与 TypeScript 公开 API 必须同步。
+#[test]
+fn permission_schema_and_typescript_contracts_are_synchronized() {
+    use crate::core::permission::Permission;
+
+    let schema: serde_json::Value = serde_json::from_str(PLUGIN_SCHEMA)
+        .expect("plugin-sdk/schema/plugin.schema.json 不是合法 JSON");
+    let schema_permissions: BTreeSet<String> = schema
+        .pointer("/properties/permissions/items/enum")
+        .and_then(|value| value.as_array())
+        .expect("plugin schema 缺少 permissions enum")
+        .iter()
+        .filter_map(|value| value.as_str().map(str::to_string))
+        .collect();
+    let mut expected: BTreeSet<String> = Permission::ALL
+        .iter()
+        .map(|permission| permission.as_str().to_string())
+        .collect();
+    // 旧清单兼容名仍允许编辑器补全；它会在宿主侧展开为 read + write。
+    expected.insert("clipboard".to_string());
+    assert_eq!(
+        schema_permissions, expected,
+        "SDK schema 与 Permission::ALL / 兼容权限名不一致"
+    );
+    assert!(schema_permissions.contains("launcher:provide"));
+
+    for api in [
+        "interface KitovaLauncherItem",
+        "interface KitovaLauncherApi",
+        "registerProvider(provider: KitovaLauncherProvider): Promise<() => Promise<void>>;",
+        "onActivate(handler: (id: string) => void): () => void;",
+    ] {
+        assert!(
+            PLUGIN_GLOBALS.contains(api),
+            "plugin-sdk/types 缺少公开契约片段：{api}"
         );
     }
 }

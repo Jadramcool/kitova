@@ -2,8 +2,8 @@
   "$schema": "../../../schema/plugin.schema.json",
   "id": "flutter-packager",
   "name": "Flutter 调试工作台",
-  "version": "1.1.1",
-  "description": "面向 Flutter 工程的运行、调试、热重载、后台构建、测试、Git 与 Android / iOS / Windows 打包工作台",
+  "version": "2.1.0",
+  "description": "聚焦 Flutter 调试、Android / iOS / Windows 打包和 Git 的桌面工作台",
   "entry": "index.html",
   "permissions": [
     "native",
@@ -29,7 +29,7 @@
       "kind": "module",
       "name": "Flutter 调试工作台",
       "icon": "",
-      "description": "Flutter 项目、设备、DAP 会话、热重载、调试、构建任务、测试与打包",
+      "description": "Flutter 调试、打包与 Git 三条主工作流，测试和自定义命令按需使用",
       "entry": "index.html",
       "permissions": [
         "native",

@@ -13,6 +13,7 @@ pub mod core;
 pub mod dev_metrics;
 pub mod feature_scope;
 pub mod launcher;
+pub mod launcher_provider;
 mod main_window;
 pub mod market;
 pub mod native;
@@ -34,6 +35,7 @@ pub mod toolbox;
 pub mod tray;
 pub mod updater;
 pub mod webview_cache;
+mod webview_navigation;
 pub mod webview_profile;
 
 /// ACL 一致性校验（仅测试）：钉住 commands.txt / generate_handler! / capabilities 三处。
@@ -84,6 +86,7 @@ pub fn run() {
         .manage(main_window::MainWindowState::default())
         .manage(feature_scope::FeatureScopeRegistry::default())
         .manage(PluginRegistry::new())
+        .manage(capability::launcher::LauncherProviderStore::default())
         .manage(quick_input::QuickInputStore::default())
         .manage(timer::TimerService::default())
         .manage(script_runner::ScriptRunner::default())
@@ -104,6 +107,14 @@ pub fn run() {
             bridge::clipboard_write,
             bridge::quick_input_take,
             bridge::notify,
+            launcher_provider::launcher_register_provider,
+            launcher_provider::launcher_unregister_provider,
+            launcher_provider::launcher_page_ready,
+            launcher_provider::launcher_query_response,
+            launcher_provider::launcher_query_error,
+            launcher_provider::launcher_query,
+            launcher_provider::launcher_activate_result,
+            launcher_provider::launcher_clear,
             store::config::get_config,
             store::config::set_config,
             tray::get_autostart,
@@ -180,6 +191,7 @@ pub fn run() {
                 Ok(n) => eprintln!("[Kitova] 插件注册表已加载：{n} 个插件"),
                 Err(e) => eprintln!("[Kitova] 插件注册表初始化失败: {e}"),
             }
+            launcher_provider::start_background_providers(app.handle().clone());
 
             // 启动后台服务（失败不影响宿主启动）
             let services: [&dyn Service; 2] = [

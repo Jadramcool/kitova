@@ -115,10 +115,10 @@ Martin 的 _Agile Software Development_；以及 hexagonal / clean architecture 
 
 **必须先理解哪一层挡什么**，否则很容易写出「以为被挡住了、其实没有」的命令：
 
-| 层     | 机制                               | 覆盖范围                                                                                                                | 生效时机         |
-| ------ | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ---------------- |
-| 第一层 | Tauri ACL（`capabilities/*.json`） | **全部 IPC 入口**：Tauri 核心命令 + 官方插件命令 + **本项目 55 个自定义命令**                                           | 编译期静态       |
-| 第二层 | `PluginContext::require`（本项目） | 7 个能力桥命令（`storage_*` / `clipboard_*` / `quick_input_take` / `notify` / `native_call`）的**插件侧** Manifest 校验 | 运行时按清单校验 |
+| 层     | 机制                               | 覆盖范围                                                                                                                                                                       | 生效时机         |
+| ------ | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------- |
+| 第一层 | Tauri ACL（`capabilities/*.json`） | **全部 IPC 入口**：Tauri 核心命令 + 官方插件命令 + **本项目登记的自定义命令**                                                                                                  | 编译期静态       |
+| 第二层 | `PluginContext::require`（本项目） | 能力桥命令（`storage_*` / `clipboard_*` / `quick_input_take` / `launcher_register_provider` / `launcher_query_response` / `notify` / `native_call`）的**插件侧** Manifest 校验 | 运行时按清单校验 |
 
 为什么会是两层 —— 三个已被官方文档确认的事实：
 
@@ -138,12 +138,15 @@ Martin 的 _Agile Software Development_；以及 hexagonal / clean architecture 
 
 **授权划分**（`capabilities/`）：
 
-| capability     | 覆盖窗口                                                                                  | 自定义命令授权                                                                                                                    |
-| -------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `default.json` | `main` / `quick` / `clipboard` / `quick-note` / `timer` / `script-runner` / `system-info` | **全部 55 个**（不渲染插件内容的宿主窗口，全授安全）                                                                              |
-| `plugin.json`  | `plugin-*`                                                                                | **仅 7 个能力桥命令**：`storage_load` `storage_save` `clipboard_read` `clipboard_write` `quick_input_take` `notify` `native_call` |
+| capability      | 覆盖窗口                                                                                  | 自定义命令授权                                                                                                                                                                                                                                                    |
+| --------------- | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `default.json`  | `main` / `quick` / `clipboard` / `quick-note` / `timer` / `script-runner` / `system-info` | 按宿主窗口 ACL 授予；敏感入口还应校验具体 label                                                                                                                                                                                                                   |
+| `plugin.json`   | `plugin-*`                                                                                | **仅能力桥白名单**：`storage_load` `storage_save` `clipboard_read` `clipboard_write` `quick_input_take` `launcher_register_provider` `launcher_unregister_provider` `launcher_page_ready` `launcher_query_response` `launcher_query_error` `notify` `native_call` |
+| `launcher.json` | `quick`                                                                                   | 额外授予 `launcher_query`、`launcher_activate_result`、`launcher_clear`；普通插件无权发起查询或激活其他 provider 的结果。                                                                                                                                         |
 
-> 二维码插件不再占用第三份 capability：它的文件对话框、历史、编码/解码都在自己的
+`quick` 故意同时匹配基础宿主 ACL 和面板专用 ACL。后者只增加实时查询、清空和结果激活三个消费者命令，插件侧不获得它们；面板只渲染 provider 返回的文本，不加载插件页面。provider 结果不是工具库项目，不落入系统应用索引、固定项或最近记录。参见[实时结果协议](PLUGIN_LAUNCHER_RESULTS.md)。
+
+> 二维码插件不占用专用 capability：它的文件对话框、历史、编码/解码都在自己的
 > Rust sidecar 内完成，只通过 `native_call` 一条能力桥进入；宿主窗口也不会加载它的页面。
 
 > **历史注记（2026-10 看板移除前的教训）**：看板曾经是一个独立 `dashboard` 窗口，
@@ -164,7 +167,7 @@ Martin 的 _Agile Software Development_；以及 hexagonal / clean architecture 
 2. 加 / 删命令要同步三处：`commands.txt`、`lib.rs` 的 `generate_handler!`、
    `capabilities/` 里的授权列表
 3. 权限是**自动生成**的：`src-tauri/permissions/autogenerated/*.toml`
-   （已 gitignore，每次构建由 `build.rs` 清空重建）
+   （已 gitignore，由 `build.rs` 生成，并清除已过期的命令权限）
 
 > ⚠️ **两种失败模式要分清**：
 >
@@ -175,7 +178,7 @@ Martin 的 _Agile Software Development_；以及 hexagonal / clean architecture 
 >   `Command 'xxx' not allowed by ACL`，**不是编译错误**
 >
 > 所以真正难查的是后者：命令加进了 `commands.txt`，却忘了在某个 capability 里授权。
-> `src/acl.rs` 的 6 条测试就是为了拦住它，并且**故意放宽插件能力会直接让测试失败**。
+> `src/acl.rs` 的一致性测试就是为了拦住它，并且**故意放宽插件能力会直接让测试失败**。
 
 > ⚠️ capability 是**并集合并**的（官方文档：覆盖同一窗口的多个 capability
 > "effectively merge the security boundaries and permissions"）。
@@ -184,7 +187,7 @@ Martin 的 _Agile Software Development_；以及 hexagonal / clean architecture 
 
 > **第二层为什么仍然必要**：插件是**运行时**从市场安装的，
 > 「这个插件声明了 `clipboard:read` 吗」只有运行时才能回答 ——
-> 编译期的 ACL 无法表达。所以插件能调那 6 个命令，
+> 编译期的 ACL 无法表达。所以插件可进入能力桥，
 > 但每个命令内部还会按 manifest 声明二次校验（授权判定见下）。
 > 两层各挡一件事，不可互相替代。
 
@@ -196,15 +199,16 @@ Martin 的 _Agile Software Development_；以及 hexagonal / clean architecture 
 - **兼容旧清单**：`clipboard` 自动展开为 read + write
 - 授权判定：`granted ⊇ permissions`，两侧都会做兼容展开（老授权记录不会失效）
 
-| 权限               | 控制范围                             | 校验点             |
-| ------------------ | ------------------------------------ | ------------------ |
-| `storage`          | 插件私有 KV 存储                     | `storage_*` 命令   |
-| `clipboard:read`   | 读取剪贴板                           | `clipboard_read`   |
-| `clipboard:write`  | 写入剪贴板                           | `clipboard_write`  |
-| `quick-input:read` | 读取快捷面板交给当前功能的一次性输入 | `quick_input_take` |
-| `notification`     | 发送系统通知                         | `notify`           |
-| `hotkey`           | 注册全局热键                         | 热键注册服务       |
-| `native`           | 启动插件自带 sidecar 子进程          | `native_call`      |
+| 权限               | 控制范围                                  | 校验点                                                   |
+| ------------------ | ----------------------------------------- | -------------------------------------------------------- |
+| `storage`          | 插件私有 KV 存储                          | `storage_*` 命令                                         |
+| `clipboard:read`   | 读取剪贴板                                | `clipboard_read`                                         |
+| `clipboard:write`  | 写入剪贴板                                | `clipboard_write`                                        |
+| `launcher:provide` | 注册已打开插件为快捷面板实时结果 provider | `launcher_register_provider` / `launcher_query_response` |
+| `quick-input:read` | 读取快捷面板交给当前功能的一次性输入      | `quick_input_take`                                       |
+| `notification`     | 发送系统通知                              | `notify`                                                 |
+| `hotkey`           | 注册全局热键                              | 热键注册服务                                             |
+| `native`           | 启动插件自带 sidecar 子进程               | `native_call`                                            |
 
 `Permission::ALL` **只收录宿主真正会 `require` 校验的权限**。未实现的
 `window` / `clipboard:watch` / `process` 保留枚举变体（老授权记录与老清单里有这些
@@ -339,7 +343,7 @@ src-tauri/src/
 ├─ system-plugin/   ✅  系统插件清单与说明页（编译期 include_str! 内嵌）
 ├─ commands.txt     ✅  自定义命令清单 —— ACL 授权的**单一来源**
 ├─ permissions/     ✅  权限定义目录；`autogenerated/` 由 build.rs 生成（已 gitignore）
-└─ capabilities/    ✅  Tauri ACL：default.json（宿主窗口，全命令）/ plugin.json（插件窗口，仅能力桥）
+└─ capabilities/    ✅  Tauri ACL：default.json（宿主公共）/ launcher.json（仅 quick）/ plugin.json（插件能力桥）
 ```
 
 > `build.rs` 不只是跑 `tauri_build::build()`：它读取 `commands.txt`，
@@ -389,5 +393,5 @@ Rust 允许 crate 内循环引用且编译器不报错，所以这条约束必�
 > 阶段 8 的由来：同一次审查发现 23 个自定义命令不受 capability 管辖，
 > 其中 15 个既无 `require()` 又无 label 门禁 —— `plugin-*` 窗口可以
 > `invoke("grant_plugin", {id: "<自己>"})` **自我授权**，绕过整套权限系统。
-> 现在由 `build.rs` 把它们纳入 ACL（详见 §4.1），并由 `src/acl.rs` 的 6 条测试
+> 现在由 `build.rs` 把它们纳入 ACL（详见 §4.1），并由 `src/acl.rs` 的一致性测试
 > 保证「插件窗口的命令白名单」不会被无意放宽。

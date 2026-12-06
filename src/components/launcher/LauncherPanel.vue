@@ -16,37 +16,52 @@ import {
   replaceQuickInputText,
   type PendingQuickInput,
 } from "../../lib/quickInput";
-import type { LauncherItem } from "../../types/launcher";
+import type { LauncherItem, LauncherQueryError, LauncherResult } from "../../types/launcher";
 import LauncherCard from "./LauncherCard.vue";
 import LauncherPinnedItem from "./LauncherPinnedItem.vue";
+import LauncherResultsSection from "./LauncherResultsSection.vue";
 import LauncherToolChip from "./LauncherToolChip.vue";
 
 const props = withDefaults(
   defineProps<{
     items: LauncherItem[];
+    results?: LauncherResult[];
     loading?: boolean;
     scanning?: boolean;
     runningKey?: string;
+    resultLoading?: boolean;
+    resultStale?: boolean;
+    resultRunningKey?: string;
     warning?: string;
     error?: string;
+    resultError?: string;
+    resultErrors?: LauncherQueryError[];
     placeholder?: string;
   }>(),
   {
+    results: () => [],
     loading: false,
     scanning: false,
     runningKey: "",
+    resultLoading: false,
+    resultStale: false,
+    resultRunningKey: "",
     warning: "",
     error: "",
+    resultError: "",
+    resultErrors: () => [],
     placeholder: "搜索应用、工具或拼音首字母…",
   },
 );
 
 const emit = defineEmits<{
   activate: [item: LauncherItem, quickInput: PendingQuickInput | null];
+  activateResult: [result: LauncherResult];
   close: [];
   openMain: [];
   refresh: [];
   pin: [item: LauncherItem];
+  queryChange: [query: string];
 }>();
 
 const query = shallowRef("");
@@ -82,17 +97,52 @@ const searchResults = computed(() =>
     : rankLauncherItems(props.items, query.value).slice(0, 12),
 );
 const browse = computed(() => browseLauncherItems(props.items));
-const currentItems = computed(() => (browsing.value ? browse.value.flat : searchResults.value));
-const currentCount = computed(() => currentItems.value.length);
+const visibleResults = computed(() =>
+  quickInput.value || !query.value.trim() ? [] : props.results,
+);
+const coreItems = computed(() => (browsing.value ? browse.value.flat : searchResults.value));
+type LauncherSelection =
+  { kind: "result"; result: LauncherResult } | { kind: "item"; item: LauncherItem };
+const currentSelections = computed<LauncherSelection[]>(() => [
+  ...visibleResults.value.map((result): LauncherSelection => ({ kind: "result", result })),
+  ...coreItems.value.map((item): LauncherSelection => ({ kind: "item", item })),
+]);
+const preferredSelection = computed(() =>
+  coreItems.value.length ? visibleResults.value.length : 0,
+);
+const currentCount = computed(() => currentSelections.value.length);
 const navigationSections = computed<LauncherNavigationSection[]>(() => {
-  if (!browsing.value) return [{ start: 0, count: searchResults.value.length, columns: 6 }];
+  const sections: LauncherNavigationSection[] = [];
+  if (visibleResults.value.length) {
+    sections.push({ start: 0, count: visibleResults.value.length, columns: 1 });
+  }
+  if (!browsing.value) {
+    if (searchResults.value.length) {
+      sections.push({
+        start: visibleResults.value.length,
+        count: searchResults.value.length,
+        columns: 6,
+      });
+    }
+    return sections;
+  }
+
+  const appStart = visibleResults.value.length;
   const toolStart = browse.value.apps.length;
-  const pinnedStart = toolStart + browse.value.tools.length;
-  return [
-    { start: 0, count: browse.value.apps.length, columns: 6 },
-    { start: toolStart, count: browse.value.tools.length, columns: 4 },
-    { start: pinnedStart, count: browse.value.pinned.length, columns: 6 },
-  ];
+  if (browse.value.apps.length) {
+    sections.push({ start: appStart, count: browse.value.apps.length, columns: 6 });
+  }
+  if (browse.value.tools.length) {
+    sections.push({ start: appStart + toolStart, count: browse.value.tools.length, columns: 4 });
+  }
+  if (browse.value.pinned.length) {
+    sections.push({
+      start: appStart + toolStart + browse.value.tools.length,
+      count: browse.value.pinned.length,
+      columns: 6,
+    });
+  }
+  return sections;
 });
 const appSectionLabel = computed(() =>
   browse.value.apps.some((item) => item.recentAt > 0) ? "最近使用" : "全部应用",
@@ -101,17 +151,33 @@ const statusText = computed(() => props.error || props.warning);
 const activePlaceholder = computed(() =>
   quickInput.value ? "搜索能处理这次粘贴内容的工具…" : props.placeholder,
 );
+const selectedEntry = computed(() => currentSelections.value[selected.value]);
+const waitingForPluginResults = computed(
+  () => !quickInput.value && (props.resultLoading || props.resultStale),
+);
+const pluginResultsUnavailable = computed(
+  () => !quickInput.value && (Boolean(props.resultError) || props.resultErrors.length > 0),
+);
+const showPluginResults = computed(() => !quickInput.value && query.value.trim().length > 0);
 const countLabel = computed(() =>
   quickInput.value
     ? `${searchResults.value.length} 个可用工具`
     : browsing.value
-      ? `${browse.value.apps.length} 个应用 · ${browse.value.tools.length} 个工具 · ${browse.value.pinned.length} 个固定`
-      : `${searchResults.value.length} 个结果`,
+      ? `${browse.value.apps.length} 个应用 · ${browse.value.tools.length} 个工具 · ${visibleResults.value.length} 个插件结果 · ${browse.value.pinned.length} 个固定`
+      : `${visibleResults.value.length} 个插件结果 · ${searchResults.value.length} 个应用/工具结果`,
 );
 
-watch(query, () => {
-  selected.value = 0;
+watch(query, (value) => {
+  if (!quickInput.value) emit("queryChange", value);
 });
+
+watch(
+  [query, () => visibleResults.value.length, () => coreItems.value.length],
+  () => {
+    selected.value = preferredSelection.value;
+  },
+  { immediate: true },
+);
 
 watch(currentCount, (count) => {
   if (count === 0) {
@@ -125,7 +191,7 @@ watch(selected, () => {
   void nextTick(() => {
     document
       .querySelector(
-        ".launcher-card.selected, .launcher-tool-chip.selected, .launcher-pinned-item.selected",
+        ".launcher-result-row.selected, .launcher-card.selected, .launcher-tool-chip.selected, .launcher-pinned-item.selected",
       )
       ?.scrollIntoView({ block: "nearest" });
   });
@@ -135,10 +201,25 @@ function activate(item: LauncherItem | undefined) {
   if (item) emit("activate", item, quickInput.value);
 }
 
+function activateResult(result: LauncherResult) {
+  if (!quickInput.value && !props.resultLoading && !props.resultStale) {
+    emit("activateResult", result);
+  }
+}
+
+function activateSelected() {
+  const entry = selectedEntry.value;
+  if (entry?.kind === "result") {
+    activateResult(entry.result);
+  } else {
+    activate(entry?.item);
+  }
+}
+
 function clearQuickInput() {
   quickInput.value = null;
   quickInputError.value = "";
-  selected.value = 0;
+  selected.value = preferredSelection.value;
   void nextTick(() => inputEl.value?.focus());
 }
 
@@ -148,7 +229,7 @@ function clearInput() {
     return;
   }
   query.value = "";
-  selected.value = 0;
+  selected.value = preferredSelection.value;
   void nextTick(() => inputEl.value?.focus());
 }
 
@@ -160,6 +241,7 @@ function onPaste(event: ClipboardEvent) {
     quickInput.value = parsed;
     quickInputError.value = "";
     query.value = "";
+    emit("queryChange", "");
     selected.value = 0;
     void nextTick(() => {
       inputEl.value?.focus();
@@ -248,8 +330,7 @@ function onKeydown(event: KeyboardEvent) {
   }
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "p") {
     event.preventDefault();
-    const item = currentItems.value[selected.value];
-    if (item) emit("pin", item);
+    if (selectedEntry.value?.kind === "item") emit("pin", selectedEntry.value.item);
     return;
   }
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "r") {
@@ -259,13 +340,13 @@ function onKeydown(event: KeyboardEvent) {
   }
   if (event.key === "Enter") {
     event.preventDefault();
-    activate(currentItems.value[selected.value]);
+    activateSelected();
   }
 }
 
 function reset() {
   query.value = "";
-  selected.value = 0;
+  selected.value = preferredSelection.value;
   quickInput.value = null;
   quickInputError.value = "";
   void nextTick(() => inputEl.value?.focus());
@@ -311,7 +392,7 @@ defineExpose({ reset });
         :placeholder="activePlaceholder"
         spellcheck="false"
         autocomplete="off"
-        aria-label="搜索应用或 Kitova 工具"
+        aria-label="搜索应用、Kitova 工具或插件结果"
       />
       <button
         v-if="inlineText"
@@ -359,83 +440,117 @@ defineExpose({ reset });
         </div>
       </template>
 
-      <template v-else-if="browsing">
-        <section v-if="browse.apps.length" class="launcher-section">
+      <template v-else>
+        <LauncherResultsSection
+          v-if="showPluginResults"
+          :results="visibleResults"
+          :errors="resultErrors"
+          :selected-index="selected"
+          :loading="resultLoading"
+          :stale="resultStale"
+          :running-key="resultRunningKey"
+          :query="query"
+          :transport-error="resultError"
+          @activate="activateResult"
+        />
+
+        <template v-if="browsing">
+          <section v-if="browse.apps.length" class="launcher-section">
+            <div class="section-head">
+              <span>{{ appSectionLabel }}</span>
+              <span>{{ scanText(scanning) }}</span>
+            </div>
+            <div class="card-grid" role="listbox" aria-label="应用">
+              <LauncherCard
+                v-for="(item, index) in browse.apps"
+                :key="item.key"
+                :item="item"
+                :selected="visibleResults.length + index === selected"
+                :running="runningKey === item.key"
+                @contextmenu.prevent.stop="openItemContextMenu(item, $event)"
+                @activate="activate"
+              />
+            </div>
+          </section>
+
+          <section v-if="browse.tools.length" class="launcher-section tools-section">
+            <div class="section-head">
+              <span>Kitova 工具</span>
+              <span>最近优先</span>
+            </div>
+            <div class="tool-grid" role="listbox" aria-label="Kitova 工具">
+              <LauncherToolChip
+                v-for="(item, index) in browse.tools"
+                :key="item.key"
+                class="launcher-tool-chip"
+                :item="item"
+                :selected="visibleResults.length + browse.apps.length + index === selected"
+                :running="runningKey === item.key"
+                @contextmenu.prevent.stop="openItemContextMenu(item, $event)"
+                @activate="activate"
+              />
+            </div>
+          </section>
+
+          <section class="launcher-section pinned-section">
+            <div class="section-head">
+              <span>固定入口</span>
+              <span>{{ browse.pinned.length ? `${browse.pinned.length} 个` : "Ctrl+P 固定" }}</span>
+            </div>
+            <div
+              v-if="browse.pinned.length"
+              class="pinned-grid"
+              role="listbox"
+              aria-label="固定入口"
+            >
+              <LauncherPinnedItem
+                v-for="(item, index) in browse.pinned"
+                :key="item.key"
+                class="launcher-pinned-item"
+                :item="item"
+                :selected="
+                  visibleResults.length + browse.apps.length + browse.tools.length + index ===
+                  selected
+                "
+                :running="runningKey === item.key"
+                @contextmenu.prevent.stop="openItemContextMenu(item, $event)"
+                @activate="activate"
+              />
+            </div>
+            <div v-else class="pinned-empty">
+              在应用或 Kitova 工具上按
+              <span class="kbd">Ctrl</span>
+              <span class="kbd">P</span>
+              固定到这里
+            </div>
+          </section>
+        </template>
+
+        <section v-else-if="searchResults.length" class="launcher-section">
           <div class="section-head">
-            <span>{{ appSectionLabel }}</span>
-            <span>{{ scanText(scanning) }}</span>
+            <span>应用与 Kitova 工具</span>
+            <span>{{ searchResults.length }} 项</span>
           </div>
-          <div class="card-grid" role="listbox" aria-label="应用">
+          <div class="card-grid result-grid" role="listbox" aria-label="应用与 Kitova 工具搜索结果">
             <LauncherCard
-              v-for="(item, index) in browse.apps"
+              v-for="(item, index) in searchResults"
               :key="item.key"
               :item="item"
-              :selected="index === selected"
+              :selected="visibleResults.length + index === selected"
               :running="runningKey === item.key"
               @contextmenu.prevent.stop="openItemContextMenu(item, $event)"
               @activate="activate"
             />
-          </div>
-        </section>
-
-        <section v-if="browse.tools.length" class="launcher-section tools-section">
-          <div class="section-head">
-            <span>Kitova 工具</span>
-            <span>最近优先</span>
-          </div>
-          <div class="tool-grid" role="listbox" aria-label="Kitova 工具">
-            <LauncherToolChip
-              v-for="(item, index) in browse.tools"
-              :key="item.key"
-              class="launcher-tool-chip"
-              :item="item"
-              :selected="browse.apps.length + index === selected"
-              :running="runningKey === item.key"
-              @contextmenu.prevent.stop="openItemContextMenu(item, $event)"
-              @activate="activate"
-            />
-          </div>
-        </section>
-
-        <section class="launcher-section pinned-section">
-          <div class="section-head">
-            <span>固定入口</span>
-            <span>{{ browse.pinned.length ? `${browse.pinned.length} 个` : "Ctrl+P 固定" }}</span>
-          </div>
-          <div v-if="browse.pinned.length" class="pinned-grid" role="listbox" aria-label="固定入口">
-            <LauncherPinnedItem
-              v-for="(item, index) in browse.pinned"
-              :key="item.key"
-              class="launcher-pinned-item"
-              :item="item"
-              :selected="browse.apps.length + browse.tools.length + index === selected"
-              :running="runningKey === item.key"
-              @contextmenu.prevent.stop="openItemContextMenu(item, $event)"
-              @activate="activate"
-            />
-          </div>
-          <div v-else class="pinned-empty">
-            在应用或 Kitova 工具上按
-            <span class="kbd">Ctrl</span>
-            <span class="kbd">P</span>
-            固定到这里
           </div>
         </section>
       </template>
 
-      <div v-else class="card-grid result-grid" role="listbox" aria-label="搜索结果">
-        <LauncherCard
-          v-for="(item, index) in searchResults"
-          :key="item.key"
-          :item="item"
-          :selected="index === selected"
-          :running="runningKey === item.key"
-          @contextmenu.prevent.stop="openItemContextMenu(item, $event)"
-          @activate="activate"
-        />
-      </div>
-
-      <div v-if="!loading && currentCount === 0" class="launcher-empty">
+      <div
+        v-if="
+          !loading && !waitingForPluginResults && !pluginResultsUnavailable && currentCount === 0
+        "
+        class="launcher-empty"
+      >
         <span class="empty-icon" aria-hidden="true">&#xe721;</span>
         <strong>{{
           quickInput
@@ -476,10 +591,12 @@ defineExpose({ reset });
       <span class="key-hint"> <span class="kbd">←↑↓→</span>选择 </span>
       <span class="key-hint"><span class="kbd">Enter</span>打开</span>
       <span class="key-hint"><span class="kbd">Ctrl</span><span class="kbd">V</span>粘贴内容</span>
-      <span class="key-hint"><span class="kbd">Ctrl</span><span class="kbd">P</span>固定</span>
+      <span v-if="selectedEntry?.kind === 'item'" class="key-hint">
+        <span class="kbd">Ctrl</span><span class="kbd">P</span>固定
+      </span>
       <span class="key-hint"><span class="kbd">Ctrl</span><span class="kbd">R</span>扫描</span>
       <span class="footer-spacer" />
-      <span v-if="runningKey" class="footer-running">正在启动…</span>
+      <span v-if="runningKey || resultRunningKey" class="footer-running">正在处理…</span>
       <span class="footer-count">{{ countLabel }}</span>
     </div>
   </div>
@@ -666,6 +783,10 @@ defineExpose({ reset });
 
 .launcher-section + .launcher-section {
   margin-top: var(--kt-space-3);
+}
+
+.launcher-results-section {
+  margin-bottom: var(--kt-space-3);
 }
 
 .section-head {

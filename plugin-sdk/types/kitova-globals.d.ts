@@ -23,6 +23,21 @@ interface KitovaChromeApi {
   requestClose(): void;
 }
 
+interface KitovaWindowApi {
+  /** 统一关闭：Host Chrome 走宿主握手，Custom Chrome 直接销毁顶层窗口。 */
+  close(): Promise<void>;
+  /** close() 的兼容别名。 */
+  requestClose(): Promise<void>;
+  /** close() 的兼容别名。 */
+  destroy(): Promise<void>;
+  minimize(): Promise<void>;
+  toggleMaximize(): Promise<void>;
+  setAlwaysOnTop(enabled: boolean): Promise<void>;
+  toggleAlwaysOnTop(): Promise<void>;
+  isMaximized(): Promise<boolean>;
+  isAlwaysOnTop(): Promise<boolean>;
+}
+
 interface KitovaContextMenuItem {
   label: string;
   icon?: string;
@@ -106,10 +121,63 @@ interface KitovaFeatureApi {
   onOpen(handler: (featureId: string) => void | Promise<void>): void;
 }
 
+interface KitovaLauncherItem {
+  /** 插件内部结果 ID；不会暴露给快捷面板，激活时回传给当前页面。 */
+  id: string;
+  title: string;
+  subtitle?: string | null;
+}
+
+interface KitovaLauncherSearchOptions {
+  /** 宿主取消本次查询时触发；provider 必须在返回前检查。 */
+  signal: AbortSignal;
+}
+
+interface KitovaLauncherProvider {
+  /** 显示在快捷面板中的 provider 名称。 */
+  name: string;
+  /** 宿主查询入口；空 query 必须返回空数组。 */
+  search(
+    query: string,
+    options: KitovaLauncherSearchOptions,
+  ): KitovaLauncherItem[] | Promise<KitovaLauncherItem[]>;
+}
+
+/** 快捷面板可见的一条 provider 结果；key 由宿主生成，插件不应缓存。 */
+interface KitovaLauncherResultView {
+  key: string;
+  pluginId: string;
+  pluginName: string;
+  providerName: string;
+  title: string;
+  subtitle?: string | null;
+}
+
+interface KitovaLauncherProviderError {
+  pluginId: string;
+  pluginName: string;
+  providerName: string;
+  message: string;
+}
+
+interface KitovaLauncherQueryResponse {
+  results: KitovaLauncherResultView[];
+  errors: KitovaLauncherProviderError[];
+}
+
+interface KitovaLauncherApi {
+  /** 注册当前插件窗口/Feature 生命周期内的实时结果 provider。 */
+  registerProvider(provider: KitovaLauncherProvider): Promise<() => Promise<void>>;
+  /** 注册结果激活回调；返回取消订阅函数。 */
+  onActivate(handler: (id: string) => void): () => void;
+}
+
 interface Window {
   KitovaAction?: KitovaActionApi;
   KitovaChrome?: KitovaChromeApi;
+  KitovaWindow?: KitovaWindowApi;
   KitovaContextMenu?: KitovaContextMenuApi;
   KitovaFeature?: KitovaFeatureApi;
   KitovaQuickInput?: KitovaQuickInputApi;
+  KitovaLauncher?: KitovaLauncherApi;
 }

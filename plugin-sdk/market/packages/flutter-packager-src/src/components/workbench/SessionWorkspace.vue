@@ -210,7 +210,7 @@ onBeforeUnmount(() => emit("stopNetwork"));
           v-if="canReturnToConfig"
           type="button"
           class="config-return"
-          title="返回项目配置，修改设备、运行环境或启动参数"
+          title="返回启动配置，修改设备、运行环境或启动参数"
           @click="emit('openConfig')"
         >
           返回配置
@@ -266,14 +266,6 @@ onBeforeUnmount(() => emit("stopNetwork"));
         >
           返回
         </button>
-        <button
-          type="button"
-          :disabled="!activeSession?.serviceUri"
-          :class="{ active: detailView === 'devtools' }"
-          @click="showDevtools"
-        >
-          DevTools
-        </button>
       </div>
     </header>
 
@@ -282,9 +274,9 @@ onBeforeUnmount(() => emit("stopNetwork"));
         SDK {{ activeSession.sdkVersion }} · {{ activeSession.sdkPath }}
       </span>
       <span v-else-if="activeSession">
-        会话已结束，可返回项目配置调整后重新启动。
+        会话已结束，可返回启动配置调整后重新启动。
       </span>
-      <span v-else>当前没有运行会话，可返回项目配置确认设备和运行环境。</span>
+      <span v-else>当前没有运行会话，可返回启动配置确认设备和运行环境。</span>
       <code v-if="activeSession?.serviceUri" :title="activeSession.serviceUri">
         {{ activeSession.serviceUri }}
       </code>

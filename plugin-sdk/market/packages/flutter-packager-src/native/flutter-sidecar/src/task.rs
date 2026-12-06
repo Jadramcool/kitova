@@ -300,6 +300,23 @@ fn build_command(project: &Path, config: &TaskConfig) -> Result<PreparedCommand,
         if let Some(version) = config.version.as_deref() {
             append_pubspec_version_args(&mut args, target, version);
         }
+        if matches!(target, "apk" | "appbundle") {
+            if !args
+                .iter()
+                .any(|arg| arg == "--android-skip-build-dependency-validation")
+                && crate::android_compat::dependency_validation_bypass_reason(&sdk, project)
+                    .is_some()
+            {
+                args.push("--android-skip-build-dependency-validation".into());
+            }
+            if !args
+                .iter()
+                .any(|arg| arg == "--android-project-arg=kotlin.incremental=false")
+                && crate::android_compat::should_disable_kotlin_incremental(project)
+            {
+                args.push("--android-project-arg=kotlin.incremental=false".into());
+            }
+        }
         command.args(&args).envs(environment_for_sdk(&sdk)?);
         let text = format!("flutter {}", args.join(" "));
         return Ok((
@@ -775,6 +792,83 @@ mod tests {
         assert!(validate_target("windows").is_ok());
         assert!(validate_target("apk").is_ok());
         assert!(validate_target("unknown").is_err());
+    }
+
+    #[test]
+    fn auto_enables_android_dependency_validation_bypass_for_older_toolchains() {
+        let root =
+            std::env::temp_dir().join(format!("kitova-android-task-compat-{}", std::process::id()));
+        let sdk = root.join("flutter");
+        let project = root.join("project");
+        let dart = if cfg!(windows) { "dart.exe" } else { "dart" };
+        for file in [
+            sdk.join("bin/cache/dart-sdk/bin").join(dart),
+            sdk.join("bin/cache/flutter_tools.snapshot"),
+            sdk.join("packages/flutter_tools/.dart_tool/package_config.json"),
+        ] {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "").unwrap();
+        }
+        std::fs::write(
+            sdk.join("bin/cache/flutter.version.json"),
+            r#"{"frameworkVersion":"3.47.7"}"#,
+        )
+        .unwrap();
+        let checker =
+            sdk.join("packages/flutter_tools/gradle/src/main/kotlin/DependencyVersionChecker.kt");
+        std::fs::create_dir_all(checker.parent().unwrap()).unwrap();
+        std::fs::write(
+            checker,
+            r#"internal val errorGradleVersion: Version = Version(8, 14, 0)
+internal val errorAGPVersion: AndroidPluginVersion = AndroidPluginVersion(8, 11, 1)
+internal val errorKGPVersion: Version = Version(2, 2, 20)
+"--android-skip-build-dependency-validation"
+"#,
+        )
+        .unwrap();
+        let wrapper = project.join("android/gradle/wrapper/gradle-wrapper.properties");
+        std::fs::create_dir_all(wrapper.parent().unwrap()).unwrap();
+        std::fs::write(
+            wrapper,
+            r"distributionUrl=https\://services.gradle.org/distributions/gradle-8.11.1-all.zip",
+        )
+        .unwrap();
+        std::fs::create_dir_all(project.join("android")).unwrap();
+        std::fs::write(
+            project.join("android/settings.gradle.kts"),
+            r#"plugins {
+  id("com.android.application") version "8.9.1" apply false
+  id("org.jetbrains.kotlin.android") version "2.1.0" apply false
+}
+"#,
+        )
+        .unwrap();
+        std::fs::write(
+            project.join("pubspec.yaml"),
+            "name: demo\nversion: 1.0.0+1\n",
+        )
+        .unwrap();
+        let config = TaskConfig {
+            task_id: None,
+            project_path: project.to_string_lossy().into_owned(),
+            sdk_path: Some(sdk.to_string_lossy().into_owned()),
+            kind: "build".into(),
+            command: None,
+            target: Some("apk".into()),
+            args: vec!["--release".into()],
+            output_directory: None,
+            version: Some("1.0.0+1".into()),
+            artifact_prefix: None,
+            artifact_name: None,
+        };
+        let (command, _, _, _, text) = build_command(&project, &config).unwrap();
+        let args: Vec<String> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert!(args.contains(&"--android-skip-build-dependency-validation".into()));
+        assert!(text.contains("--android-skip-build-dependency-validation"));
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

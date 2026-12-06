@@ -12,6 +12,7 @@
     "tauri": "tauri",
     "build:json-plugin": "python scripts/build_json_plugin.py",
     "build:qrcode-plugin": "python scripts/build_qrcode_plugin.py",
+    "build:local-search-plugin": "python scripts/build_local_search_plugin.py",
     "build:textkit-plugin": "python scripts/build_text_kit_plugin.py",
     "generate:icons": "python scripts/generate_kitova_icons.py",
     "typecheck": "vue-tsc --noEmit",
@@ -26,7 +27,7 @@
     "check:frontend": "pnpm run typecheck && pnpm run lint && pnpm run format:check",
     "check:rust": "cargo fmt --manifest-path src-tauri/Cargo.toml --check && cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings && cargo test --manifest-path src-tauri/Cargo.toml",
     "check:qrcode-plugin": "vue-tsc -p plugin-sdk/market/packages/qrcode-src/tsconfig.json --noEmit && node node_modules/vite/bin/vite.js build --config plugin-sdk/market/packages/qrcode-src/vite.config.ts && cargo fmt --manifest-path plugin-sdk/market/packages/qrcode-src/native/qr-core/Cargo.toml --check && cargo test --manifest-path plugin-sdk/market/packages/qrcode-src/native/qr-core/Cargo.toml --offline && cargo test --manifest-path plugin-sdk/market/packages/qrcode-src/native/qr-sidecar/Cargo.toml --offline",
-    "check": "pnpm run check:deps && pnpm run check:versions && pnpm run check:frontend && pnpm run test && pnpm run check:image-plugin && pnpm run check:file-plugin && pnpm run check:api-plugin && pnpm run check:flutter-plugin && pnpm run check:network-plugin && pnpm run check:rust && pnpm run check:qrcode-plugin",
+    "check": "pnpm run check:deps && pnpm run check:versions && pnpm run check:frontend && pnpm run test && pnpm run check:image-plugin && pnpm run check:file-plugin && pnpm run check:api-plugin && pnpm run check:flutter-plugin && pnpm run check:network-plugin && pnpm run check:local-search-plugin && pnpm run check:rust && pnpm run check:qrcode-plugin",
     "build:image-toolkit-plugin": "python scripts/build_image_toolkit_plugin.py",
     "check:image-plugin": "vue-tsc -p plugin-sdk/market/packages/image-toolkit-src/tsconfig.json --noEmit && node node_modules/vite/bin/vite.js build --config plugin-sdk/market/packages/image-toolkit-src/vite.config.ts",
     "build:file-toolkit-plugin": "python scripts/build_file_toolkit_plugin.py",
@@ -36,7 +37,8 @@
     "build:flutter-packager-plugin": "python scripts/build_flutter_packager_plugin.py",
     "build:network-toolbox-plugin": "python scripts/build_network_toolbox_plugin.py",
     "check:flutter-plugin": "vue-tsc -p plugin-sdk/market/packages/flutter-packager-src/tsconfig.json --noEmit && cargo test --manifest-path plugin-sdk/market/packages/flutter-packager-src/native/flutter-sidecar/Cargo.toml --offline && node node_modules/vite/bin/vite.js build --config plugin-sdk/market/packages/flutter-packager-src/vite.config.ts",
-    "check:network-plugin": "vue-tsc -p plugin-sdk/market/packages/network-toolbox-src/tsconfig.json --noEmit && vitest run plugin-sdk/market/packages/network-toolbox-src/src/lib/network.test.ts && cargo fmt --manifest-path plugin-sdk/market/packages/network-toolbox-src/native/network-sidecar/Cargo.toml --check && cargo test --manifest-path plugin-sdk/market/packages/network-toolbox-src/native/network-sidecar/Cargo.toml --offline && node node_modules/vite/bin/vite.js build --config plugin-sdk/market/packages/network-toolbox-src/vite.config.ts"
+    "check:network-plugin": "vue-tsc -p plugin-sdk/market/packages/network-toolbox-src/tsconfig.json --noEmit && vitest run plugin-sdk/market/packages/network-toolbox-src/src/lib/network.test.ts && cargo fmt --manifest-path plugin-sdk/market/packages/network-toolbox-src/native/network-sidecar/Cargo.toml --check && cargo test --manifest-path plugin-sdk/market/packages/network-toolbox-src/native/network-sidecar/Cargo.toml --offline && node node_modules/vite/bin/vite.js build --config plugin-sdk/market/packages/network-toolbox-src/vite.config.ts",
+    "check:local-search-plugin": "vue-tsc -p plugin-sdk/market/packages/local-search-src/tsconfig.json --noEmit && vitest run plugin-sdk/market/packages/local-search-src/src/lib && cargo fmt --manifest-path plugin-sdk/market/packages/local-search-src/native/local-search-sidecar/Cargo.toml --check && cargo clippy --offline --manifest-path plugin-sdk/market/packages/local-search-src/native/local-search-sidecar/Cargo.toml --all-targets -- -D warnings && cargo test --offline --manifest-path plugin-sdk/market/packages/local-search-src/native/local-search-sidecar/Cargo.toml && node node_modules/vite/bin/vite.js build --config plugin-sdk/market/packages/local-search-src/vite.config.ts"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.0.0",
