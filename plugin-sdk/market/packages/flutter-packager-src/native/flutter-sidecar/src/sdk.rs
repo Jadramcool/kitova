@@ -261,8 +261,9 @@ mod tests {
         )
         .unwrap();
         let sdk = resolve_sdk(&project, None).unwrap();
+        let expected_root = canonical_sdk_root(&sdk_root).unwrap();
         assert_eq!(sdk.version, "3.47.7");
-        assert_eq!(sdk.root, sdk_root);
+        assert_eq!(sdk.root, expected_root);
         assert_eq!(sdk.source, "local.properties");
         let _ = std::fs::remove_dir_all(temp);
     }
