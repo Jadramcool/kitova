@@ -7,7 +7,7 @@
 
 ### 版本与主干
 
-- 当前开发基线为 **`0.2.0-beta.1`**，`package.json`、`src-tauri/Cargo.toml` 和
+- 当前开发基线为 **`0.2.0-beta.2`**，`package.json`、`src-tauri/Cargo.toml` 和
   `src-tauri/tauri.conf.json` 三处版本一致。
 - `master` 已启用 `Windows / full check` 必需检查；最近一次全量门禁和 Windows CI
   均通过。
