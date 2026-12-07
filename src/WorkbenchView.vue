@@ -40,9 +40,6 @@ const filtered = computed(() => filterEntries(visible.value, query.value, filter
 const searchMatches = computed(() =>
   filterEntries(visible.value, query.value, "all").filter((entry) => entry.runnable),
 );
-const canRunSearch = computed(
-  () => query.value.trim().length > 0 && searchMatches.value.length > 0,
-);
 
 const launchItems = computed(() => {
   if (query.value.trim()) {
@@ -83,7 +80,7 @@ function relativeTime(at: number): string {
 }
 
 function hotkeyOf(entry: CatalogEntry): string {
-  return hotkeys.value[entry.key] ? formatHotkey(hotkeys.value[entry.key]) : "未设置";
+  return hotkeys.value[entry.key] ? formatHotkey(hotkeys.value[entry.key]) : "";
 }
 
 function runLabel(entry: CatalogEntry): string {
@@ -142,16 +139,6 @@ async function run(entry: CatalogEntry) {
   }
 }
 
-function runFirstMatch(event?: Event) {
-  if (event instanceof KeyboardEvent) {
-    if (event.isComposing) return;
-    event.preventDefault();
-  }
-  if (!canRunSearch.value) return;
-  const first = launchItems.value[0];
-  if (first) void run(first.entry);
-}
-
 async function restoreHidden(win: HiddenWindow) {
   busy.value = `hidden:${win.hwnd}`;
   try {
@@ -162,10 +149,6 @@ async function restoreHidden(win: HiddenWindow) {
     busy.value = "";
     void refreshHidden();
   }
-}
-
-function openCommandPalette() {
-  window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }));
 }
 
 let pendingRefresh: number | undefined;
@@ -197,16 +180,11 @@ onBeforeUnmount(() => {
     <header class="view-head">
       <div class="view-heading">
         <h1 class="view-title">工作台</h1>
-        <p class="view-sub">
-          {{ counts.all }} 个工具已就绪，全部在本机运行。按 Ctrl K 直接搜索或执行。
-        </p>
+        <p class="view-sub">立即运行工具，继续最近使用，或浏览全部工具。</p>
       </div>
       <div class="view-actions">
         <button class="btn ghost" type="button" @click="emit('navigate', 'toolbox')">
           查看工具库
-        </button>
-        <button class="btn wb-primary" type="button" @click="openCommandPalette">
-          打开命令面板
         </button>
       </div>
     </header>
@@ -250,10 +228,9 @@ onBeforeUnmount(() => {
               <h2 id="launch-title" class="panel-title">立即运行</h2>
               <p>搜索工具，或从本机最近的运行记录继续。</p>
             </div>
-            <span class="ready-count">{{ launchItems.length }} 个可执行入口</span>
           </div>
 
-          <div class="command-box">
+          <div class="filter-box">
             <svg viewBox="0 0 20 20" aria-hidden="true">
               <circle cx="8.5" cy="8.5" r="5.2" />
               <path d="m12.3 12.3 4.2 4.2" />
@@ -261,20 +238,9 @@ onBeforeUnmount(() => {
             <input
               v-model="query"
               type="search"
-              aria-label="搜索工作台工具"
-              placeholder="搜索工具、来源或用途"
-              @keydown.enter="runFirstMatch"
+              aria-label="筛选工作台工具"
+              placeholder="筛选工具、来源或用途"
             />
-            <span class="kbd">Enter</span>
-            <button
-              class="btn wb-primary sm"
-              type="button"
-              :disabled="!canRunSearch || !!busy"
-              :title="canRunSearch ? `运行 ${searchMatches[0]?.name}` : '先输入工具名或用途'"
-              @click="runFirstMatch"
-            >
-              运行
-            </button>
           </div>
 
           <div class="launch-subhead">
@@ -374,7 +340,7 @@ onBeforeUnmount(() => {
                 </span>
                 <span class="tool-copy">
                   <span class="tool-name">{{ entry.name }}</span>
-                  <span class="tool-desc">{{ entry.description || "无描述" }}</span>
+                  <span v-if="entry.description" class="tool-desc">{{ entry.description }}</span>
                 </span>
               </div>
               <span class="ledger-cell">{{ KIND_LABEL[entry.kind] || entry.kind }}</span>
@@ -429,18 +395,6 @@ onBeforeUnmount(() => {
 
 .view-head {
   align-items: center;
-}
-
-.wb-primary {
-  color: var(--kt-text-inverse);
-  background: var(--kt-text);
-  border-color: var(--kt-text);
-}
-
-.wb-primary:hover:not(:disabled) {
-  color: var(--kt-text-inverse);
-  background: var(--kt-text-dim);
-  border-color: var(--kt-text-dim);
 }
 
 .workbench-body {
@@ -538,13 +492,7 @@ onBeforeUnmount(() => {
   font-size: var(--kt-fs-sm);
 }
 
-.ready-count {
-  color: var(--kt-text-muted);
-  font-size: var(--kt-fs-xs);
-  white-space: nowrap;
-}
-
-.command-box {
+.filter-box {
   min-height: 50px;
   display: flex;
   align-items: center;
@@ -555,11 +503,11 @@ onBeforeUnmount(() => {
   border-radius: var(--kt-radius-md);
 }
 
-.command-box:focus-within {
+.filter-box:focus-within {
   border-color: var(--kt-accent);
 }
 
-.command-box > svg {
+.filter-box > svg {
   width: 17px;
   height: 17px;
   flex: 0 0 17px;
@@ -570,7 +518,7 @@ onBeforeUnmount(() => {
   stroke-linecap: round;
 }
 
-.command-box input {
+.filter-box input {
   min-width: 0;
   flex: 1;
   color: var(--kt-text);
@@ -580,7 +528,7 @@ onBeforeUnmount(() => {
   font-size: var(--kt-fs-md);
 }
 
-.command-box input::placeholder {
+.filter-box input::placeholder {
   color: var(--kt-text-muted);
 }
 
@@ -864,10 +812,6 @@ onBeforeUnmount(() => {
 
   .view-actions {
     width: 100%;
-  }
-
-  .view-actions .wb-primary {
-    margin-left: auto;
   }
 
   .workbench-body {

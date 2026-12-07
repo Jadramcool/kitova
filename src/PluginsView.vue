@@ -97,10 +97,6 @@ async function toggleFeature(p: PluginMeta, featureId: string, next: boolean) {
   }
 }
 
-/** 只有真正可用的插件参与「授权 / 待授权」统计与操作 */
-const validPlugins = computed(() => plugins.value.filter((p) => !isDraft(p)));
-const drafts = computed(() => plugins.value.filter(isDraft));
-
 /** 左栏角标的计数（口径见 `lib/plugins.ts`） */
 const counts = computed(() => countPlugins(plugins.value));
 
@@ -297,7 +293,6 @@ onMounted(async () => {
   track(
     await listen(EVENTS.PLUGINS_CHANGED, () => {
       refresh();
-      showToast("检测到插件目录变更，列表已自动刷新");
     }),
   );
 });
@@ -320,14 +315,7 @@ onBeforeUnmount(() => {
     <header class="view-head">
       <div class="view-heading">
         <h1 class="view-title">插件</h1>
-        <p class="view-sub">
-          已安装 {{ validPlugins.length }} 个 · 已授权 {{ counts.authorized }} 个<template
-            v-if="drafts.length"
-          >
-            · <span class="warn-text">{{ drafts.length }} 个加载失败</span></template
-          >
-          <template v-if="counts.dev"> · 开发中 {{ counts.dev }} 个</template> · 双击行可快速打开
-        </p>
+        <p class="view-sub">管理插件授权、功能入口与运行状态。双击行可快速打开。</p>
       </div>
       <div class="view-actions">
         <div class="search keyword">
@@ -373,10 +361,7 @@ onBeforeUnmount(() => {
                 把插件文件夹放入插件目录（每个插件含
                 <code>plugin.json</code>），然后点右上角的刷新按钮。
               </div>
-              <div class="empty-hint">
-                示例插件在项目 <code>plugin-sdk/examples/hello-plugin/</code>；
-                也可以到「插件市场」安装。
-              </div>
+              <div class="empty-hint">也可以到「插件市场」安装。</div>
               <button class="btn ghost empty-btn" @click="openPluginsDir">
                 <span class="btn-ico">&#xe8b7;</span>打开插件目录
               </button>
@@ -441,8 +426,8 @@ onBeforeUnmount(() => {
                         开发中
                       </span>
                     </div>
-                    <div class="row-desc" :title="p.description || ''">
-                      {{ p.description || "（无描述）" }}
+                    <div v-if="p.description" class="row-desc" :title="p.description">
+                      {{ p.description }}
                     </div>
                     <div class="plugin-facts">
                       <span
@@ -663,7 +648,7 @@ onBeforeUnmount(() => {
                     <span class="tag">{{ KIND_LABEL[f.kind] || f.kind }}</span>
                     <span v-if="f.host" class="tag on" title="由宿主实现的功能">宿主</span>
                   </div>
-                  <div class="row-desc">{{ f.description || "（无描述）" }}</div>
+                  <div v-if="f.description" class="row-desc">{{ f.description }}</div>
                 </div>
                 <button
                   class="switch"

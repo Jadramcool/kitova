@@ -86,9 +86,6 @@ const sourceOptions = computed(() => [
   })),
 ]);
 const sourceIssues = computed(() => sourceResults.value.filter((source) => !source.ok));
-const duplicateCount = computed(() =>
-  sourceResults.value.reduce((sum, source) => sum + source.duplicateCount, 0),
-);
 const filtered = computed(() =>
   entries.value.filter((entry) => {
     if (cat.value !== "all" && installedState(entry) !== cat.value) return false;
@@ -301,9 +298,7 @@ onBeforeUnmount(() => {
       <div class="market-head-main">
         <div class="view-heading">
           <h1 class="view-title">插件市场</h1>
-          <p class="view-sub">
-            多源聚合安装 · 同 ID 插件优先采用上方市场源 · {{ entries.length }} 个条目可用
-          </p>
+          <p class="view-sub">从多个市场源查找、安装和更新插件。</p>
         </div>
         <div class="view-actions">
           <button
@@ -345,7 +340,7 @@ onBeforeUnmount(() => {
         <div class="source-editor-head">
           <div>
             <strong>市场源与优先级</strong>
-            <span>越靠前优先级越高；同 ID 插件只展示最先出现的那条。</span>
+            <span>越靠前优先级越高；同 ID 条目取最靠前的一项。</span>
           </div>
           <button class="btn sm ghost" :disabled="sources.length >= 16" @click="addSource">
             + 添加源
@@ -407,7 +402,6 @@ onBeforeUnmount(() => {
 
         <div class="source-editor-actions">
           <button class="btn sm ghost" type="button" @click="resetSources">恢复默认源</button>
-          <span class="source-editor-hint"> 加载时会自动清洗空地址、重复地址和无效 ID。 </span>
           <button class="btn sm ghost" type="button" @click="cancelEditSources">取消</button>
           <button class="btn sm" type="button" :disabled="loading" @click="submitSources">
             加载全部源
@@ -469,11 +463,6 @@ onBeforeUnmount(() => {
               </div>
             </div>
 
-            <div v-if="duplicateCount" class="banner info">
-              <span class="dot info" />
-              <span class="banner-text"> {{ duplicateCount }} 个同 ID 条目按优先级去重隐藏。 </span>
-            </div>
-
             <div v-if="loading" class="skeleton">
               <div v-for="i in 6" :key="i" class="skeleton-row" />
             </div>
@@ -519,7 +508,7 @@ onBeforeUnmount(() => {
                       e.sourceName
                     }}</span>
                   </div>
-                  <div class="row-desc market-desc">{{ e.description || "（无描述）" }}</div>
+                  <div v-if="e.description" class="row-desc market-desc">{{ e.description }}</div>
                 </div>
 
                 <div class="row-actions">
@@ -646,8 +635,7 @@ onBeforeUnmount(() => {
 }
 
 .source-editor-head span,
-.source-empty,
-.source-editor-hint {
+.source-empty {
   color: var(--kt-text-muted);
   font-size: var(--kt-fs-xs);
 }
@@ -741,21 +729,9 @@ onBeforeUnmount(() => {
   padding-top: var(--kt-space-2);
 }
 
-.source-editor-hint {
-  min-width: 0;
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 @media (max-width: 980px) {
   .source-row {
     grid-template-columns: 56px minmax(100px, 0.8fr) minmax(180px, 1.5fr) auto;
-  }
-
-  .source-editor-hint {
-    display: none;
   }
 }
 
@@ -778,10 +754,7 @@ onBeforeUnmount(() => {
   color: var(--kt-warning);
   background: var(--kt-warning-soft);
 }
-.banner.info {
-  color: var(--kt-text-dim);
-  background: var(--kt-surface-2);
-}
+
 .banner-text {
   min-width: 0;
   word-break: break-word;
@@ -801,9 +774,7 @@ onBeforeUnmount(() => {
 .dot.warn {
   background: var(--kt-warning);
 }
-.dot.info {
-  background: var(--kt-text-muted);
-}
+
 .source-tag {
   max-width: 180px;
   overflow: hidden;

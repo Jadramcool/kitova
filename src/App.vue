@@ -252,11 +252,7 @@ onUnmounted(() => {
         </nav>
 
         <div class="sidebar-spacer" />
-        <div class="command-hint">
-          <strong>随叫随到</strong>
-          <span>打开命令面板</span>
-          <span class="command-keys"><span class="kbd">Ctrl</span><span class="kbd">K</span></span>
-        </div>
+
         <button
           class="sidebar-collapse-action"
           type="button"
@@ -583,25 +579,6 @@ onUnmounted(() => {
   flex: 1;
   min-height: 20px;
 }
-.command-hint {
-  display: grid;
-  gap: 3px;
-  padding: 10px;
-  color: var(--kt-text-muted);
-  background: var(--kt-surface-2);
-  border-radius: var(--kt-radius-lg);
-  font-size: var(--kt-fs-xs);
-}
-.command-hint strong {
-  color: var(--kt-text);
-  font-size: var(--kt-fs-sm);
-  font-weight: 600;
-}
-.command-keys {
-  display: flex;
-  gap: 4px;
-  margin-top: 5px;
-}
 
 .sidebar-collapsed .tb-brand {
   padding-left: 18px;
@@ -615,10 +592,6 @@ onUnmounted(() => {
 .sidebar-collapsed .nav-text {
   max-width: 0;
   opacity: 0;
-}
-
-.sidebar-collapsed .command-hint {
-  display: none;
 }
 
 .sidebar-collapsed .sidebar {

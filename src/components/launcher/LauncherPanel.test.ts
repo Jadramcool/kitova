@@ -122,7 +122,11 @@ describe("LauncherPanel 实时插件结果", () => {
     });
     await typeQuery(root, "天气");
 
-    expect(root.querySelector(".launcher-results-section")?.textContent).toContain("天气 provider");
+    const section = root.querySelector(".launcher-results-section");
+    expect(section?.textContent).toContain("天气 provider");
+    expect(section?.querySelector(".section-head")?.textContent).toContain("插件结果");
+    expect(section?.querySelector(".section-head")?.textContent).not.toContain("实时结果");
+    expect(section?.querySelector(".result-kind")).toBeNull();
     expect(root.querySelector(".result-title")?.textContent).toBe("北京天气");
     expect(root.querySelector(".result-subtitle")?.textContent).toBe("晴，18°C");
 
@@ -214,6 +218,25 @@ describe("LauncherPanel 实时插件结果", () => {
     expect(root.querySelector(".result-errors")).toBeNull();
   });
 
+  it("没有工具支持粘贴内容时只显示用户可执行的说明", async () => {
+    const root = mountPanel();
+    pasteText(root, "hello");
+    await nextTick();
+
+    const empty = root.querySelector(".launcher-empty");
+    expect(empty?.textContent).toContain("没有工具支持这次粘贴的内容");
+    expect(empty?.textContent).toContain("换个内容，或清除粘贴内容后重试");
+    expect(empty?.textContent).not.toContain("quickInput");
+  });
+
+  it("普通浏览路径不显示重复的扫描、排序和数量标签", () => {
+    const root = mountPanel(undefined, { items: [appItem] });
+
+    expect(root.textContent).not.toContain("本机");
+    expect(root.textContent).not.toContain("最近优先");
+    expect(root.textContent).not.toContain("个固定");
+  });
+
   it("Enter 激活当前结果，Ctrl+P 不会固定插件结果", async () => {
     const activated: LauncherResult[] = [];
     const pinned: LauncherItem[] = [];
@@ -288,7 +311,7 @@ describe("LauncherPanel 实时插件结果", () => {
     await typeQuery(root, "没有命中");
 
     expect(root.querySelector(".launcher-results-section")).toBeNull();
-    expect(root.textContent).not.toContain("插件实时结果");
+    expect(root.textContent).not.toContain("插件结果");
   });
 
   it("没有 query 时不渲染实时结果区", async () => {
@@ -296,6 +319,14 @@ describe("LauncherPanel 实时插件结果", () => {
     await nextTick();
 
     expect(root.querySelector(".launcher-results-section")).toBeNull();
+  });
+
+  it("底栏不显示右侧条目数量统计", () => {
+    const root = mountPanel(undefined, { items: [appItem] });
+    const footer = root.querySelector(".kbd-bar");
+
+    expect(footer).not.toBeNull();
+    expect(footer?.textContent).not.toMatch(/\d+ 个(?:应用|工具|插件结果|固定)/);
   });
 
   it("does not handle Escape while an IME composition is active", () => {

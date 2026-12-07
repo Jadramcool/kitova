@@ -52,7 +52,7 @@ https://github.com/Jadramcool/kitova/releases/download/updater-beta/latest.json
 每个 Beta 版本创建独立的 GitHub Pre-release：
 
 ```text
-v0.2.0-beta.1
+v0.2.0-beta.2
 ```
 
 安装包、`.sig` 和 `latest.json` 上传到版本化 Release。工作流最后把
