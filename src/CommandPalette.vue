@@ -122,10 +122,10 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onGlobalKey));
           <input
             ref="inputEl"
             v-model="query"
-            placeholder="搜索 Kitova 工具，回车执行…"
+            aria-label="搜索 Kitova 工具"
+            placeholder="搜索 Kitova 工具…"
             spellcheck="false"
           />
-          <span class="kbd">Esc</span>
         </div>
 
         <div class="cp-list">
@@ -169,8 +169,6 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onGlobalKey));
           <span class="item"><span class="kbd">↑</span><span class="kbd">↓</span>选择</span>
           <span class="item"><span class="kbd">Enter</span>执行</span>
           <span class="item"><span class="kbd">Esc</span>关闭</span>
-          <span class="cp-spacer" />
-          <span class="cp-count">{{ results.length }} 项</span>
         </div>
       </div>
     </div>
@@ -324,13 +322,6 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onGlobalKey));
 .cp-item.active .cp-kind {
   color: var(--kt-accent-fg);
   border-color: rgba(255, 255, 255, 0.45);
-}
-.cp-spacer {
-  flex: 1;
-}
-.cp-count {
-  font-size: var(--kt-fs-xs);
-  color: var(--kt-text-muted);
 }
 
 /* ---------- 过渡 ---------- */

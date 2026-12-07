@@ -15,7 +15,6 @@ const props = withDefaults(
     loading?: boolean;
     stale?: boolean;
     runningKey?: string;
-    query?: string;
     transportError?: string;
   }>(),
   {
@@ -24,7 +23,6 @@ const props = withDefaults(
     loading: false,
     stale: false,
     runningKey: "",
-    query: "",
     transportError: "",
   },
 );
@@ -35,13 +33,9 @@ const emit = defineEmits<{
 
 const disabled = computed(() => props.loading || props.stale);
 const stateLabel = computed(() => {
-  if (props.loading) return "正在实时搜索…";
-  if (props.errors.length) {
-    return `实时结果 · ${props.results.length} 项 · ${props.errors.length} 个错误`;
-  }
+  if (props.errors.length) return `${props.errors.length} 个错误`;
   if (props.stale) return "旧结果已禁用";
-  if (props.query.trim()) return `实时结果 · ${props.results.length} 项`;
-  return "输入 query 搜索插件";
+  return "";
 });
 const showSection = computed(
   () =>
@@ -60,8 +54,8 @@ const showSection = computed(
     :aria-busy="loading"
   >
     <div class="section-head">
-      <span>插件实时结果</span>
-      <span>{{ stateLabel }}</span>
+      <span>插件结果</span>
+      <span v-if="stateLabel">{{ stateLabel }}</span>
     </div>
 
     <div
@@ -90,7 +84,6 @@ const showSection = computed(
         :title="result.subtitle || result.title"
         @click="emit('activate', result)"
       >
-        <span class="result-kind" aria-hidden="true">插件</span>
         <span class="result-copy">
           <span class="result-title">{{ result.title }}</span>
           <span v-if="result.subtitle" class="result-subtitle">{{ result.subtitle }}</span>
@@ -104,7 +97,7 @@ const showSection = computed(
       </button>
     </div>
 
-    <div v-else-if="loading" class="result-loading" role="status">正在实时搜索插件结果…</div>
+    <div v-else-if="loading" class="result-loading" role="status">正在搜索插件结果…</div>
   </section>
 </template>
 
@@ -174,18 +167,6 @@ const showSection = computed(
 .launcher-result-row.stale {
   cursor: default;
   opacity: 0.58;
-}
-
-.result-kind {
-  flex: 0 0 auto;
-  padding: 2px 6px;
-  color: var(--kt-accent);
-  background: var(--kt-surface);
-  border: 1px solid currentColor;
-  border-radius: var(--kt-radius-full);
-  font-size: var(--kt-fs-xs);
-  font-weight: 600;
-  line-height: 1.2;
 }
 
 .result-copy {

@@ -166,7 +166,7 @@ export function useLauncherResults(options: LauncherResultsOptions = {}) {
       return { ok: false, message: "这条插件结果已失效，请重新搜索" };
     }
     if (activatingKey.value) {
-      return { ok: false, message: "正在交给插件处理，请稍候" };
+      return { ok: false, message: "插件结果仍在处理中，请稍后重试" };
     }
 
     activatingKey.value = result.key;

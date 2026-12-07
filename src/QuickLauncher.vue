@@ -54,43 +54,32 @@ function onQueryChange(value: string) {
 }
 
 async function activate(item: LauncherItem, quickInput: PendingQuickInput | null = null) {
-  if (launcherResults.activatingKey.value) {
-    showToast("正在交给插件处理，请稍候", "err");
-    return;
-  }
+  if (launcherResults.activatingKey.value) return;
   const result = await launcher.launch(item, quickInput);
-  showToast(result.message, result.ok ? "ok" : "err");
   if (result.ok) await hidePanel();
+  else showToast(result.message, "err");
 }
 
 async function activateResult(result: LauncherResult) {
-  if (launcher.runningKey.value) {
-    showToast("正在打开其他条目，请稍候", "err");
-    return;
-  }
+  if (launcher.runningKey.value) return;
   const action = await launcherResults.activate(result);
-  showToast(action.message, action.ok ? "ok" : "err");
   if (action.ok) await hidePanel();
+  else showToast(action.message, "err");
 }
 
 async function togglePin(item: LauncherItem) {
   const result = await launcher.togglePin(item);
-  showToast(result.message, result.ok ? "ok" : "err");
+  if (!result.ok) showToast(result.message, "err");
 }
 
 async function refreshApps() {
   await launcher.refresh(true);
-  showToast(
-    launcher.error.value ||
-      `已扫描 ${launcher.appCount.value} 个应用和 ${launcher.featureCount.value} 个工具`,
-    launcher.error.value ? "err" : "ok",
-  );
+  if (launcher.error.value) showToast(launcher.error.value, "err");
 }
 
 async function openMainPage() {
   try {
-    const message = await api.openMainPage();
-    showToast(message);
+    await api.openMainPage();
     await hidePanel();
   } catch (e) {
     showToast(String(e), "err");

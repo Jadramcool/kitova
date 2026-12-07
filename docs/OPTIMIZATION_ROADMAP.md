@@ -1,6 +1,7 @@
 # Kitova 总体项目优化与演进规划文档
 
-> 版本基线：`0.2.0-beta.1`  
+> 版本基线：`0.2.0-beta.2`
+>
 > 范围说明：本轮优化聚焦**主程序（Rust 宿主 + Vue 3 前端）缺陷修复与性能优化**、**插件配合宿主升级**，以及**后续插件生态与「电脑多模式切换」插件规划**。另一工作区正在进行的**本地搜索插件重构**不在本工作区改动范围内。
 
 ---
@@ -62,15 +63,15 @@
 
 ## 三、最终门禁验收结果
 
-全部改动完成后执行全量 `pnpm run check`（耗时 1m46s，全部通过）：
+全部改动完成后执行全量 `pnpm run check`（全部通过）：
 
 - `python scripts/check_deps.py`：依赖图无环，`core` 与 `store` 叶子模块保持干净。
-- `python scripts/check_versions.py`：`0.2.0-beta.1` 三处版本一致，市场 6 个插件包与 SHA-256 哈希完全吻合。
+- `python scripts/check_versions.py`：`0.2.0-beta.2` 三处版本一致，市场 7 个插件包与 SHA-256 哈希完全吻合。
 - `pnpm run check:frontend`：`vue-tsc --noEmit`、`eslint .`、`prettier --check .` 全通过。
-- `pnpm test`：**92** 个测试文件、**778** 条用例全部通过（较基线 769 条新增 9 条回归测试）。
+- `pnpm test`：**107** 个测试文件、**844** 条用例全部通过。
 - `cargo check / clippy / test`：
-  - 主宿主：`298 passed; 0 failed; 2 ignored`（`clippy -D warnings` 与 `cargo fmt --check` 零警告）。
-  - 插件原生包：`file-sidecar` 6/6、`api-sidecar` 3/3、`flutter-sidecar` 34/34、`network-sidecar` 13/13 + 前端 4/4、`qr-core` 63/63 + `qr-sidecar` 2/2 全部通过。
+  - 主宿主：`330 passed; 0 failed; 2 ignored`（`clippy -D warnings` 与 `cargo fmt --check` 零警告）。
+  - 插件原生包：`file-sidecar` 6/6、`api-sidecar` 3/3、`flutter-sidecar` 41/41、`network-sidecar` 13/13 + 前端 4/4、`local-search-sidecar` 16/16 + 前端 19/19、`qr-core` 63/63 + `qr-sidecar` 2/2 全部通过。
 
 ---
 

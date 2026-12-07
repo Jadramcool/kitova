@@ -7,7 +7,7 @@
 
 ## 版本
 
-当前版本：**0.2.0-beta.1**
+当前版本：**0.2.0-beta.2**
 
 版本号单一来源为 `package.json` 的 `version` 字段，`src-tauri/Cargo.toml` 与 `src-tauri/tauri.conf.json` 与之保持同步；
 前端界面通过 Vite `define` 在构建期注入 `__APP_VERSION__`，不存在硬编码。

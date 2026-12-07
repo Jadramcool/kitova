@@ -159,13 +159,6 @@ const pluginResultsUnavailable = computed(
   () => !quickInput.value && (Boolean(props.resultError) || props.resultErrors.length > 0),
 );
 const showPluginResults = computed(() => !quickInput.value && query.value.trim().length > 0);
-const countLabel = computed(() =>
-  quickInput.value
-    ? `${searchResults.value.length} 个可用工具`
-    : browsing.value
-      ? `${browse.value.apps.length} 个应用 · ${browse.value.tools.length} 个工具 · ${visibleResults.value.length} 个插件结果 · ${browse.value.pinned.length} 个固定`
-      : `${visibleResults.value.length} 个插件结果 · ${searchResults.value.length} 个应用/工具结果`,
-);
 
 watch(query, (value) => {
   if (!quickInput.value) emit("queryChange", value);
@@ -352,10 +345,6 @@ function reset() {
   void nextTick(() => inputEl.value?.focus());
 }
 
-function scanText(scanning: boolean) {
-  return scanning ? "正在扫描" : "本机";
-}
-
 onMounted(() => {
   void nextTick(() => inputEl.value?.focus());
 });
@@ -449,7 +438,6 @@ defineExpose({ reset });
           :loading="resultLoading"
           :stale="resultStale"
           :running-key="resultRunningKey"
-          :query="query"
           :transport-error="resultError"
           @activate="activateResult"
         />
@@ -458,7 +446,7 @@ defineExpose({ reset });
           <section v-if="browse.apps.length" class="launcher-section">
             <div class="section-head">
               <span>{{ appSectionLabel }}</span>
-              <span>{{ scanText(scanning) }}</span>
+              <span v-if="scanning">正在扫描…</span>
             </div>
             <div class="card-grid" role="listbox" aria-label="应用">
               <LauncherCard
@@ -476,7 +464,6 @@ defineExpose({ reset });
           <section v-if="browse.tools.length" class="launcher-section tools-section">
             <div class="section-head">
               <span>Kitova 工具</span>
-              <span>最近优先</span>
             </div>
             <div class="tool-grid" role="listbox" aria-label="Kitova 工具">
               <LauncherToolChip
@@ -495,7 +482,6 @@ defineExpose({ reset });
           <section class="launcher-section pinned-section">
             <div class="section-head">
               <span>固定入口</span>
-              <span>{{ browse.pinned.length ? `${browse.pinned.length} 个` : "Ctrl+P 固定" }}</span>
             </div>
             <div
               v-if="browse.pinned.length"
@@ -529,7 +515,6 @@ defineExpose({ reset });
         <section v-else-if="searchResults.length" class="launcher-section">
           <div class="section-head">
             <span>应用与 Kitova 工具</span>
-            <span>{{ searchResults.length }} 项</span>
           </div>
           <div class="card-grid result-grid" role="listbox" aria-label="应用与 Kitova 工具搜索结果">
             <LauncherCard
@@ -556,14 +541,14 @@ defineExpose({ reset });
           quickInput
             ? query.trim()
               ? `没有工具能同时处理「${query.trim()}」和这次粘贴内容`
-              : "没有工具声明接收这次粘贴内容"
+              : "没有工具支持这次粘贴的内容"
             : query.trim()
               ? `没有匹配「${query.trim()}」的条目`
               : "还没有可启动的条目"
         }}</strong>
         <span>{{
           quickInput
-            ? "插件需在功能的 quickInput 中声明 text、json、files 或 images"
+            ? "换个内容，或清除粘贴内容后重试。"
             : query.trim()
               ? "试试应用名、拼音首字母或工具关键字"
               : "重新扫描 Windows 应用列表后再试"
@@ -597,7 +582,6 @@ defineExpose({ reset });
       <span class="key-hint"><span class="kbd">Ctrl</span><span class="kbd">R</span>扫描</span>
       <span class="footer-spacer" />
       <span v-if="runningKey || resultRunningKey" class="footer-running">正在处理…</span>
-      <span class="footer-count">{{ countLabel }}</span>
     </div>
   </div>
 </template>
@@ -901,11 +885,6 @@ defineExpose({ reset });
 
 .footer-running {
   color: var(--kt-running);
-}
-
-.footer-count {
-  color: var(--kt-text-muted);
-  font-size: var(--kt-fs-xs);
 }
 
 .skeleton-grid {
