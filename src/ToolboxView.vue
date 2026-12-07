@@ -351,9 +351,7 @@ onBeforeUnmount(() => {
     <header class="view-head">
       <div class="view-heading">
         <h1 class="view-title">工具库</h1>
-        <p class="view-sub">
-          共 {{ counts.all }} 项 · {{ counts.action }} 个动作 · {{ counts.widget }} 个组件
-        </p>
+        <p class="view-sub">管理工具入口、全局快捷键与来源分组。</p>
       </div>
       <div class="view-actions">
         <div class="search keyword">
@@ -514,8 +512,8 @@ onBeforeUnmount(() => {
                     </header>
 
                     <!-- 槽位二：描述（三行；再长进 title） -->
-                    <p class="tc-desc" :title="e.description">
-                      {{ e.description || "（无描述）" }}
+                    <p v-if="e.description" class="tc-desc" :title="e.description">
+                      {{ e.description }}
                     </p>
 
                     <!-- 槽位三：只保留权限。实现方已在头部元信息里压缩成

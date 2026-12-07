@@ -168,7 +168,7 @@ describe("QuickLauncher 实时插件查询", () => {
     expect(api.launcherQuery).toHaveBeenCalledWith(" 微信 ", expect.any(AbortSignal));
     expect(root.textContent).toContain("北京天气");
     expect(root.textContent).toContain("天气 provider");
-    expect(root.textContent).toContain("实时结果");
+    expect(root.textContent).toContain("插件结果");
   });
 
   it("空 query 不请求 provider，并清空结果", async () => {
@@ -245,7 +245,7 @@ describe("QuickLauncher 实时插件查询", () => {
 
     expect(api.launcherActivateResult).toHaveBeenCalledWith("weather:beijing");
     expect(host.hide).toHaveBeenCalled();
-    expect(root.textContent).toContain("已交给插件处理：北京天气");
+    expect(root.querySelector(".launcher-toast")).toBeNull();
   });
 
   it("quick input 粘贴模式隔离插件结果", async () => {

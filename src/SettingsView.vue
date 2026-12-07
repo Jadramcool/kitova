@@ -433,11 +433,10 @@ onMounted(() => {
                   <HotkeyInput
                     v-model="quickToggle"
                     label="输入面板"
-                    hint="弹出快速启动器（uTools 式）"
+                    hint="从任意应用快速唤起输入面板"
                   />
                   <p class="tips">
-                    点击输入框后直接按组合键完成录入（Backspace 清除）。若热键被其他程序占用（如
-                    uTools 占用 Alt+Space），保存时会明确提示，换个组合即可。
+                    点击输入框后直接按组合键，Backspace 清除。热键冲突会在保存时提示。
                   </p>
                   <div class="row-actions">
                     <button class="btn" :disabled="saving" @click="save">
@@ -449,10 +448,7 @@ onMounted(() => {
 
                 <div class="card block">
                   <h2 class="block-title"><span class="block-ico">&#xe765;</span>功能快捷键</h2>
-                  <p class="tips">
-                    给动作类功能配一个全局键，按下即执行（比如「隐藏窗口」）。
-                    与上面两条热键共用同一套组合键：撞了会被拒绝，并直接告诉你是谁占着。
-                  </p>
+                  <p class="tips">为动作类功能设置全局键，按键即执行；冲突组合无法保存。</p>
                   <HotkeyInput
                     v-for="f in actionFeatures"
                     :key="f.key"
@@ -694,10 +690,7 @@ onMounted(() => {
               <template v-else-if="section === 'plugins'">
                 <div class="card block">
                   <h2 class="block-title"><span class="block-ico">&#xe8b7;</span>插件目录</h2>
-                  <p class="tips">
-                    每个插件是一个子文件夹，内含 <code>plugin.json</code>。
-                    目录内文件变化会被宿主自动检测，无需重启。
-                  </p>
+                  <p class="tips">插件目录中的改动会自动刷新，无需重启。</p>
                   <div class="row-actions">
                     <button class="btn" @click="api.openPluginsDir()">打开插件目录</button>
                   </div>
@@ -708,9 +701,6 @@ onMounted(() => {
                   <p class="tips">
                     已安装插件的启用 / 授权 / 撤销在「插件」页操作；
                     从清单源安装新插件在「插件市场」页操作。
-                  </p>
-                  <p class="tips muted">
-                    仓库自带示例插件：<code>plugin-sdk/examples/hello-plugin/</code>
                   </p>
                 </div>
               </template>
