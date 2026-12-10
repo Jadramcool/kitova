@@ -54,6 +54,12 @@ describe("ProjectWorkspace", () => {
       stopOnEntry: false,
       runViaFlutter: true,
       customTool: "",
+      adbStatus: null,
+      adbBusy: false,
+      adbBusyAction: "",
+      adbError: "",
+      adbMessage: "",
+      adbOutput: "",
       mode: "debug",
       program: "",
       args: "",
@@ -71,6 +77,7 @@ describe("ProjectWorkspace", () => {
     apps.push(app);
     await nextTick();
 
+    expect(root.querySelector(".adb-trigger")?.textContent).toContain("ADB 无线");
     expect(root.querySelector(".project-summary")).toBeNull();
     expect(root.querySelector(".summary-list")).toBeNull();
     const advanced = root.querySelector<HTMLDetailsElement>("details.advanced-config");

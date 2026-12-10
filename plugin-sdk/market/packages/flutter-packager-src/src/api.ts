@@ -1,4 +1,6 @@
 import type {
+  AdbActionResponse,
+  AdbStatusResponse,
   ArtifactMaintenanceResponse,
   FlutterProject,
   GitActionResponse,
@@ -101,6 +103,35 @@ export const api = {
     sdkPath = "",
   ): Promise<{ devices: FlutterDevice[]; sdk: FlutterSdkInfo }> {
     return call("list_devices", { projectPath, sdkPath: sdkPath || null });
+  },
+
+  adbStatus(projectPath: string): Promise<AdbStatusResponse> {
+    return call("adb_status", { projectPath });
+  },
+
+  adbPair(params: {
+    projectPath: string;
+    host: string;
+    pairingPort: number;
+    pairingCode: string;
+  }): Promise<AdbActionResponse> {
+    return call("adb_pair", params);
+  },
+
+  adbConnect(projectPath: string, address: string): Promise<AdbActionResponse> {
+    return call("adb_connect", { projectPath, address });
+  },
+
+  adbDisconnect(projectPath: string, address: string): Promise<AdbActionResponse> {
+    return call("adb_disconnect", { projectPath, address });
+  },
+
+  adbRestart(projectPath: string): Promise<AdbActionResponse> {
+    return call("adb_restart", { projectPath });
+  },
+
+  adbTcpip(projectPath: string, serial: string, port = 5555): Promise<AdbActionResponse> {
+    return call("adb_tcpip", { projectPath, serial, port });
   },
 
   listSdks(paths: string[]): Promise<FlutterSdkInfo[]> {

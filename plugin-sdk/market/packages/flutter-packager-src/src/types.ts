@@ -104,6 +104,38 @@ export interface FlutterDevice {
   capabilities: unknown;
 }
 
+export interface AdbDevice {
+  serial: string;
+  state: string;
+  model: string | null;
+  product: string | null;
+  device: string | null;
+  transportId: string | null;
+  network: boolean;
+}
+
+export interface AdbMdnsService {
+  name: string;
+  serviceType: string;
+  kind: "pairing" | "connect" | "other" | string;
+  address: string;
+}
+
+export interface AdbStatusResponse {
+  available: boolean;
+  adbPath: string | null;
+  version: string | null;
+  devices: AdbDevice[];
+  mdnsServices: AdbMdnsService[];
+  error: string | null;
+}
+
+export interface AdbActionResponse {
+  message: string;
+  output: string;
+  status: AdbStatusResponse;
+}
+
 export interface FlutterSdkInfo {
   path: string;
   source: string;

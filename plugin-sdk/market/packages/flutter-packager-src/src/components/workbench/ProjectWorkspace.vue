@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, shallowRef, useTemplateRef, watch } from "vue";
+import AdbRemoteDrawer from "./AdbRemoteDrawer.vue";
 import LaunchConfigDrawer from "./LaunchConfigDrawer.vue";
 import LaunchCommandPreview from "./LaunchCommandPreview.vue";
 import {
@@ -9,7 +10,9 @@ import {
   resolveSessionEnvironment,
 } from "../../lib/sessionEnvironment";
 import FlutterSdkPicker from "./FlutterSdkPicker.vue";
+import { isNetworkEndpoint } from "../../lib/adb";
 import type {
+  AdbStatusResponse,
   FlutterSdkInfo,
   FlutterDevice,
   FlutterProject,
@@ -46,6 +49,12 @@ const props = defineProps<{
   stopOnEntry: boolean;
   runViaFlutter: boolean;
   customTool: string;
+  adbStatus: AdbStatusResponse | null;
+  adbBusy: boolean;
+  adbBusyAction: string;
+  adbError: string;
+  adbMessage: string;
+  adbOutput: string;
 }>();
 
 const emit = defineEmits<{
@@ -56,6 +65,12 @@ const emit = defineEmits<{
   applyLaunch: [id: string];
   revealLaunch: [];
   copyText: [text: string, label: string];
+  refreshAdb: [];
+  pairAdb: [request: { host: string; pairingPort: number; pairingCode: string }];
+  connectAdb: [address: string];
+  disconnectAdb: [address: string];
+  restartAdb: [];
+  enableAdbTcpip: [serial: string, port: number];
 }>();
 
 const modes: Array<{ id: RunMode; label: string; help: string }> = [
@@ -123,11 +138,28 @@ const appliedLaunchConfigName = computed(
 );
 const launchDrawerOpen = shallowRef(false);
 const launchTrigger = useTemplateRef<HTMLButtonElement>("launchTrigger");
+const adbDrawerOpen = shallowRef(false);
+const adbTrigger = useTemplateRef<HTMLButtonElement>("adbTrigger");
+const adbInitialAddress = computed(() =>
+  isNetworkEndpoint(props.selectedDeviceId) ? props.selectedDeviceId : "",
+);
+const adbWirelessCount = computed(
+  () =>
+    props.adbStatus?.devices.filter(
+      (device) => device.network && device.state === "device",
+    ).length ?? 0,
+);
 
 watch(launchDrawerOpen, async (open) => {
   if (open) return;
   await nextTick();
   launchTrigger.value?.focus();
+});
+
+watch(adbDrawerOpen, async (open) => {
+  if (open) return;
+  await nextTick();
+  adbTrigger.value?.focus();
 });
 
 function stateLabel(): string {
@@ -138,6 +170,17 @@ function stateLabel(): string {
 
 function openLaunchDrawer() {
   launchDrawerOpen.value = true;
+}
+
+function openAdbDrawer() {
+  if (props.project.kind === "workspace") return;
+  adbDrawerOpen.value = true;
+}
+
+function useAdbDevice(serial: string) {
+  emit("selectDevice", serial);
+  emit("refreshDevices");
+  adbDrawerOpen.value = false;
 }
 
 function applyLaunchConfig(id: string) {
@@ -173,6 +216,19 @@ function deviceLabel(device: FlutterDevice): string {
           >
             launch.json
             <span>{{ launchConfigCount || "导入" }}</span>
+          </button>
+          <button
+            ref="adbTrigger"
+            type="button"
+            class="adb-trigger"
+            :class="{ active: adbWirelessCount > 0 }"
+            :disabled="project.kind === 'workspace'"
+            title="配对或连接 ADB 无线调试设备"
+            aria-haspopup="dialog"
+            @click="openAdbDrawer"
+          >
+            ADB 无线
+            <span>{{ adbWirelessCount || "连接" }}</span>
           </button>
           <button type="button" :disabled="loading" @click="emit('refreshDevices')">
             {{ loading ? "识别中" : "刷新设备" }}
@@ -354,6 +410,26 @@ function deviceLabel(device: FlutterDevice): string {
       @apply="applyLaunchConfig"
       @reveal="emit('revealLaunch')"
     />
+
+    <AdbRemoteDrawer
+      v-if="adbDrawerOpen"
+      :status="adbStatus"
+      :busy="adbBusy"
+      :busy-action="adbBusyAction"
+      :error="adbError"
+      :message="adbMessage"
+      :output="adbOutput"
+      :initial-address="adbInitialAddress"
+      :project-name="project.name"
+      @close="adbDrawerOpen = false"
+      @refresh="emit('refreshAdb')"
+      @pair="emit('pairAdb', $event)"
+      @connect="emit('connectAdb', $event)"
+      @disconnect="emit('disconnectAdb', $event)"
+      @restart="emit('restartAdb')"
+      @tcpip="(serial, port) => emit('enableAdbTcpip', serial, port)"
+      @use-device="useAdbDevice"
+    />
   </section>
 </template>
 
@@ -434,7 +510,8 @@ function deviceLabel(device: FlutterDevice): string {
   background: var(--kt-accent-soft);
 }
 
-.panel-head .launch-config-button {
+.panel-head .launch-config-button,
+.panel-head .adb-trigger {
   display: flex;
   align-items: center;
   gap: 5px;
@@ -442,7 +519,14 @@ function deviceLabel(device: FlutterDevice): string {
   font-family: var(--kt-font-mono);
 }
 
-.launch-config-button span {
+.panel-head .adb-trigger.active {
+  color: var(--kt-success);
+  background: color-mix(in srgb, var(--kt-success) 8%, var(--kt-surface-2));
+  border-color: color-mix(in srgb, var(--kt-success) 34%, var(--kt-border));
+}
+
+.launch-config-button span,
+.adb-trigger span {
   min-width: 17px;
   padding: 1px 4px;
   color: var(--kt-accent);

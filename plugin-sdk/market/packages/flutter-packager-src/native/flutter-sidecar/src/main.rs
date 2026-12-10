@@ -3,6 +3,7 @@
 //! 能力包括：扫描 Flutter 工程、异步运行自定义命令、Git 快捷操作、Windows
 //! release 产物检测，以及复用项目 NSIS 脚本或生成通用 NSIS 安装包。
 
+mod adb;
 mod android_compat;
 mod dap;
 mod launch;
@@ -101,6 +102,12 @@ fn dispatch(method: &str, params: Value) -> Result<Value, String> {
         "git_status" => git_status(params),
         "git_action" => git_action(params),
         "list_devices" => list_devices(params),
+        "adb_status" => adb::status(params),
+        "adb_pair" => adb::pair(params),
+        "adb_connect" => adb::connect(params),
+        "adb_disconnect" => adb::disconnect(params),
+        "adb_restart" => adb::restart(params),
+        "adb_tcpip" => adb::tcpip(params),
         "package_start" => package::start(params),
         "package_poll" => package::poll(params),
         "package_cancel" => package::cancel(params),
