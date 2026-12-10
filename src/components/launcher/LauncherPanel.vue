@@ -355,7 +355,15 @@ defineExpose({ reset });
 <template>
   <div class="launcher-panel" @keydown="onKeydown" @paste="onPaste">
     <div class="launcher-search" :class="{ 'has-quick-input': quickInput }">
-      <span class="search-logo" aria-hidden="true">&#xe8fd;</span>
+      <span class="search-logo" aria-hidden="true">
+        <svg class="launcher-icon launcher-icon-search" viewBox="0 0 24 24" fill="currentColor">
+          <path
+            fill-rule="evenodd"
+            d="M10.5 3a7.5 7.5 0 1 0 4.66 13.36l4.49 4.49a1.1 1.1 0 0 0 1.56-1.56l-4.49-4.49A7.5 7.5 0 0 0 10.5 3Zm0 2.1a5.4 5.4 0 1 1 0 10.8 5.4 5.4 0 0 1 0-10.8Z"
+            clip-rule="evenodd"
+          />
+        </svg>
+      </span>
       <div
         v-if="quickInput && !inlineText"
         class="quick-input-chip"
@@ -400,7 +408,13 @@ defineExpose({ reset });
         aria-label="打开 Kitova 主页面"
         @click="emit('openMain')"
       >
-        <span aria-hidden="true">&#xe80f;</span>
+        <svg class="launcher-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path
+            fill-rule="evenodd"
+            d="M12 3 3 10.5V21h6v-6h6v6h6V10.5L12 3Zm-2 12h4v6h-4v-6Z"
+            clip-rule="evenodd"
+          />
+        </svg>
       </button>
       <button
         class="refresh-button"
@@ -411,7 +425,11 @@ defineExpose({ reset });
         aria-label="重新扫描开始菜单"
         @click="emit('refresh')"
       >
-        <span aria-hidden="true">&#xe72c;</span>
+        <svg class="launcher-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path
+            d="M17.65 6.35A7.95 7.95 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35Z"
+          />
+        </svg>
       </button>
       <span class="kbd">Esc</span>
     </div>
@@ -596,7 +614,8 @@ defineExpose({ reset });
   color: var(--kt-text);
   background: var(--kt-surface);
   border: 1px solid var(--kt-border);
-  border-radius: var(--kt-radius-lg);
+  /* 与 Windows 11 DWM 的窗口圆角对齐；12px 会大于原生窗口轮廓。 */
+  border-radius: var(--kt-radius-md);
 }
 
 .launcher-search {
@@ -610,9 +629,22 @@ defineExpose({ reset });
 
 .search-logo {
   flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
   color: var(--kt-accent);
-  font-family: var(--kt-font-icon);
-  font-size: var(--kt-icon-lg);
+}
+
+.launcher-icon {
+  width: 18px;
+  height: 18px;
+  display: block;
+}
+
+.launcher-icon-search {
+  width: 20px;
+  height: 20px;
 }
 
 .search-input {
@@ -642,13 +674,14 @@ defineExpose({ reset });
   height: 28px;
   display: grid;
   place-items: center;
-  color: var(--kt-text-muted);
+  color: var(--kt-text-dim);
   background: transparent;
   border: 0;
   border-radius: var(--kt-radius-sm);
   cursor: pointer;
-  font-family: var(--kt-font-icon);
-  font-size: var(--kt-icon-sm);
+  transition:
+    color var(--kt-dur-fast) var(--kt-ease),
+    background var(--kt-dur-fast) var(--kt-ease);
 }
 
 .refresh-button:hover,
@@ -668,8 +701,9 @@ defineExpose({ reset });
   opacity: 0.55;
 }
 
-.refresh-button.spinning span {
+.refresh-button.spinning .launcher-icon {
   animation: spin 0.9s linear infinite;
+  transform-origin: center;
 }
 
 .inline-input-clear {
@@ -946,7 +980,7 @@ defineExpose({ reset });
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .refresh-button.spinning span,
+  .refresh-button.spinning .launcher-icon,
   .skeleton-icon,
   .skeleton-name {
     animation: none;

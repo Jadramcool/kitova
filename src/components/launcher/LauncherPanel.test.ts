@@ -114,6 +114,14 @@ describe("LauncherPanel 实时插件结果", () => {
     expect(queries[queries.length - 1]).toBe(" 微信 ");
   });
 
+  it("顶部操作使用扁平内联 SVG 图标", () => {
+    const root = mountPanel();
+    const icons = root.querySelectorAll(".launcher-search .launcher-icon");
+
+    expect(icons).toHaveLength(3);
+    expect([...icons].every((icon) => icon.tagName.toLowerCase() === "svg")).toBe(true);
+  });
+
   it("渲染 provider 来源、副标题并支持点击激活", async () => {
     const activated: LauncherResult[] = [];
     const root = mountPanel(undefined, {
