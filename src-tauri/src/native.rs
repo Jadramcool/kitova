@@ -18,6 +18,11 @@ use crate::core::permission::Permission;
 use crate::core::plugin::NativeConfig;
 use crate::process::sidecar::{Sidecar, DIALOG_TIMEOUT};
 
+/// ADB 配对、连接和 mDNS 收敛都属于可感知的网络操作。移动设备与
+/// 无线调试握手经常超过普通 RPC 的 5 秒预算，但也不应等待文件对话框
+/// 级别的 180 秒。
+const ADB_OPERATION_TIMEOUT: Duration = Duration::from_secs(45);
+
 #[derive(Default)]
 pub struct NativeManager {
     procs: Mutex<HashMap<String, Arc<Sidecar>>>,
@@ -164,9 +169,13 @@ pub async fn native_call(
 
 /// 原生调用的超时策略。
 ///
-/// 文件对话框、哈希与递归扫描都属于用户可感知的长任务；统一给 180 秒，
-/// 避免 5 秒超时后 sidecar 仍继续工作却没有接收者。
+/// ADB 无线操作需要覆盖设备握手和 mDNS 收敛；其余配置为长任务的方法
+/// 使用 180 秒窗口，普通 RPC 保持 5 秒。
 fn native_call_timeout(method: &str) -> Duration {
+    if method.starts_with("adb_") {
+        return ADB_OPERATION_TIMEOUT;
+    }
+
     const LONG_RUNNING: &[&str] = &[
         "pick_images",
         "save_image",
@@ -204,6 +213,24 @@ fn native_call_timeout(method: &str) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adb_operations_get_a_network_timeout() {
+        for method in [
+            "adb_status",
+            "adb_pair",
+            "adb_connect",
+            "adb_disconnect",
+            "adb_restart",
+            "adb_tcpip",
+        ] {
+            assert_eq!(
+                native_call_timeout(method),
+                ADB_OPERATION_TIMEOUT,
+                "{method}"
+            );
+        }
+    }
 
     #[test]
     fn long_running_native_methods_get_the_long_timeout() {
