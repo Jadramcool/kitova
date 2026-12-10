@@ -1,7 +1,7 @@
 # Flutter 调试工作台
 
 独立插件：`plugin-sdk/market/packages/flutter-packager-src/`
-当前版本：`2.1.0`
+当前版本：`2.2.0`
 
 ## 定位
 
@@ -26,6 +26,8 @@
 
 - 导入单个 Flutter 应用，或包含多个应用和共享库的 monorepo
 - 自动发现 Windows、Chrome、Edge、Android、iOS 等 Flutter 设备
+- 内置 ADB 无线调试：设备发现、Android 11+ 配对、mDNS 连接端口自动发现、连接/断开与 USB TCP/IP 兼容模式
+- ADB 连接成功后自动刷新 Flutter 设备并选中对应真机
 - 支持 Debug、Profile、Release、Launch 和 Attach
 - 支持 FVM、项目 `android/local.properties`、`FLUTTER_ROOT` 与 PATH SDK 解析
 - 复用打包环境配置，自动注入入口文件、Flavor、API Base URL 和 Dart Define
@@ -70,7 +72,8 @@
 
 ## 权限与安全
 
-- `native`：扫描文件，启动 Flutter SDK、DAP、任务、Git 和 NSIS
+- `native`：扫描文件，启动 Flutter SDK、DAP、任务、Git、NSIS 和受限 ADB 调试操作
+- `native` 的 ADB 仅开放状态、配对、连接、断开、服务重启和 USB TCP/IP，不提供任意 adb 命令执行
 - `storage`：保存项目、SDK、会话、断点、环境配置和命令预设
 - `clipboard:write`：复制日志、命令和路径
 - 启动命令预览可能包含本地环境变量值，分享前应主动脱敏

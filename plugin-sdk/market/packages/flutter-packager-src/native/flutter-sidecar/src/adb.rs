@@ -1,0 +1,661 @@
+use serde::Serialize;
+use serde_json::Value;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::thread;
+use std::time::Duration;
+
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+#[derive(Clone, Debug)]
+struct AdbTool {
+    path: PathBuf,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AdbDevice {
+    serial: String,
+    state: String,
+    model: Option<String>,
+    product: Option<String>,
+    device: Option<String>,
+    transport_id: Option<String>,
+    network: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AdbMdnsService {
+    name: String,
+    service_type: String,
+    kind: String,
+    address: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AdbStatus {
+    available: bool,
+    adb_path: Option<String>,
+    version: Option<String>,
+    devices: Vec<AdbDevice>,
+    mdns_services: Vec<AdbMdnsService>,
+    error: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AdbActionResponse {
+    message: String,
+    output: String,
+    status: AdbStatus,
+}
+
+pub fn status(params: Value) -> Result<Value, String> {
+    let project = project_path(&params)?;
+    let status = status_for_project(&project);
+    serde_json::to_value(status).map_err(|error| format!("序列化 ADB 状态失败：{error}"))
+}
+
+pub fn pair(params: Value) -> Result<Value, String> {
+    let project = project_path(&params)?;
+    let host = required_value(&params, "host")?;
+    let port = required_port(&params, "pairingPort")?;
+    let code = required_value(&params, "pairingCode")?;
+    validate_pairing_code(&code)?;
+    let endpoint = compose_endpoint(&host, port);
+    validate_endpoint(&endpoint)?;
+
+    let adb = resolve_adb(&project).ok_or_else(adb_not_found_message)?;
+    let result = run_pair(&adb, &endpoint, &code)?;
+    let output = action_output("ADB 配对", &result)?;
+    thread::sleep(Duration::from_millis(350));
+    let status = query_status(&adb);
+    to_action_value("配对成功，正在确认无线调试连接端口", output, status)
+}
+
+pub fn connect(params: Value) -> Result<Value, String> {
+    let project = project_path(&params)?;
+    let address = validated_address(&params)?;
+    let adb = resolve_adb(&project).ok_or_else(adb_not_found_message)?;
+    let result = run_adb(&adb, &["connect", &address])?;
+    let output = action_output("ADB 连接", &result)?;
+    thread::sleep(Duration::from_millis(180));
+    let status = query_status(&adb);
+    to_action_value(&format!("已连接 {address}"), output, status)
+}
+
+pub fn disconnect(params: Value) -> Result<Value, String> {
+    let project = project_path(&params)?;
+    let address = validated_address(&params)?;
+    let adb = resolve_adb(&project).ok_or_else(adb_not_found_message)?;
+    let result = run_adb(&adb, &["disconnect", &address])?;
+    let output = action_output("ADB 断开连接", &result)?;
+    thread::sleep(Duration::from_millis(120));
+    let status = query_status(&adb);
+    to_action_value(&format!("已断开 {address}"), output, status)
+}
+
+pub fn restart(params: Value) -> Result<Value, String> {
+    let project = project_path(&params)?;
+    let adb = resolve_adb(&project).ok_or_else(adb_not_found_message)?;
+    let kill = run_adb(&adb, &["kill-server"])?;
+    let start = run_adb(&adb, &["start-server"])?;
+    let start_output = action_output("启动 ADB 服务", &start)?;
+    let output = [output_text(&kill), start_output]
+        .into_iter()
+        .filter(|value| !value.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let status = query_status(&adb);
+    if let Some(error) = status.error.clone() {
+        return Err(format!("ADB 服务重启后仍有错误：{error}"));
+    }
+    to_action_value("ADB 服务已重启", output, status)
+}
+
+pub fn tcpip(params: Value) -> Result<Value, String> {
+    let project = project_path(&params)?;
+    let serial = required_value(&params, "serial")?;
+    validate_device_serial(&serial)?;
+    let port = required_port(&params, "port")?;
+    let adb = resolve_adb(&project).ok_or_else(adb_not_found_message)?;
+    let port = port.to_string();
+    let result = run_adb(&adb, &["-s", &serial, "tcpip", &port])?;
+    let output = action_output("启用 ADB TCP/IP", &result)?;
+    let status = query_status(&adb);
+    to_action_value(
+        &format!("已让 USB 设备 {serial} 监听 TCP {port}，请按手机 IP 连接"),
+        output,
+        status,
+    )
+}
+
+fn status_for_project(project: &Path) -> AdbStatus {
+    let Some(adb) = resolve_adb(project) else {
+        return AdbStatus {
+            available: false,
+            adb_path: None,
+            version: None,
+            devices: Vec::new(),
+            mdns_services: Vec::new(),
+            error: Some(adb_not_found_message()),
+        };
+    };
+    query_status(&adb)
+}
+
+fn project_path(params: &Value) -> Result<PathBuf, String> {
+    let path = PathBuf::from(required_value(params, "projectPath")?);
+    if !path.is_dir() {
+        return Err(format!("工程目录不存在：{}", path.display()));
+    }
+    Ok(path)
+}
+
+fn required_value(params: &Value, key: &str) -> Result<String, String> {
+    params
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| format!("缺少 {key}"))
+}
+
+fn required_port(params: &Value, key: &str) -> Result<u16, String> {
+    let port = params
+        .get(key)
+        .and_then(|value| {
+            value
+                .as_u64()
+                .and_then(|value| u16::try_from(value).ok())
+                .or_else(|| value.as_str()?.trim().parse::<u16>().ok())
+        })
+        .ok_or_else(|| format!("{key} 不是有效端口"))?;
+    if port == 0 {
+        return Err(format!("{key} 必须在 1-65535 之间"));
+    }
+    Ok(port)
+}
+
+fn validated_address(params: &Value) -> Result<String, String> {
+    let address = required_value(params, "address")?;
+    validate_endpoint(&address)?;
+    Ok(address)
+}
+
+fn adb_not_found_message() -> String {
+    "未找到 adb。请安装 Android SDK Platform-Tools，并设置 ANDROID_HOME / ANDROID_SDK_ROOT，或在工程 android/local.properties 中配置 sdk.dir。".into()
+}
+
+fn to_action_value(message: &str, output: String, status: AdbStatus) -> Result<Value, String> {
+    serde_json::to_value(AdbActionResponse {
+        message: message.to_string(),
+        output,
+        status,
+    })
+    .map_err(|error| format!("序列化 ADB 操作结果失败：{error}"))
+}
+
+fn query_status(adb: &AdbTool) -> AdbStatus {
+    let mut errors = Vec::new();
+    let version = match run_adb(adb, &["version"]) {
+        Ok(output) => Some(parse_version(&output_text(&output))),
+        Err(error) => {
+            errors.push(format!("读取 adb 版本失败：{error}"));
+            None
+        }
+    };
+
+    let devices = match run_adb(adb, &["devices", "-l"]) {
+        Ok(output) => {
+            if output.status.success() {
+                parse_devices(&output_text(&output))
+            } else {
+                errors.push(format!("读取 ADB 设备失败：{}", output_text(&output)));
+                Vec::new()
+            }
+        }
+        Err(error) => {
+            errors.push(format!("读取 ADB 设备失败：{error}"));
+            Vec::new()
+        }
+    };
+
+    let mdns_services = match run_adb(adb, &["mdns", "services"]) {
+        Ok(output) if output.status.success() => parse_mdns_services(&output_text(&output)),
+        Ok(_) => Vec::new(),
+        Err(_) => Vec::new(),
+    };
+
+    AdbStatus {
+        available: true,
+        adb_path: Some(display_path(&adb.path)),
+        version,
+        devices,
+        mdns_services,
+        error: (!errors.is_empty()).then(|| errors.join("\n")),
+    }
+}
+
+fn resolve_adb(project: &Path) -> Option<AdbTool> {
+    if let Some(value) = std::env::var_os("ADB") {
+        let path = PathBuf::from(value);
+        if path.is_file() {
+            return validate_adb_file(path).map(|path| AdbTool { path });
+        }
+    }
+
+    let mut roots = Vec::<PathBuf>::new();
+    if let Some(sdk) = local_properties_sdk(project) {
+        roots.push(sdk);
+    }
+    for key in ["ANDROID_SDK_ROOT", "ANDROID_HOME"] {
+        if let Some(value) = std::env::var_os(key) {
+            roots.push(PathBuf::from(value));
+        }
+    }
+    if let Some(path) = default_android_sdk() {
+        roots.push(path);
+    }
+
+    for root in roots {
+        if let Some(path) = adb_under_candidate(&root) {
+            return Some(AdbTool { path });
+        }
+    }
+
+    find_on_path().map(|path| AdbTool { path })
+}
+
+fn display_path(path: &Path) -> String {
+    let value = path.to_string_lossy().into_owned();
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(value) = value.strip_prefix(r"\\?\UNC\") {
+            return format!(r"\\{value}");
+        }
+        if let Some(value) = value.strip_prefix(r"\\?\") {
+            return value.to_string();
+        }
+    }
+    value
+}
+
+fn validate_adb_file(path: PathBuf) -> Option<PathBuf> {
+    let canonical = path.canonicalize().ok()?;
+    canonical.is_file().then_some(canonical)
+}
+
+fn adb_under_candidate(candidate: &Path) -> Option<PathBuf> {
+    let file_name = if cfg!(windows) { "adb.exe" } else { "adb" };
+    let direct_file = candidate.join(file_name);
+    if direct_file.is_file() {
+        return validate_adb_file(direct_file);
+    }
+    let platform_tools = candidate.join("platform-tools").join(file_name);
+    if platform_tools.is_file() {
+        return validate_adb_file(platform_tools);
+    }
+    None
+}
+
+fn find_on_path() -> Option<PathBuf> {
+    let executable = if cfg!(windows) { "adb.exe" } else { "adb" };
+    std::env::var_os("PATH").and_then(|path| {
+        std::env::split_paths(&path)
+            .map(|root| root.join(executable))
+            .find_map(validate_adb_file)
+    })
+}
+
+fn default_android_sdk() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        return std::env::var_os("LOCALAPPDATA")
+            .map(|root| PathBuf::from(root).join("Android/Sdk"));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        return std::env::var_os("HOME")
+            .map(|root| PathBuf::from(root).join("Library/Android/sdk"));
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        return std::env::var_os("HOME").map(|root| PathBuf::from(root).join("Android/Sdk"));
+    }
+    #[allow(unreachable_code)]
+    None
+}
+
+fn local_properties_sdk(project: &Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(project.join("android/local.properties")).ok()?;
+    let value = text.lines().find_map(|line| {
+        let line = line.trim();
+        line.strip_prefix("sdk.dir=")
+            .or_else(|| line.strip_prefix("sdk.dir ="))
+    })?;
+    let value = unescape_property_value(value);
+    (!value.trim().is_empty()).then(|| PathBuf::from(value.trim()))
+}
+
+fn unescape_property_value(value: &str) -> String {
+    value
+        .trim()
+        .trim_matches(['"', '\''])
+        .replace("\\\\", "\\")
+        .replace("\\:", ":")
+        .replace("\\ ", " ")
+}
+
+fn run_adb(adb: &AdbTool, args: &[&str]) -> Result<Output, String> {
+    let mut command = Command::new(&adb.path);
+    command.args(args);
+    configure_hidden(&mut command);
+    command
+        .output()
+        .map_err(|error| format!("执行 adb {} 失败：{error}", args.join(" ")))
+}
+
+fn run_pair(adb: &AdbTool, endpoint: &str, code: &str) -> Result<Output, String> {
+    let mut command = Command::new(&adb.path);
+    command
+        .args(["pair", endpoint])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    configure_hidden(&mut command);
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("启动 adb pair 失败：{error}"))?;
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| "无法向 adb pair 写入配对码".to_string())?;
+    writeln!(stdin, "{code}").map_err(|error| format!("写入配对码失败：{error}"))?;
+    drop(stdin);
+    child
+        .wait_with_output()
+        .map_err(|error| format!("等待 adb pair 结束失败：{error}"))
+}
+
+fn configure_hidden(command: &mut Command) {
+    #[cfg(target_os = "windows")]
+    command.creation_flags(CREATE_NO_WINDOW);
+}
+
+fn action_output(operation: &str, output: &Output) -> Result<String, String> {
+    let text = output_text(output);
+    let lower = text.to_lowercase();
+    let failed = !output.status.success()
+        || lower.contains("failed to ")
+        || lower.contains("cannot connect")
+        || lower.contains("unable to ")
+        || lower.contains("error:");
+    if failed {
+        let detail = if text.is_empty() {
+            format!("exit code {}", output.status.code().unwrap_or(-1))
+        } else {
+            text
+        };
+        return Err(format!("{operation}失败：{detail}"));
+    }
+    Ok(text)
+}
+
+fn output_text(output: &Output) -> String {
+    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    match (stdout.is_empty(), stderr.is_empty()) {
+        (false, false) => format!("{stdout}\n{stderr}"),
+        (false, true) => stdout,
+        (true, false) => stderr,
+        (true, true) => String::new(),
+    }
+}
+
+fn parse_version(output: &str) -> String {
+    output
+        .lines()
+        .map(str::trim)
+        .find(|line| line.starts_with("Version "))
+        .map(|line| line.trim_start_matches("Version ").to_string())
+        .or_else(|| {
+            output
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+                .map(str::to_string)
+        })
+        .unwrap_or_default()
+}
+
+fn parse_devices(output: &str) -> Vec<AdbDevice> {
+    output
+        .lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            if line.is_empty()
+                || line.starts_with("List of devices")
+                || line.starts_with('*')
+                || line.starts_with("adb ")
+            {
+                return None;
+            }
+            let parts: Vec<&str> = line.split_whitespace().collect();
+            if parts.len() < 2 {
+                return None;
+            }
+            let serial = parts[0].to_string();
+            let state_end = if parts.get(1) == Some(&"no") && parts.get(2) == Some(&"permissions") {
+                3
+            } else {
+                2
+            };
+            if parts.len() < state_end {
+                return None;
+            }
+            let state = parts[1..state_end].join(" ");
+            let mut model = None;
+            let mut product = None;
+            let mut device = None;
+            let mut transport_id = None;
+            for part in &parts[state_end..] {
+                let Some((key, value)) = part.split_once(':') else {
+                    continue;
+                };
+                match key {
+                    "model" => model = Some(value.to_string()),
+                    "product" => product = Some(value.to_string()),
+                    "device" => device = Some(value.to_string()),
+                    "transport_id" => transport_id = Some(value.to_string()),
+                    _ => {}
+                }
+            }
+            Some(AdbDevice {
+                network: is_network_serial(&serial),
+                serial,
+                state,
+                model,
+                product,
+                device,
+                transport_id,
+            })
+        })
+        .collect()
+}
+
+fn parse_mdns_services(output: &str) -> Vec<AdbMdnsService> {
+    output
+        .lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with("List of discovered") {
+                return None;
+            }
+            let parts: Vec<&str> = line.split_whitespace().collect();
+            if parts.len() < 3 {
+                return None;
+            }
+            let address = parts.last()?.trim().to_string();
+            if validate_endpoint(&address).is_err() {
+                return None;
+            }
+            let service_type = parts[1].trim_end_matches('.').to_string();
+            let kind = if service_type.contains("_adb-tls-connect._tcp") {
+                "connect"
+            } else if service_type.contains("_adb-tls-pairing._tcp") {
+                "pairing"
+            } else {
+                "other"
+            };
+            Some(AdbMdnsService {
+                name: parts[0].to_string(),
+                service_type,
+                kind: kind.to_string(),
+                address,
+            })
+        })
+        .collect()
+}
+
+fn compose_endpoint(host: &str, port: u16) -> String {
+    let host = host.trim();
+    if host.contains(':') && !host.starts_with('[') && host.matches(':').count() > 1 {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    }
+}
+
+fn validate_endpoint(endpoint: &str) -> Result<(), String> {
+    let endpoint = endpoint.trim();
+    if endpoint.is_empty() || endpoint.starts_with('-') || endpoint.chars().any(char::is_whitespace)
+    {
+        return Err("ADB 地址无效。".into());
+    }
+    let (host, port) = endpoint
+        .rsplit_once(':')
+        .ok_or_else(|| "ADB 地址必须包含 IP 和端口，例如 192.168.1.32:40283。".to_string())?;
+    if host.trim_matches(['[', ']']).is_empty() {
+        return Err("ADB 地址缺少 IP 或主机名。".into());
+    }
+    if host
+        .chars()
+        .any(|ch| !(ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | ':' | '[' | ']')))
+    {
+        return Err("ADB 地址只支持 IP、主机名和端口。".into());
+    }
+    let port = port
+        .parse::<u16>()
+        .map_err(|_| "ADB 地址中的端口无效。".to_string())?;
+    if port == 0 {
+        return Err("ADB 地址中的端口必须在 1-65535 之间。".into());
+    }
+    Ok(())
+}
+
+fn validate_pairing_code(code: &str) -> Result<(), String> {
+    if code.len() == 6 && code.chars().all(|ch| ch.is_ascii_digit()) {
+        Ok(())
+    } else {
+        Err("配对码应为手机无线调试页面显示的 6 位数字。".into())
+    }
+}
+
+fn validate_device_serial(serial: &str) -> Result<(), String> {
+    if serial.is_empty()
+        || serial.starts_with('-')
+        || serial.chars().any(|ch| {
+            !(ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_' | ':' | '[' | ']'))
+        })
+    {
+        return Err("ADB 设备序列号无效。".into());
+    }
+    Ok(())
+}
+
+fn is_network_serial(serial: &str) -> bool {
+    serial.contains(':') || serial.contains("_adb-tls-")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_usb_and_network_devices() {
+        let devices = parse_devices(
+            "List of devices attached\n\
+             R58M123456 device product:beyond1 model:SM_G9730 device:beyond1 transport_id:7\n\
+             192.168.1.32:40283 device product:PJZ110 model:PJZ110 device:OP5D0DL1 transport_id:2\n\
+             192.168.1.40:5555 offline transport_id:4\n",
+        );
+        assert_eq!(devices.len(), 3);
+        assert_eq!(devices[0].serial, "R58M123456");
+        assert!(!devices[0].network);
+        assert_eq!(devices[0].model.as_deref(), Some("SM_G9730"));
+        assert_eq!(devices[1].model.as_deref(), Some("PJZ110"));
+        assert!(devices[1].network);
+        assert_eq!(devices[2].state, "offline");
+    }
+
+    #[test]
+    fn parses_mdns_connect_and_pairing_services() {
+        let services = parse_mdns_services(
+            "List of discovered mdns services\n\
+             adb-43011FDH2002J5-Xyz _adb-tls-pairing._tcp. 192.168.1.32:37741\n\
+             adb-43011FDH2002J5-Abc _adb-tls-connect._tcp. 192.168.1.32:40283\n",
+        );
+        assert_eq!(services.len(), 2);
+        assert_eq!(services[0].kind, "pairing");
+        assert_eq!(services[1].kind, "connect");
+        assert_eq!(services[1].address, "192.168.1.32:40283");
+    }
+
+    #[test]
+    fn validates_endpoints_and_pairing_codes() {
+        assert!(validate_endpoint("192.168.1.32:40283").is_ok());
+        assert!(validate_endpoint("pixel.local:39001").is_ok());
+        assert!(validate_endpoint("192.168.1.32").is_err());
+        assert!(validate_endpoint("--help").is_err());
+        assert!(validate_endpoint("192.168.1.32:0").is_err());
+        assert!(validate_endpoint("192.168.1.32:70000").is_err());
+        assert!(validate_pairing_code("189541").is_ok());
+        assert!(validate_pairing_code("18954").is_err());
+        assert!(validate_pairing_code("18954x").is_err());
+    }
+
+    #[test]
+    fn unescapes_gradle_sdk_path() {
+        assert_eq!(
+            unescape_property_value(r"C\:\\Users\\jdm\\AppData\\Local\\Android\\Sdk"),
+            r"C:\Users\jdm\AppData\Local\Android\Sdk"
+        );
+    }
+
+    #[test]
+    fn removes_windows_verbatim_prefix_from_display_path() {
+        #[cfg(target_os = "windows")]
+        assert_eq!(
+            display_path(Path::new(r"\\?\C:\Android\platform-tools\adb.exe")),
+            r"C:\Android\platform-tools\adb.exe"
+        );
+    }
+
+    #[test]
+    fn reads_adb_version_from_modern_output() {
+        assert_eq!(
+            parse_version(
+                "Android Debug Bridge version 1.0.41\nVersion 36.0.0-13206524\nInstalled as C:\\Android\\adb.exe"
+            ),
+            "36.0.0-13206524"
+        );
+    }
+}

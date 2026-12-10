@@ -20,6 +20,7 @@ import {
 import { pickChildForRoot, selectableOptions } from "../lib/navigation";
 import { buildProjectTree } from "../lib/tree";
 import { useFlutterSessions } from "./useFlutterSessions";
+import { useFlutterAdb } from "./useFlutterAdb";
 import { useFlutterSdks } from "./useFlutterSdks";
 import { useFlutterTasks } from "./useFlutterTasks";
 import { useFlutterDebugger } from "./useFlutterDebugger";
@@ -103,6 +104,24 @@ export function useFlutterPackager() {
   const sessions = useFlutterSessions(store, {
     getProject: () => selectedProject.value,
     notify: showNotice,
+  });
+  const adb = useFlutterAdb({
+    getProject: () => selectedProject.value,
+    notify: showNotice,
+    onDevicesChanged: async (preferredDeviceId) => {
+      await sessions.loadDevices(true);
+      const preferred = preferredDeviceId
+        ? sessions.devices.value.find((device) => device.id === preferredDeviceId)
+        : null;
+      const networkAndroid = sessions.devices.value.find(
+        (device) =>
+          device.isSupported &&
+          device.platform.startsWith("android") &&
+          device.id.includes(":"),
+      );
+      const target = preferred ?? networkAndroid;
+      if (target) sessions.selectDevice(target.id);
+    },
   });
   watch(
     () => {
@@ -480,6 +499,7 @@ export function useFlutterPackager() {
   return {
     store,
     sessions,
+    adb,
     sdks,
     debugger: debuggerState,
     network,

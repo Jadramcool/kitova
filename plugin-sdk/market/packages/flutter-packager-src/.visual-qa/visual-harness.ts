@@ -1,12 +1,19 @@
 import { createApp, defineComponent, h, ref, type ComponentPublicInstance } from "vue";
 import "@host/styles/tokens.css";
 import "@host/styles/base.css";
+import AdbRemoteDrawer from "../src/components/workbench/AdbRemoteDrawer.vue";
 import PackagingWorkspace from "../src/components/workbench/PackagingWorkspace.vue";
 import ProjectWorkspace from "../src/components/workbench/ProjectWorkspace.vue";
 import WorkbenchSidebar from "../src/components/workbench/WorkbenchSidebar.vue";
 import WorkflowBar from "../src/components/workbench/WorkflowBar.vue";
 import { defaultInstallerConfig, defaultPackagingEnvironments } from "../src/lib/model";
-import type { FlutterDevice, FlutterProject, ImportedRootInfo, RunMode } from "../src/types";
+import type {
+  AdbStatusResponse,
+  FlutterDevice,
+  FlutterProject,
+  ImportedRootInfo,
+  RunMode,
+} from "../src/types";
 
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get("theme") === "dark" ? "dark" : "light";
@@ -61,6 +68,47 @@ const devices: FlutterDevice[] = [
     capabilities: {},
   },
 ];
+
+const adbStatus: AdbStatusResponse = {
+  available: true,
+  adbPath: "C:\\Users\\demo\\AppData\\Local\\Android\\Sdk\\platform-tools\\adb.exe",
+  version: "36.0.0-13206524",
+  devices: [
+    {
+      serial: "192.168.1.32:40283",
+      state: "device",
+      model: "PJZ110",
+      product: "PJZ110",
+      device: "OP5D0DL1",
+      transportId: "2",
+      network: true,
+    },
+    {
+      serial: "R58M123456",
+      state: "unauthorized",
+      model: "SM_G9730",
+      product: "beyond1",
+      device: "beyond1",
+      transportId: "1",
+      network: false,
+    },
+  ],
+  mdnsServices: [
+    {
+      name: "adb-43011FDH2002J5-Abc",
+      serviceType: "_adb-tls-connect._tcp",
+      kind: "connect",
+      address: "192.168.1.32:40283",
+    },
+    {
+      name: "adb-43011FDH2002J5-Xyz",
+      serviceType: "_adb-tls-pairing._tcp",
+      kind: "pairing",
+      address: "192.168.1.32:37741",
+    },
+  ],
+  error: null,
+};
 
 const environmentProfiles = defaultPackagingEnvironments();
 environmentProfiles.preview = {
@@ -117,7 +165,26 @@ function modelProps(key: string, value: { value: unknown }) {
 }
 
 const content =
-  view === "package"
+  view === "adb"
+    ? h(AdbRemoteDrawer as unknown as new () => ComponentPublicInstance, {
+        status: adbStatus,
+        busy: false,
+        busyAction: "",
+        error: "",
+        message: "配对并连接成功 · 192.168.1.32:40283",
+        output: "Successfully paired to 192.168.1.32:37741\nconnected to 192.168.1.32:40283",
+        initialAddress: "192.168.1.32:40283",
+        projectName: "app_pos",
+        onClose: () => undefined,
+        onRefresh: () => undefined,
+        onPair: () => undefined,
+        onConnect: () => undefined,
+        onDisconnect: () => undefined,
+        onRestart: () => undefined,
+        onTcpip: () => undefined,
+        onUseDevice: () => undefined,
+      })
+    : view === "package"
     ? h(PackagingWorkspace as unknown as new () => ComponentPublicInstance, {
         project,
         config: defaultInstallerConfig(project),
@@ -161,6 +228,12 @@ const content =
         stopOnEntry: false,
         runViaFlutter: true,
         customTool: "",
+        adbStatus,
+        adbBusy: false,
+        adbBusyAction: "",
+        adbError: "",
+        adbMessage: "配对并连接成功 · 192.168.1.32:40283",
+        adbOutput: "Successfully paired",
       });
 
 const App = defineComponent({
