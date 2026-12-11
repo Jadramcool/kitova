@@ -6,8 +6,13 @@ import {
   isNetworkEndpoint,
   parseAdbEndpoint,
 } from "../../lib/adb";
-import type { AdbDevice, AdbMdnsService, AdbStatusResponse } from "../../types";
-import type { AdbPairRequest } from "../../composables/useFlutterAdb";
+import type {
+  AdbDevice,
+  AdbMdnsService,
+  AdbQrPairingSession,
+  AdbStatusResponse,
+} from "../../types";
+import type { AdbPairRequest, AdbQrState } from "../../composables/useFlutterAdb";
 
 const props = defineProps<{
   status: AdbStatusResponse | null;
@@ -18,6 +23,9 @@ const props = defineProps<{
   output: string;
   initialAddress: string;
   projectName: string;
+  qrSession: AdbQrPairingSession | null;
+  qrState: AdbQrState;
+  qrService: AdbMdnsService | null;
 }>();
 
 const emit = defineEmits<{
@@ -29,6 +37,8 @@ const emit = defineEmits<{
   restart: [];
   tcpip: [serial: string, port: number];
   useDevice: [serial: string];
+  startQr: [];
+  cancelQr: [];
 }>();
 
 const dialog = useTemplateRef<HTMLDialogElement>("dialog");
@@ -75,8 +85,29 @@ const canPair = computed(() => {
   );
 });
 const canConnect = computed(() => isNetworkEndpoint(connectAddress.value));
+const qrImageUrl = computed(() =>
+  props.qrSession
+    ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(props.qrSession.qrSvg)}`
+    : "",
+);
+const qrStateLabel = computed(() => {
+  if (props.qrState === "waiting") return "等待手机扫描二维码";
+  if (props.qrState === "pairing") return "已发现手机，正在完成配对";
+  if (props.qrState === "paired") return "扫码配对成功";
+  if (props.qrState === "expired") return "二维码已过期";
+  if (props.qrState === "error") return "扫码配对失败";
+  return "用手机扫描二维码完成配对";
+});
+const qrStateTone = computed(() => {
+  if (props.qrState === "paired") return "ok";
+  if (props.qrState === "error" || props.qrState === "expired") return "error";
+  if (props.qrState === "pairing") return "pending";
+  return "idle";
+});
 const actionText = computed(() => {
   if (props.busyAction === "pair") return "正在配对并查找连接端口…";
+  if (props.busyAction === "qr_start") return "正在生成扫码配对二维码…";
+  if (props.busyAction === "qr_pair") return "手机已扫码，正在完成无线配对…";
   if (props.busyAction === "connect") return "正在建立 ADB 连接…";
   if (props.busyAction === "disconnect") return "正在断开 ADB 连接…";
   if (props.busyAction === "restart") return "正在重启 ADB 服务…";
@@ -201,6 +232,8 @@ function submitTcpip() {
 function actionLabel(action: string): string {
   if (action === "refresh") return "刷新中";
   if (action === "pair") return "配对中";
+  if (action === "qr_start") return "生成中";
+  if (action === "qr_pair") return "扫码配对中";
   if (action === "connect") return "连接中";
   if (action === "disconnect") return "断开中";
   if (action === "restart") return "重启中";
@@ -355,6 +388,75 @@ function serviceLabel(service: AdbMdnsService): string {
                   </button>
                 </div>
               </article>
+            </div>
+          </section>
+
+          <section class="panel-section qr-section">
+            <header class="section-head">
+              <div>
+                <strong>扫码配对</strong>
+                <span>Android 11+ 官方无线调试二维码</span>
+              </div>
+              <span class="recommended">推荐</span>
+              <button
+                v-if="qrSession"
+                type="button"
+                :disabled="busy"
+                @click="emit('startQr')"
+              >
+                重新生成
+              </button>
+            </header>
+
+            <div v-if="qrSession" class="qr-body">
+              <div class="qr-frame" :class="qrStateTone">
+                <img :src="qrImageUrl" alt="ADB 无线调试配对二维码" />
+                <div v-if="qrState === 'paired'" class="qr-overlay">已使用</div>
+                <div v-else-if="qrState === 'expired'" class="qr-overlay">已过期</div>
+                <div v-else-if="qrState === 'error'" class="qr-overlay">需重试</div>
+              </div>
+              <div class="qr-copy">
+                <div class="qr-status" :class="qrStateTone">
+                  <span aria-hidden="true"></span>
+                  <strong>{{ qrStateLabel }}</strong>
+                </div>
+                <p>手机：设置 → 开发者选项 → 无线调试 → 使用二维码配对设备</p>
+                <small v-if="qrState === 'waiting'">
+                  二维码约 2 分钟有效。请确保手机和电脑处于同一局域网。
+                </small>
+                <small v-else-if="qrState === 'pairing'">
+                  已发现 {{ qrService?.address || "手机配对服务" }}，正在验证一次性密钥。
+                </small>
+                <small v-else-if="qrState === 'paired'">
+                  无线调试已连接，Flutter 设备列表会自动刷新并选中该真机。
+                </small>
+                <small v-else-if="qrState === 'expired'">
+                  请重新生成二维码，再使用手机重新扫描。
+                </small>
+                <small v-else-if="qrState === 'error'">
+                  请检查配对端口、局域网连接和 ADB mDNS 状态后重试。
+                </small>
+                <button
+                  v-if="['paired', 'expired', 'error'].includes(qrState)"
+                  type="button"
+                  class="primary"
+                  :disabled="busy"
+                  @click="emit('startQr')"
+                >
+                  生成新二维码
+                </button>
+              </div>
+            </div>
+
+            <div v-else class="qr-empty">
+              <span class="qr-placeholder" aria-hidden="true">QR</span>
+              <div>
+                <strong>用手机直接扫码配对</strong>
+                <p>无需手动输入配对端口和配对码，生成后使用 Android 无线调试扫描。</p>
+              </div>
+              <button type="button" class="primary" :disabled="busy" @click="emit('startQr')">
+                {{ busyAction === "qr_start" ? "生成中" : "生成二维码" }}
+              </button>
             </div>
           </section>
 
@@ -529,7 +631,7 @@ function serviceLabel(service: AdbMdnsService): string {
 
         <footer class="adb-footer">
           <span>{{ actionText }}</span>
-          <span>首次配对与连接端口分离；连接后会自动刷新 Flutter 设备。</span>
+          <span>推荐扫码配对；配对完成后自动刷新并选中 Flutter 设备。</span>
         </footer>
       </section>
     </dialog>
@@ -923,6 +1025,142 @@ button:disabled {
   font-size: var(--kt-fs-xs);
 }
 
+.recommended {
+  padding: 1px 7px;
+  color: var(--kt-success);
+  background: color-mix(in srgb, var(--kt-success) 9%, var(--kt-surface));
+  border: 1px solid color-mix(in srgb, var(--kt-success) 34%, var(--kt-border));
+  border-radius: 999px;
+  font-size: var(--kt-fs-xs);
+  font-weight: 650;
+}
+
+.qr-body {
+  display: grid;
+  grid-template-columns: 190px minmax(0, 1fr);
+  align-items: center;
+  gap: 16px;
+  padding: 12px;
+}
+
+.qr-frame {
+  position: relative;
+  width: 190px;
+  aspect-ratio: 1;
+  box-sizing: border-box;
+  padding: 8px;
+  overflow: hidden;
+  background: #ffffff;
+  border: 1px solid var(--kt-border);
+  border-radius: var(--kt-radius-md);
+}
+
+.qr-frame.ok {
+  border-color: color-mix(in srgb, var(--kt-success) 58%, var(--kt-border));
+}
+
+.qr-frame.error {
+  border-color: color-mix(in srgb, var(--kt-danger) 58%, var(--kt-border));
+}
+
+.qr-frame img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  image-rendering: pixelated;
+}
+
+.qr-overlay {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #ffffff;
+  background: rgba(12, 15, 17, 0.72);
+  font-size: var(--kt-fs-sm);
+  font-weight: 700;
+}
+
+.qr-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 7px;
+}
+
+.qr-status {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--kt-text-dim);
+}
+
+.qr-status > span {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  background: var(--kt-text-muted);
+  border-radius: 50%;
+}
+
+.qr-status.pending > span {
+  background: var(--kt-warning);
+}
+
+.qr-status.ok > span {
+  background: var(--kt-success);
+}
+
+.qr-status.error > span {
+  background: var(--kt-danger);
+}
+
+.qr-copy p,
+.qr-empty p {
+  margin: 0;
+  color: var(--kt-text-muted);
+  font-size: var(--kt-fs-sm);
+  line-height: 1.55;
+}
+
+.qr-copy small {
+  color: var(--kt-text-muted);
+  font-size: var(--kt-fs-xs);
+  line-height: 1.5;
+}
+
+.qr-copy button {
+  margin-top: 2px;
+}
+
+.qr-empty {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+}
+
+.qr-placeholder {
+  width: 52px;
+  height: 52px;
+  display: grid;
+  place-items: center;
+  color: var(--kt-accent);
+  background: var(--kt-accent-soft);
+  border: 1px dashed var(--kt-border);
+  border-radius: var(--kt-radius-md);
+  font-family: var(--kt-font-mono);
+  font-size: var(--kt-fs-sm);
+  font-weight: 700;
+}
+
+.qr-empty strong {
+  color: var(--kt-text-dim);
+  font-size: var(--kt-fs-sm);
+}
+
 .forms-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1155,7 +1393,143 @@ summary:focus-visible {
 }
 
 @media (max-width: 900px) {
-  .forms-grid {
+  .recommended {
+  padding: 1px 7px;
+  color: var(--kt-success);
+  background: color-mix(in srgb, var(--kt-success) 9%, var(--kt-surface));
+  border: 1px solid color-mix(in srgb, var(--kt-success) 34%, var(--kt-border));
+  border-radius: 999px;
+  font-size: var(--kt-fs-xs);
+  font-weight: 650;
+}
+
+.qr-body {
+  display: grid;
+  grid-template-columns: 190px minmax(0, 1fr);
+  align-items: center;
+  gap: 16px;
+  padding: 12px;
+}
+
+.qr-frame {
+  position: relative;
+  width: 190px;
+  aspect-ratio: 1;
+  box-sizing: border-box;
+  padding: 8px;
+  overflow: hidden;
+  background: #ffffff;
+  border: 1px solid var(--kt-border);
+  border-radius: var(--kt-radius-md);
+}
+
+.qr-frame.ok {
+  border-color: color-mix(in srgb, var(--kt-success) 58%, var(--kt-border));
+}
+
+.qr-frame.error {
+  border-color: color-mix(in srgb, var(--kt-danger) 58%, var(--kt-border));
+}
+
+.qr-frame img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  image-rendering: pixelated;
+}
+
+.qr-overlay {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #ffffff;
+  background: rgba(12, 15, 17, 0.72);
+  font-size: var(--kt-fs-sm);
+  font-weight: 700;
+}
+
+.qr-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 7px;
+}
+
+.qr-status {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--kt-text-dim);
+}
+
+.qr-status > span {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  background: var(--kt-text-muted);
+  border-radius: 50%;
+}
+
+.qr-status.pending > span {
+  background: var(--kt-warning);
+}
+
+.qr-status.ok > span {
+  background: var(--kt-success);
+}
+
+.qr-status.error > span {
+  background: var(--kt-danger);
+}
+
+.qr-copy p,
+.qr-empty p {
+  margin: 0;
+  color: var(--kt-text-muted);
+  font-size: var(--kt-fs-sm);
+  line-height: 1.55;
+}
+
+.qr-copy small {
+  color: var(--kt-text-muted);
+  font-size: var(--kt-fs-xs);
+  line-height: 1.5;
+}
+
+.qr-copy button {
+  margin-top: 2px;
+}
+
+.qr-empty {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+}
+
+.qr-placeholder {
+  width: 52px;
+  height: 52px;
+  display: grid;
+  place-items: center;
+  color: var(--kt-accent);
+  background: var(--kt-accent-soft);
+  border: 1px dashed var(--kt-border);
+  border-radius: var(--kt-radius-md);
+  font-family: var(--kt-font-mono);
+  font-size: var(--kt-fs-sm);
+  font-weight: 700;
+}
+
+.qr-empty strong {
+  color: var(--kt-text-dim);
+  font-size: var(--kt-fs-sm);
+}
+
+.forms-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 

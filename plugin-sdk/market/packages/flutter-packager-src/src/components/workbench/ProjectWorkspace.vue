@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, shallowRef, useTemplateRef, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, shallowRef, useTemplateRef, watch } from "vue";
 import AdbRemoteDrawer from "./AdbRemoteDrawer.vue";
 import LaunchConfigDrawer from "./LaunchConfigDrawer.vue";
 import LaunchCommandPreview from "./LaunchCommandPreview.vue";
@@ -11,7 +11,10 @@ import {
 } from "../../lib/sessionEnvironment";
 import FlutterSdkPicker from "./FlutterSdkPicker.vue";
 import { isNetworkEndpoint } from "../../lib/adb";
+import type { AdbQrState } from "../../composables/useFlutterAdb";
 import type {
+  AdbMdnsService,
+  AdbQrPairingSession,
   AdbStatusResponse,
   FlutterSdkInfo,
   FlutterDevice,
@@ -55,6 +58,9 @@ const props = defineProps<{
   adbError: string;
   adbMessage: string;
   adbOutput: string;
+  adbQrSession: AdbQrPairingSession | null;
+  adbQrState: AdbQrState;
+  adbQrService: AdbMdnsService | null;
 }>();
 
 const emit = defineEmits<{
@@ -71,6 +77,8 @@ const emit = defineEmits<{
   disconnectAdb: [address: string];
   restartAdb: [];
   enableAdbTcpip: [serial: string, port: number];
+  startAdbQr: [];
+  cancelAdbQr: [];
 }>();
 
 const modes: Array<{ id: RunMode; label: string; help: string }> = [
@@ -177,16 +185,25 @@ function openAdbDrawer() {
   adbDrawerOpen.value = true;
 }
 
+function closeAdbDrawer() {
+  emit("cancelAdbQr");
+  adbDrawerOpen.value = false;
+}
+
 function useAdbDevice(serial: string) {
   emit("selectDevice", serial);
   emit("refreshDevices");
-  adbDrawerOpen.value = false;
+  closeAdbDrawer();
 }
 
 function applyLaunchConfig(id: string) {
   emit("applyLaunch", id);
   launchDrawerOpen.value = false;
 }
+
+onBeforeUnmount(() => {
+  if (adbDrawerOpen.value) emit("cancelAdbQr");
+});
 
 function deviceLabel(device: FlutterDevice): string {
   const support = device.isSupported ? "" : "（不支持）";
@@ -421,7 +438,12 @@ function deviceLabel(device: FlutterDevice): string {
       :output="adbOutput"
       :initial-address="adbInitialAddress"
       :project-name="project.name"
-      @close="adbDrawerOpen = false"
+      :qr-session="adbQrSession"
+      :qr-state="adbQrState"
+      :qr-service="adbQrService"
+      @close="closeAdbDrawer"
+      @start-qr="emit('startAdbQr')"
+      @cancel-qr="emit('cancelAdbQr')"
       @refresh="emit('refreshAdb')"
       @pair="emit('pairAdb', $event)"
       @connect="emit('connectAdb', $event)"

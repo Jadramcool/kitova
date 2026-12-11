@@ -2,8 +2,8 @@
   "$schema": "../../../schema/plugin.schema.json",
   "id": "flutter-packager",
   "name": "Flutter 调试工作台",
-  "version": "2.2.0",
-  "description": "聚焦 Flutter 调试、ADB 无线连接、Android / iOS / Windows 打包和 Git 的桌面工作台",
+  "version": "2.3.0",
+  "description": "聚焦 Flutter 调试、ADB 扫码 / 配对码无线连接、Android / iOS / Windows 打包和 Git 的桌面工作台",
   "entry": "index.html",
   "permissions": [
     "native",
@@ -29,7 +29,7 @@
       "kind": "module",
       "name": "Flutter 调试工作台",
       "icon": "",
-      "description": "Flutter 调试、ADB 无线连接、打包与 Git 三条主工作流，测试和自定义命令按需使用",
+      "description": "Flutter 调试、ADB 扫码 / 配对码无线连接、打包与 Git 三条主工作流，测试和自定义命令按需使用",
       "entry": "index.html",
       "permissions": [
         "native",
