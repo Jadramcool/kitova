@@ -63,6 +63,15 @@
       "author": "Kitova",
       "download": "packages/flutter-packager-2.3.1.zip",
       "sha256": "07655083961aee25cf5d0bec3c433a2910195e46ad9d78b7ccfc32f8cc1da1e6"
+    },
+    {
+      "id": "sys-ai-monitor",
+      "name": "系统与 AI 监控",
+      "version": "1.0.0",
+      "description": "实时监控 CPU、GPU、内存、网络与磁盘，聚合 DeepSeek、OpenCode Go、Antigravity 配额，并提供安全的手机局域网视图",
+      "author": "Kitova",
+      "download": "packages/sys-ai-monitor-1.0.0.zip",
+      "sha256": "0d350a50f1a58ff87eec259017464b82c0f4e2152407775042056a993d274233"
     }
   ]
 }

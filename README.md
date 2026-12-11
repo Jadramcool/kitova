@@ -94,7 +94,7 @@ pnpm run generate:icons  # 生成 SVG / PNG / ICO / ICNS；需要本机 Chrome �
 
 ## 插件源码与市场状态
 
-源码存在不等于市场已上架。当前本地开发市场上架 JSON 工具、图片工具箱、文件工具箱、网络工具箱、API 工作台、本地搜索与 Flutter 调试工作台；其余源码保留用于开发、
+源码存在不等于市场已上架。当前本地开发市场上架 JSON 工具、图片工具箱、文件工具箱、网络工具箱、API 工作台、本地搜索、Flutter 调试工作台与系统·AI 监控；其余源码保留用于开发、
 参考或后续重新上架。
 
 | 源码                                               | 用途                                                                                                                                             | 当前市场   |
@@ -109,6 +109,7 @@ pnpm run generate:icons  # 生成 SVG / PNG / ICO / ICNS；需要本机 Chrome �
 | `plugin-sdk/market/packages/image-toolkit-src/`    | 批量图片压缩 / 转换 / 缩放 / 裁剪 / 水印                                                                                                         | **v1.0.0** |
 | `plugin-sdk/market/packages/file-toolkit-src/`     | 批量重命名 / 哈希 / 重复文件、原生 sidecar                                                                                                       | **v1.0.1** |
 | `plugin-sdk/market/packages/network-toolbox-src/`  | 一键断网 / 全机上行限速 / 适配器状态 / 网络诊断 / DNS 助手、UAC sidecar                                                                          | **v1.0.0** |
+| `plugin-sdk/market/packages/sys-ai-monitor-src/`   | CPU / GPU / 内存 / 网络 / 磁盘监控，DeepSeek / OpenCode Go / Antigravity 配额，手机局域网视图、原生 sidecar                                      | **v1.0.0** |
 | `plugin-sdk/market/packages/api-workbench-src/`    | HTTP 请求 / 环境变量 / 历史 / cURL                                                                                                               | **v1.0.0** |
 | `plugin-sdk/market/packages/flutter-packager-src/` | Flutter 运行调试 / launch.json 抽屉 / 内嵌 DevTools / JSON 网络检查 / Android·iOS·Windows 打包 / 真实环境配置 / NSIS / 规范产物命名 / 测试 / Git | **v1.1.1** |
 | `plugin-sdk/market/packages/local-search-src/`     | Everything 后台实时 provider、分类搜索、文本/图片预览、打开 / 定位 / 复制路径                                                                    | **v0.5.0** |
@@ -178,7 +179,7 @@ const result = await invoke("native_call", { method: "info", params: {} });
 
 - 面板左侧"插件市场"→ 安装包内置的市场索引与 ZIP 会在启动时自动播种到 `%APPDATA%\app.kitova.desktop\market\`；也可以再配置多个本地/HTTPS 市场源 → 加载 → 安装
 - 清单格式：`{ "plugins": [ { id, name, version, description, author, download, sha256 } ] }`，示例见 `plugin-sdk/market/index.json`
-- 示例市场当前上架 JSON 工具、图片工具箱、文件工具箱、网络工具箱、API 工作台与 Flutter 调试工作台；`python scripts/make_demo_market.py` 会优先复用各插件构建脚本生成的 ZIP、校验哈希并同步到宿主默认位置；缺失时才从源码打包
+- 示例市场当前上架 JSON 工具、图片工具箱、文件工具箱、网络工具箱、API 工作台、Flutter 调试工作台与系统·AI 监控；`python scripts/make_demo_market.py` 会优先复用各插件构建脚本生成的 ZIP、校验哈希并同步到宿主默认位置；缺失时才从源码打包
 - 市场安装的插件同样需要授权后才能运行
 - 维护流程、当前限制和后续规划见 [docs/modules/plugin-market.md](docs/modules/plugin-market.md)
 

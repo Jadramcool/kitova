@@ -1,0 +1,28 @@
+[package]
+name = "sys-ai-sidecar"
+version = "1.0.0"
+edition = "2021"
+rust-version = "1.95"
+publish = false
+license = "UNLICENSED"
+
+[dependencies]
+base64 = "0.22"
+getrandom = "0.3"
+if-addrs = "0.13"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sysinfo = { version = "0.40.1", default-features = false, features = [
+  "component",
+  "disk",
+  "gpu",
+  "network",
+  "system",
+] }
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1

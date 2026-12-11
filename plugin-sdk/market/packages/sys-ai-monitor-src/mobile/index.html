@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#070b12" />
+    <meta name="color-scheme" content="dark" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/styles.css" />
+    <title>System Pulse · 实时监控</title>
+  </head>
+  <body>
+    <div class="ambient ambient-one" aria-hidden="true"></div>
+    <div class="ambient ambient-two" aria-hidden="true"></div>
+
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 40 40">
+            <path d="M13 8h14a5 5 0 0 1 5 5v14a5 5 0 0 1-5 5H13a5 5 0 0 1-5-5V13a5 5 0 0 1 5-5Z" />
+            <path d="M12 20h5l3-7 4 14 3-7h3" />
+          </svg>
+        </span>
+        <div>
+          <strong>SYSTEM PULSE</strong>
+          <span id="host-line">正在连接电脑…</span>
+        </div>
+      </div>
+      <div class="top-status">
+        <span id="clock">--:--</span>
+        <span class="connection-pill" id="connection-pill">
+          <i aria-hidden="true"></i>
+          <span>连接中</span>
+        </span>
+      </div>
+    </header>
+
+    <main class="shell">
+      <section class="intro">
+        <div>
+          <p class="eyebrow">LIVE TELEMETRY</p>
+          <h1>本机实时状态</h1>
+          <p id="updated-line">等待第一帧数据</p>
+        </div>
+        <div class="intro-meta">
+          <span id="uptime">运行时间 —</span>
+          <span id="sample-latency">采样 —</span>
+        </div>
+      </section>
+
+      <div id="error-banner" class="error-banner" role="alert" hidden></div>
+
+      <section class="section-head">
+        <div>
+          <p class="eyebrow">HARDWARE</p>
+          <h2>资源监控</h2>
+        </div>
+        <span class="live-label"><i aria-hidden="true"></i>1 秒刷新</span>
+      </section>
+
+      <section class="resource-grid" id="resource-grid" aria-live="polite">
+        <article class="skeleton-card"></article>
+        <article class="skeleton-card"></article>
+        <article class="skeleton-card"></article>
+        <article class="skeleton-card"></article>
+      </section>
+
+      <section class="section-head service-heading">
+        <div>
+          <p class="eyebrow">AI SERVICES</p>
+          <h2>订阅与额度</h2>
+        </div>
+        <span id="provider-count" class="neutral-label">0 / 3 已连接</span>
+      </section>
+
+      <section class="service-stack" id="service-stack" aria-live="polite">
+        <article class="skeleton-card tall"></article>
+        <article class="skeleton-card tall"></article>
+        <article class="skeleton-card tall"></article>
+      </section>
+
+      <footer class="footer">
+        <span>Kitova · 局域网只读视图</span>
+        <span>数据不会上传云端</span>
+      </footer>
+    </main>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>
