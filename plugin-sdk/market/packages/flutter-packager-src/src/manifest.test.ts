@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import manifest from "../plugin.json";
 
 describe("Flutter Packager plugin manifest", () => {
-  it("publishes the focused 2.3 Flutter workbench", () => {
-    expect(manifest.version).toBe("2.3.0");
+  it("publishes the focused 2.3.1 Flutter workbench", () => {
+    expect(manifest.version).toBe("2.3.1");
     expect(manifest.description).toContain("调试");
     expect(manifest.description).toContain("ADB");
     expect(manifest.description).toContain("扫码");

@@ -3,7 +3,7 @@
 独立插件：`plugin-sdk/market/packages/flutter-packager-src/`
 
 > 产品定位：以调试、打包和 Git 为核心的 Flutter 桌面工作台。
-> 当前版本：`2.3.0`
+> 当前版本：`2.3.1`
 
 ## 信息架构
 
@@ -59,6 +59,7 @@ Host Chrome：产品身份、版本、运行状态、窗控
 - 内置 ADB 无线调试抽屉：检测 Platform-Tools、展示 USB / Wi-Fi 设备、首次配对与后续重连。
 - Android 11+ 支持官方扫码配对：生成 `WIFI:T:ADB;S:<服务名>;P:<一次性密码>;;` 二维码，匹配手机广播的 `_adb-tls-pairing._tcp` 后自动配对。
 - 扫码配对密码只保存在 sidecar 内存中，二维码约 2 分钟有效；关闭抽屉或切换会话会立即撤销。
+- 配对前预检手机配对端口；Windows 下配对码通过系统行尾写入 ADB stdin，与 Android Studio 行为一致。
 - 同时保留配对码配对；配对后轮询 ADB mDNS 自动发现 `_adb-tls-connect._tcp` 连接端口并自动连接。
 - 可手动填写 IP:端口 连接，支持断开、重启 ADB 服务，以及 USB 设备切换到传统 TCP 5555 兼容模式。
 - ADB 连接成功后自动刷新 Flutter 设备列表并选中对应无线真机。

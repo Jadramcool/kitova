@@ -3,6 +3,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::Write;
+use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::{Mutex, OnceLock};
@@ -60,6 +61,8 @@ struct AdbActionResponse {
 }
 
 const QR_SESSION_TTL: Duration = Duration::from_secs(120);
+const QR_PASSWORD_CHARSET: &[u8] =
+    b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 
 static QR_SESSIONS: OnceLock<Mutex<HashMap<String, QrPairingSession>>> = OnceLock::new();
 
@@ -102,6 +105,7 @@ pub fn pair(params: Value) -> Result<Value, String> {
     validate_endpoint(&endpoint)?;
 
     let adb = resolve_adb(&project).ok_or_else(adb_not_found_message)?;
+    probe_pairing_endpoint(&endpoint)?;
     let result = run_pair(&adb, &endpoint, &code)?;
     let output = action_output("ADB 配对", &result)?;
     thread::sleep(Duration::from_millis(350));
@@ -174,7 +178,7 @@ pub fn qr_start(params: Value) -> Result<Value, String> {
 
     let session_id = random_hex(8)?;
     let service_name = format!("studio-{}", random_hex(5)?);
-    let password = random_hex(12)?;
+    let password = random_string(12, QR_PASSWORD_CHARSET)?;
     let payload = qr_pairing_payload(&service_name, &password);
     let qr_svg = render_qr_svg(&payload)?;
     let expires_at = Instant::now() + QR_SESSION_TTL;
@@ -275,6 +279,7 @@ pub fn qr_pair(params: Value) -> Result<Value, String> {
         .unwrap_or_else(|error| error.into_inner())
         .remove(&session_id);
 
+    probe_pairing_endpoint(&address)?;
     let result = run_pair(&adb, &address, &session.password)?;
     let output = action_output("ADB 扫码配对", &result)?;
     thread::sleep(Duration::from_millis(350));
@@ -421,6 +426,51 @@ fn render_qr_svg(contents: &str) -> Result<String, String> {
     Ok(format!(
         r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {size} {size}" shape-rendering="crispEdges"><rect width="{size}" height="{size}" fill="#ffffff"/><path d="{path}" fill="#000000"/></svg>"##
     ))
+}
+
+fn probe_pairing_endpoint(endpoint: &str) -> Result<(), String> {
+    let addresses = endpoint
+        .to_socket_addrs()
+        .map_err(|error| format!("解析配对地址失败：{error}"))?;
+    let mut last_error = None;
+    for address in addresses {
+        match TcpStream::connect_timeout(&address, Duration::from_secs(2)) {
+            Ok(_) => return Ok(()),
+            Err(error) => last_error = Some(error),
+        }
+    }
+    Err(format!(
+        "无法连接配对端口 {endpoint}。请确认手机仍停留在“配对设备”页面，并填写该页面显示的 Wi-Fi 配对端口。{}",
+        last_error
+            .map(|error| format!("（{error}）"))
+            .unwrap_or_default()
+    ))
+}
+
+fn pairing_stdin_payload(code: &str) -> String {
+    format!("{code}{}", if cfg!(windows) { "\r\n" } else { "\n" })
+}
+
+fn random_string(length: usize, charset: &[u8]) -> Result<String, String> {
+    if length == 0 || charset.is_empty() {
+        return Err("随机字符串参数无效".into());
+    }
+    let limit = 256usize - (256usize % charset.len());
+    let mut output = String::with_capacity(length);
+    let mut buffer = [0u8; 32];
+    while output.len() < length {
+        getrandom::fill(&mut buffer).map_err(|error| format!("生成安全随机数失败：{error}"))?;
+        for byte in buffer {
+            if usize::from(byte) >= limit {
+                continue;
+            }
+            output.push(char::from(charset[usize::from(byte) % charset.len()]));
+            if output.len() == length {
+                break;
+            }
+        }
+    }
+    Ok(output)
 }
 
 fn random_hex(bytes: usize) -> Result<String, String> {
@@ -611,7 +661,8 @@ fn run_pair(adb: &AdbTool, endpoint: &str, code: &str) -> Result<Output, String>
         .stdin
         .take()
         .ok_or_else(|| "无法向 adb pair 写入配对码".to_string())?;
-    writeln!(stdin, "{code}").map_err(|error| format!("写入配对码失败：{error}"))?;
+    let payload = pairing_stdin_payload(code);
+    write!(stdin, "{payload}").map_err(|error| format!("写入配对码失败：{error}"))?;
     drop(stdin);
     child
         .wait_with_output()
@@ -821,6 +872,7 @@ fn is_network_serial(serial: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::net::TcpListener;
 
     #[test]
     fn builds_android_qr_pairing_payload() {
@@ -837,6 +889,32 @@ mod tests {
         assert!(svg.contains("fill=\"#ffffff\""));
         assert!(svg.contains("<path"));
         assert!(!svg.contains("<text"));
+    }
+
+    #[test]
+    fn pairing_input_matches_platform_line_ending() {
+        let expected = if cfg!(windows) {
+            "123456\r\n"
+        } else {
+            "123456\n"
+        };
+        assert_eq!(pairing_stdin_payload("123456"), expected);
+    }
+
+    #[test]
+    fn qr_password_matches_official_length_and_charset() {
+        let password = random_string(12, QR_PASSWORD_CHARSET).unwrap();
+        assert_eq!(password.len(), 12);
+        assert!(password
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric()));
+    }
+
+    #[test]
+    fn pairing_endpoint_probe_accepts_an_open_local_port() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        assert!(probe_pairing_endpoint(&address.to_string()).is_ok());
     }
 
     #[test]
