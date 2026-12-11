@@ -1,0 +1,35 @@
+{
+  "$schema": "../../../schema/plugin.schema.json",
+  "id": "sys-ai-monitor",
+  "name": "系统与 AI 监控",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "minHostVersion": "0.2.0",
+  "description": "实时监控 CPU、GPU、内存、网络与磁盘，聚合 DeepSeek、OpenCode Go、Antigravity 配额，并提供安全的手机局域网视图",
+  "entry": "index.html",
+  "permissions": ["storage", "native", "clipboard:write"],
+  "window": {
+    "width": 1280,
+    "height": 820,
+    "minWidth": 920,
+    "minHeight": 640,
+    "decorations": false,
+    "chrome": "host",
+    "resizable": true
+  },
+  "native": {
+    "command": "native/sys-ai-sidecar.exe",
+    "args": []
+  },
+  "features": [
+    {
+      "id": "monitor",
+      "kind": "module",
+      "name": "系统与 AI 监控",
+      "icon": "\ue9d9",
+      "description": "实时资源监控、AI 订阅额度与手机局域网大屏",
+      "entry": "index.html",
+      "permissions": ["storage", "native", "clipboard:write"]
+    }
+  ]
+}

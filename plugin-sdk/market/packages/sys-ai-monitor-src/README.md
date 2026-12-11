@@ -1,0 +1,25 @@
+# 系统与 AI 监控
+
+独立 module 插件，包含桌面监控台和同网段手机只读视图。
+
+## 数据来源
+
+- CPU / GPU / 内存 / 网络 / 磁盘：随包原生 sidecar（sysinfo）本机采样。
+- DeepSeek：GET https://api.deepseek.com/user/balance，Bearer API Key。
+- OpenCode Go：GET https://opencode.ai/inference/go/v1/usage，Bearer Console API Key，返回 rolling / weekly / monthly 三档已用百分比。
+- Antigravity：调用本机官方 CLI 的只读命令 agy usage --json；需要 Antigravity CLI v1.5.22+ 且已登录。
+
+## 隐私与安全
+
+- API Key 通过 Kitova storage 权限保存。Windows 上宿主用当前用户 DPAPI 加密落盘。
+- Key 只在插件 WebView 与随包 sidecar 内存之间传递，不写入日志，也不进入手机接口。
+- 手机访问默认关闭。开启后每次生成新的随机令牌；根页面和 API 都校验令牌。
+- 手机端只能读取资源摘要、余额/配额摘要和连接统计。
+- 关闭插件窗口或宿主退出时，原生 sidecar 与局域网监听一并停止。
+
+## 构建
+
+    pnpm run check:sys-ai-plugin
+    pnpm run build:sys-ai-plugin
+
+市场包输出到 plugin-sdk/market/packages/sys-ai-monitor-1.0.0.zip，并同步本地 index.json 的 SHA-256。
