@@ -1,5 +1,7 @@
 import type {
   AdbActionResponse,
+  AdbQrPairingSession,
+  AdbQrPollResponse,
   AdbStatusResponse,
   ArtifactMaintenanceResponse,
   FlutterProject,
@@ -132,6 +134,26 @@ export const api = {
 
   adbTcpip(projectPath: string, serial: string, port = 5555): Promise<AdbActionResponse> {
     return call("adb_tcpip", { projectPath, serial, port });
+  },
+
+  adbQrStart(projectPath: string): Promise<AdbQrPairingSession> {
+    return call("adb_qr_start", { projectPath });
+  },
+
+  adbQrPoll(projectPath: string, sessionId: string): Promise<AdbQrPollResponse> {
+    return call("adb_qr_poll", { projectPath, sessionId });
+  },
+
+  adbQrPair(
+    projectPath: string,
+    sessionId: string,
+    address: string,
+  ): Promise<AdbActionResponse> {
+    return call("adb_qr_pair", { projectPath, sessionId, address });
+  },
+
+  adbQrCancel(sessionId: string): Promise<{ cancelled: boolean }> {
+    return call("adb_qr_cancel", { sessionId });
   },
 
   listSdks(paths: string[]): Promise<FlutterSdkInfo[]> {

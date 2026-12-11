@@ -110,6 +110,14 @@ const adbStatus: AdbStatusResponse = {
   error: null,
 };
 
+const qrSession = {
+  sessionId: "visual-qr-session",
+  serviceName: "kitova-visual1234",
+  qrSvg:
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 29 29" shape-rendering="crispEdges"><rect width="29" height="29" fill="#ffffff"/><path d="M4 4h7v7H4zM18 4h7v7h-7zM4 18h7v7H4zM14 12h3v3h-3zM18 14h3v3h-3zM22 18h3v3h-3zM14 20h3v3h-3zM18 22h3v3h-3z" fill="#000000"/></svg>',
+  expiresAtMs: Date.now() + 120000,
+};
+
 const environmentProfiles = defaultPackagingEnvironments();
 environmentProfiles.preview = {
   flavor: "preview",
@@ -175,6 +183,9 @@ const content =
         output: "Successfully paired to 192.168.1.32:37741\nconnected to 192.168.1.32:40283",
         initialAddress: "192.168.1.32:40283",
         projectName: "app_pos",
+        qrSession,
+        qrState: "waiting",
+        qrService: null,
         onClose: () => undefined,
         onRefresh: () => undefined,
         onPair: () => undefined,
@@ -183,6 +194,8 @@ const content =
         onRestart: () => undefined,
         onTcpip: () => undefined,
         onUseDevice: () => undefined,
+        onStartQr: () => undefined,
+        onCancelQr: () => undefined,
       })
     : view === "package"
     ? h(PackagingWorkspace as unknown as new () => ComponentPublicInstance, {
@@ -234,6 +247,9 @@ const content =
         adbError: "",
         adbMessage: "配对并连接成功 · 192.168.1.32:40283",
         adbOutput: "Successfully paired",
+        adbQrSession: qrSession,
+        adbQrState: "waiting",
+        adbQrService: null,
       });
 
 const App = defineComponent({

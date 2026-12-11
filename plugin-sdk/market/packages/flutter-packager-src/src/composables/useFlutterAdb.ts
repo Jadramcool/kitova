@@ -1,12 +1,15 @@
-import { computed, shallowRef } from "vue";
+import { computed, onBeforeUnmount, shallowRef } from "vue";
 import { api } from "../api";
 import { errorMessage } from "../lib/errors";
 import {
+  adbEndpointHost,
   findConnectedNetworkDevice,
   findMdnsConnectEndpoint,
 } from "../lib/adb";
 import type {
   AdbActionResponse,
+  AdbMdnsService,
+  AdbQrPairingSession,
   AdbStatusResponse,
   FlutterProject,
 } from "../types";
@@ -19,7 +22,17 @@ export type AdbBusyAction =
   | "connect"
   | "disconnect"
   | "restart"
-  | "tcpip";
+  | "tcpip"
+  | "qr_start"
+  | "qr_pair";
+
+export type AdbQrState =
+  | "idle"
+  | "waiting"
+  | "pairing"
+  | "paired"
+  | "expired"
+  | "error";
 
 export interface AdbPairRequest {
   host: string;
@@ -40,6 +53,11 @@ export function useFlutterAdb(options: Options) {
   const message = shallowRef("");
   const output = shallowRef("");
   const busy = computed(() => Boolean(busyAction.value));
+  const qrSession = shallowRef<AdbQrPairingSession | null>(null);
+  const qrState = shallowRef<AdbQrState>("idle");
+  const qrService = shallowRef<AdbMdnsService | null>(null);
+  let qrPollTimer: number | undefined;
+  let qrPolling = false;
 
   async function refresh(silent = false) {
     const project = options.getProject();
@@ -111,6 +129,129 @@ export function useFlutterAdb(options: Options) {
       return null;
     } finally {
       busyAction.value = "";
+    }
+  }
+
+  async function startQrPairing() {
+    const project = options.getProject();
+    if (!project || project.kind === "workspace" || busy.value) return null;
+    await cancelQrPairing();
+    busyAction.value = "qr_start";
+    error.value = "";
+    output.value = "";
+    try {
+      const session = await api.adbQrStart(project.path);
+      qrSession.value = session;
+      qrService.value = null;
+      qrState.value = "waiting";
+      message.value =
+        "二维码已生成。请在手机“无线调试”中选择“使用二维码配对设备”并扫描。";
+      startQrPolling(project.path, session.sessionId);
+      options.notify("ADB 扫码配对二维码已生成", "ok", 4000);
+      return session;
+    } catch (cause) {
+      const detail = errorMessage(cause);
+      error.value = detail;
+      qrState.value = "error";
+      options.notify(`生成 ADB 配对二维码失败：${detail}`, "err", 9000);
+      return null;
+    } finally {
+      busyAction.value = "";
+    }
+  }
+
+  async function cancelQrPairing() {
+    stopQrPolling();
+    const session = qrSession.value;
+    const hadQrState = qrState.value !== "idle";
+    qrSession.value = null;
+    qrService.value = null;
+    qrState.value = "idle";
+    if (hadQrState) {
+      error.value = "";
+      message.value = "";
+      output.value = "";
+    }
+    if (session) {
+      await api.adbQrCancel(session.sessionId).catch(() => undefined);
+    }
+  }
+
+  function startQrPolling(projectPath: string, sessionId: string) {
+    stopQrPolling();
+    qrPollTimer = window.setInterval(() => {
+      void pollQrPairing(projectPath, sessionId);
+    }, 1000);
+    void pollQrPairing(projectPath, sessionId);
+  }
+
+  function stopQrPolling() {
+    if (qrPollTimer) {
+      window.clearInterval(qrPollTimer);
+      qrPollTimer = undefined;
+    }
+    qrPolling = false;
+  }
+
+  async function pollQrPairing(projectPath: string, sessionId: string) {
+    if (qrPolling || qrState.value !== "waiting") return;
+    if (qrSession.value?.sessionId !== sessionId) return;
+    qrPolling = true;
+    try {
+      const poll = await api.adbQrPoll(projectPath, sessionId);
+      if (qrSession.value?.sessionId !== sessionId) return;
+      if (poll.state === "expired") {
+        stopQrPolling();
+        qrState.value = "expired";
+        message.value = "二维码已过期，请重新生成后再扫描。";
+        return;
+      }
+      if (poll.state !== "found" || !poll.service) return;
+
+      stopQrPolling();
+      qrService.value = poll.service;
+      qrState.value = "pairing";
+      busyAction.value = "qr_pair";
+      message.value = "已发现手机配对服务，正在完成 ADB 扫码配对…";
+      try {
+        const paired = await api.adbQrPair(
+          projectPath,
+          sessionId,
+          poll.service.address,
+        );
+        applyAction(paired);
+        const endpoint = await discoverAfterPair(
+          projectPath,
+          adbEndpointHost(poll.service.address),
+        );
+        let combinedOutput = paired.output;
+        if (endpoint) {
+          const connected = await api.adbConnect(projectPath, endpoint);
+          applyAction(connected);
+          combinedOutput = [paired.output, connected.output]
+            .filter(Boolean)
+            .join("\n");
+        }
+        qrState.value = "paired";
+        message.value = endpoint
+          ? `扫码配对并连接成功 · ${endpoint}`
+          : "扫码配对成功，正在等待无线调试连接端口。";
+        output.value = combinedOutput;
+        await options.onDevicesChanged(endpoint || undefined);
+        options.notify(message.value, "ok", 7000);
+      } finally {
+        busyAction.value = "";
+      }
+    } catch (cause) {
+      stopQrPolling();
+      const detail = errorMessage(cause);
+      qrState.value = "error";
+      error.value = detail;
+      message.value = "";
+      options.notify(`ADB 扫码配对失败：${detail}`, "err", 9000);
+    } finally {
+      qrPolling = false;
+      if (busyAction.value === "qr_pair") busyAction.value = "";
     }
   }
 
@@ -221,6 +362,14 @@ export function useFlutterAdb(options: Options) {
     error.value = result.status.error || "";
   }
 
+  onBeforeUnmount(() => {
+    stopQrPolling();
+    const session = qrSession.value;
+    if (session) {
+      void api.adbQrCancel(session.sessionId).catch(() => undefined);
+    }
+  });
+
   return {
     status,
     busy,
@@ -228,8 +377,13 @@ export function useFlutterAdb(options: Options) {
     error,
     message,
     output,
+    qrSession,
+    qrState,
+    qrService,
     refresh,
     pair,
+    startQrPairing,
+    cancelQrPairing,
     connect,
     disconnect,
     restart,

@@ -1,10 +1,13 @@
+use qrcode::{Color as QrColor, EcLevel, QrCode};
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::{Mutex, OnceLock};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
@@ -54,6 +57,33 @@ struct AdbActionResponse {
     message: String,
     output: String,
     status: AdbStatus,
+}
+
+const QR_SESSION_TTL: Duration = Duration::from_secs(120);
+
+static QR_SESSIONS: OnceLock<Mutex<HashMap<String, QrPairingSession>>> = OnceLock::new();
+
+#[derive(Clone)]
+struct QrPairingSession {
+    service_name: String,
+    password: String,
+    expires_at: Instant,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AdbQrSessionResponse {
+    session_id: String,
+    service_name: String,
+    qr_svg: String,
+    expires_at_ms: u64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AdbQrPollResponse {
+    state: String,
+    service: Option<AdbMdnsService>,
 }
 
 pub fn status(params: Value) -> Result<Value, String> {
@@ -136,6 +166,132 @@ pub fn tcpip(params: Value) -> Result<Value, String> {
     )
 }
 
+pub fn qr_start(params: Value) -> Result<Value, String> {
+    let project = project_path(&params)?;
+    let adb = resolve_adb(&project).ok_or_else(adb_not_found_message)?;
+    check_mdns_support(&adb)?;
+    cleanup_qr_sessions();
+
+    let session_id = random_hex(8)?;
+    let service_name = format!("studio-{}", random_hex(5)?);
+    let password = random_hex(12)?;
+    let payload = qr_pairing_payload(&service_name, &password);
+    let qr_svg = render_qr_svg(&payload)?;
+    let expires_at = Instant::now() + QR_SESSION_TTL;
+    let expires_at_ms = now_ms() + QR_SESSION_TTL.as_millis() as u64;
+
+    qr_sessions()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(
+            session_id.clone(),
+            QrPairingSession {
+                service_name: service_name.clone(),
+                password,
+                expires_at,
+            },
+        );
+
+    serde_json::to_value(AdbQrSessionResponse {
+        session_id,
+        service_name,
+        qr_svg,
+        expires_at_ms,
+    })
+    .map_err(|error| format!("序列化二维码配对会话失败：{error}"))
+}
+
+pub fn qr_poll(params: Value) -> Result<Value, String> {
+    let project = project_path(&params)?;
+    let session_id = required_value(&params, "sessionId")?;
+    let adb = resolve_adb(&project).ok_or_else(adb_not_found_message)?;
+    let service_name = {
+        let mut sessions = qr_sessions()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let Some(session) = sessions.get(&session_id) else {
+            return Err("二维码配对会话已失效，请重新生成".into());
+        };
+        if session.expires_at <= Instant::now() {
+            sessions.remove(&session_id);
+            return serde_json::to_value(AdbQrPollResponse {
+                state: "expired".into(),
+                service: None,
+            })
+            .map_err(|error| format!("序列化二维码配对状态失败：{error}"));
+        }
+        session.service_name.clone()
+    };
+
+    let service = query_mdns_services(&adb)?
+        .into_iter()
+        .find(|service| service.kind == "pairing" && service.name == service_name);
+    let state = if service.is_some() {
+        "found"
+    } else {
+        "waiting"
+    };
+    serde_json::to_value(AdbQrPollResponse {
+        state: state.into(),
+        service,
+    })
+    .map_err(|error| format!("序列化二维码配对状态失败：{error}"))
+}
+
+pub fn qr_pair(params: Value) -> Result<Value, String> {
+    let project = project_path(&params)?;
+    let session_id = required_value(&params, "sessionId")?;
+    let address = validated_address(&params)?;
+    let adb = resolve_adb(&project).ok_or_else(adb_not_found_message)?;
+
+    let session = {
+        let sessions = qr_sessions()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        sessions
+            .get(&session_id)
+            .cloned()
+            .ok_or_else(|| "二维码配对会话已失效，请重新生成".to_string())?
+    };
+    if session.expires_at <= Instant::now() {
+        qr_sessions()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remove(&session_id);
+        return Err("二维码已过期，请重新生成".into());
+    }
+
+    let matching_service = query_mdns_services(&adb)?.into_iter().find(|service| {
+        service.kind == "pairing"
+            && service.name == session.service_name
+            && service.address == address
+    });
+    if matching_service.is_none() {
+        return Err("手机配对服务已变化，请重新扫描最新二维码".into());
+    }
+
+    qr_sessions()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .remove(&session_id);
+
+    let result = run_pair(&adb, &address, &session.password)?;
+    let output = action_output("ADB 扫码配对", &result)?;
+    thread::sleep(Duration::from_millis(350));
+    let status = query_status(&adb);
+    to_action_value("扫码配对成功，正在确认无线调试连接端口", output, status)
+}
+
+pub fn qr_cancel(params: Value) -> Result<Value, String> {
+    let session_id = required_value(&params, "sessionId")?;
+    let removed = qr_sessions()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .remove(&session_id)
+        .is_some();
+    Ok(json!({ "cancelled": removed }))
+}
+
 fn status_for_project(project: &Path) -> AdbStatus {
     let Some(adb) = resolve_adb(project) else {
         return AdbStatus {
@@ -201,6 +357,83 @@ fn to_action_value(message: &str, output: String, status: AdbStatus) -> Result<V
         status,
     })
     .map_err(|error| format!("序列化 ADB 操作结果失败：{error}"))
+}
+
+fn qr_sessions() -> &'static Mutex<HashMap<String, QrPairingSession>> {
+    QR_SESSIONS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn cleanup_qr_sessions() {
+    let now = Instant::now();
+    qr_sessions()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .retain(|_, session| session.expires_at > now);
+}
+
+fn check_mdns_support(adb: &AdbTool) -> Result<(), String> {
+    let output = run_adb(adb, &["mdns", "check"])?;
+    let text = output_text(&output);
+    let lower = text.to_lowercase();
+    if !output.status.success() || lower.contains("unknown command") {
+        return Err(format!(
+            "当前 adb 不支持无线调试 mDNS：{}",
+            if text.is_empty() {
+                format!("exit code {}", output.status.code().unwrap_or(-1))
+            } else {
+                text
+            }
+        ));
+    }
+    if lower.contains("mdns discovery disabled") {
+        return Err("ADB mDNS 服务已禁用，无法使用扫码配对".into());
+    }
+    Ok(())
+}
+
+fn query_mdns_services(adb: &AdbTool) -> Result<Vec<AdbMdnsService>, String> {
+    let output = run_adb(adb, &["mdns", "services"])?;
+    if !output.status.success() {
+        return Err(format!("读取 ADB mDNS 服务失败：{}", output_text(&output)));
+    }
+    Ok(parse_mdns_services(&output_text(&output)))
+}
+
+fn qr_pairing_payload(service_name: &str, password: &str) -> String {
+    format!("WIFI:T:ADB;S:{service_name};P:{password};;")
+}
+
+fn render_qr_svg(contents: &str) -> Result<String, String> {
+    let code = QrCode::with_error_correction_level(contents.as_bytes(), EcLevel::M)
+        .map_err(|error| format!("生成 ADB 配对二维码失败：{error}"))?;
+    let width = code.width();
+    let border = 4usize;
+    let size = width + border * 2;
+    let mut path = String::new();
+    for (index, color) in code.to_colors().into_iter().enumerate() {
+        if color != QrColor::Dark {
+            continue;
+        }
+        let x = index % width + border;
+        let y = index / width + border;
+        path.push_str(&format!("M{x} {y}h1v1h-1z"));
+    }
+    Ok(format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {size} {size}" shape-rendering="crispEdges"><rect width="{size}" height="{size}" fill="#ffffff"/><path d="{path}" fill="#000000"/></svg>"##
+    ))
+}
+
+fn random_hex(bytes: usize) -> Result<String, String> {
+    let mut value = vec![0u8; bytes];
+    getrandom::fill(&mut value).map_err(|error| format!("生成安全随机数失败：{error}"))?;
+    Ok(value.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
 }
 
 fn query_status(adb: &AdbTool) -> AdbStatus {
@@ -588,6 +821,29 @@ fn is_network_serial(serial: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn builds_android_qr_pairing_payload() {
+        assert_eq!(
+            qr_pairing_payload("kitova-abc123", "secret"),
+            "WIFI:T:ADB;S:kitova-abc123;P:secret;;"
+        );
+    }
+
+    #[test]
+    fn renders_qr_svg_without_exposing_text_elements() {
+        let svg = render_qr_svg("WIFI:T:ADB;S:kitova-abc123;P:secret;;").unwrap();
+        assert!(svg.starts_with("<svg"));
+        assert!(svg.contains("fill=\"#ffffff\""));
+        assert!(svg.contains("<path"));
+        assert!(!svg.contains("<text"));
+    }
+
+    #[test]
+    fn secure_random_hex_has_expected_length() {
+        assert_eq!(random_hex(8).unwrap().len(), 16);
+        assert_eq!(random_hex(12).unwrap().len(), 24);
+    }
 
     #[test]
     fn parses_usb_and_network_devices() {

@@ -136,6 +136,18 @@ export interface AdbActionResponse {
   status: AdbStatusResponse;
 }
 
+export interface AdbQrPairingSession {
+  sessionId: string;
+  serviceName: string;
+  qrSvg: string;
+  expiresAtMs: number;
+}
+
+export interface AdbQrPollResponse {
+  state: "waiting" | "found" | "expired";
+  service: AdbMdnsService | null;
+}
+
 export interface FlutterSdkInfo {
   path: string;
   source: string;

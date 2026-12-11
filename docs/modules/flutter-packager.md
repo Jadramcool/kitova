@@ -3,7 +3,7 @@
 独立插件：`plugin-sdk/market/packages/flutter-packager-src/`
 
 > 产品定位：以调试、打包和 Git 为核心的 Flutter 桌面工作台。
-> 当前版本：`2.2.0`
+> 当前版本：`2.3.0`
 
 ## 信息架构
 
@@ -57,7 +57,9 @@ Host Chrome：产品身份、版本、运行状态、窗控
 - Flutter toolArgs 与应用参数折叠在「高级启动参数」中。
 - 启动命令预览使用独立功能面板，不复用静态工程摘要栏。
 - 内置 ADB 无线调试抽屉：检测 Platform-Tools、展示 USB / Wi-Fi 设备、首次配对与后续重连。
-- Android 11+ 支持配对码配对；配对后轮询 ADB mDNS 自动发现 _adb-tls-connect._tcp 连接端口并自动连接。
+- Android 11+ 支持官方扫码配对：生成 `WIFI:T:ADB;S:<服务名>;P:<一次性密码>;;` 二维码，匹配手机广播的 `_adb-tls-pairing._tcp` 后自动配对。
+- 扫码配对密码只保存在 sidecar 内存中，二维码约 2 分钟有效；关闭抽屉或切换会话会立即撤销。
+- 同时保留配对码配对；配对后轮询 ADB mDNS 自动发现 `_adb-tls-connect._tcp` 连接端口并自动连接。
 - 可手动填写 IP:端口 连接，支持断开、重启 ADB 服务，以及 USB 设备切换到传统 TCP 5555 兼容模式。
 - ADB 连接成功后自动刷新 Flutter 设备列表并选中对应无线真机。
 - SDK 按项目配置、FVM、`android/local.properties`、`FLUTTER_ROOT`、PATH 顺序解析。
@@ -98,7 +100,7 @@ Host Chrome：产品身份、版本、运行状态、窗控
 - `storage`：项目、SDK、会话、断点、环境和命令配置。
 - `clipboard:write`：复制日志、命令和路径。
 - 自定义 PowerShell 命令属于高信任能力。
-- ADB 仅提供固定操作白名单，不接受任意命令；配对码只用于单次操作，不写入存储或日志。
+- ADB 仅提供固定操作白名单，不接受任意命令；配对码与扫码配对密码只用于单次操作，不写入存储或日志。
 - ADB 地址会校验主机与端口，避免把参数注入为 adb 选项。
 - 启动命令预览可能包含本地环境变量，分享前需要脱敏。
 - 插件不会自动提交、推送或安装生成产物。
