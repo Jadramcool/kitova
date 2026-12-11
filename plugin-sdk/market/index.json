@@ -58,11 +58,11 @@
     {
       "id": "flutter-packager",
       "name": "Flutter 调试工作台",
-      "version": "2.3.0",
+      "version": "2.3.1",
       "description": "聚焦 Flutter 调试、ADB 扫码 / 配对码无线连接、Android / iOS / Windows 打包和 Git 的桌面工作台",
       "author": "Kitova",
-      "download": "packages/flutter-packager-2.3.0.zip",
-      "sha256": "33cfca9443350f74e28a1eeeb94b27449c3fdbed6df0bfd6ec19732779daac77"
+      "download": "packages/flutter-packager-2.3.1.zip",
+      "sha256": "07655083961aee25cf5d0bec3c433a2910195e46ad9d78b7ccfc32f8cc1da1e6"
     }
   ]
 }
