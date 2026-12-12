@@ -43,7 +43,7 @@ JSON-RPC 方法：
 
 - 默认不监听端口。
 - 监听 0.0.0.0，仅用于同一局域网设备访问。
-- 每次启动生成 18 字节随机令牌；HTML、静态资源和 /api/snapshot 均校验令牌。
+- 每次启动生成 18 字节随机令牌；根 HTML 校验后下发短期 HttpOnly Cookie，供 CSS/JS 静态资源复用，/api/snapshot 继续校验令牌。
 - 手机 API 不包含 API Key、插件配置、访问令牌或原始 CLI 输出。
 - HTTP 响应带 Cache-Control: no-store、nosniff、no-referrer 和 CSP。
 - 插件 sidecar 生命周期与插件窗口一致，关闭窗口即停止共享。
