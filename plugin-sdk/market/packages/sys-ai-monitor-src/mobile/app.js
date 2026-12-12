@@ -16,7 +16,6 @@ const history = {
   cpu: [],
   gpu: [],
   memory: [],
-  network: [],
 };
 
 const icons = {
@@ -28,7 +27,6 @@ const icons = {
 
 let polling = false;
 let lastSuccessAt = 0;
-let activeError = "";
 
 function escapeHtml(value) {
   return String(value ?? "")
@@ -99,25 +97,13 @@ function formatTime(timestamp) {
 
 function formatUptime(seconds) {
   const value = Number(seconds);
-  if (!Number.isFinite(value) || value <= 0) return "运行时间 —";
+  if (!Number.isFinite(value) || value <= 0) return "运行 —";
   const days = Math.floor(value / 86400);
   const hours = Math.floor((value % 86400) / 3600);
   const minutes = Math.floor((value % 3600) / 60);
-  if (days) return "运行 " + days + " 天 " + hours + " 小时";
-  if (hours) return "运行 " + hours + " 小时 " + minutes + " 分";
-  return "运行 " + minutes + " 分钟";
-}
-
-function formatReset(value) {
-  if (!value) return "重置时间未知";
-  const target = Date.parse(value);
-  if (!Number.isFinite(target)) return value;
-  const minutes = Math.max(0, Math.round((target - Date.now()) / 60000));
-  if (minutes <= 1) return "即将重置";
-  if (minutes < 60) return minutes + " 分钟后重置";
-  const hours = Math.round(minutes / 60);
-  if (hours < 48) return hours + " 小时后重置";
-  return Math.round(hours / 24) + " 天后重置";
+  if (days) return "运行 " + days + "天 " + hours + "小时";
+  if (hours) return "运行 " + hours + "小时 " + minutes + "分";
+  return "运行 " + minutes + "分钟";
 }
 
 function ringSvg(value, className) {
@@ -127,7 +113,7 @@ function ringSvg(value, className) {
   const offset = circumference * (1 - percent / 100);
   return (
     '<svg class="' +
-    (className || "ring-svg") +
+    (className || "service-ring") +
     '" viewBox="0 0 64 64" aria-hidden="true">' +
     '<circle class="ring-track" cx="32" cy="32" r="' +
     radius +
@@ -139,14 +125,16 @@ function ringSvg(value, className) {
     '" stroke-dashoffset="' +
     offset.toFixed(3) +
     '" transform="rotate(-90 32 32)"/>' +
-    "</svg>"
+    '<text class="ring-label" x="32" y="35">' +
+    formatPercent(percent) +
+    "</text></svg>"
   );
 }
 
 function sparkline(values, maxValue) {
   const source = values.length ? values.slice(-32) : [0, 0];
   const width = 180;
-  const height = 52;
+  const height = 44;
   const padding = 3;
   const observedMax = Math.max(1, ...source.map((value) => Number(value) || 0));
   const max = Number.isFinite(maxValue) && maxValue > 0 ? maxValue : observedMax * 1.18;
@@ -162,7 +150,7 @@ function sparkline(values, maxValue) {
   const last = points[points.length - 1];
   const area = line + " L" + last[0].toFixed(1) + " " + height + " L" + first[0].toFixed(1) + " " + height + " Z";
   return (
-    '<svg class="sparkline" viewBox="0 0 180 52" preserveAspectRatio="none" aria-hidden="true">' +
+    '<svg class="sparkline" viewBox="0 0 180 44" preserveAspectRatio="none" aria-hidden="true">' +
     '<path class="spark-area" d="' +
     area +
     '"/><path class="spark-line" d="' +
@@ -172,12 +160,18 @@ function sparkline(values, maxValue) {
 }
 
 function resourceCard(kind, title, subtitle, value, subline, values, maxValue) {
+  const visual =
+    kind === "memory"
+      ? '<div class="card-progress" aria-label="内存使用率"><span style="width:' +
+        formatPercent(parseFloat(value)) +
+        '"></span></div>'
+      : sparkline(values, maxValue);
   return (
     '<article class="resource-card ' +
     kind +
     '">' +
     '<div class="card-top"><span class="card-icon">' +
-    icons[kind === "network" ? "network" : kind] +
+    icons[kind] +
     '</span><div class="card-title"><strong>' +
     escapeHtml(title) +
     "</strong><span>" +
@@ -187,10 +181,8 @@ function resourceCard(kind, title, subtitle, value, subline, values, maxValue) {
     escapeHtml(value) +
     '</div><div class="metric-sub">' +
     subline +
-    "</div></div>" +
-    ringSvg(parseFloat(value)) +
-    "</div>" +
-    sparkline(values, maxValue) +
+    "</div></div></div>" +
+    visual +
     "</article>"
   );
 }
@@ -207,9 +199,6 @@ function renderResources(hardware) {
   history.cpu.push(Number(cpu.usagePercent) || 0);
   history.gpu.push(Number(gpu?.usagePercent) || 0);
   history.memory.push(Number(memory.usagePercent) || 0);
-  history.network.push(
-    (Number(network.receivedBytesPerSecond) || 0) + (Number(network.transmittedBytesPerSecond) || 0),
-  );
   Object.keys(history).forEach((key) => {
     history[key] = history[key].slice(-32);
   });
@@ -235,25 +224,9 @@ function renderResources(hardware) {
     "</span><span>" +
     formatPercent(memory.usagePercent) +
     " 使用中</span>";
-  const networkValue = formatRate(network.receivedBytesPerSecond);
-  const networkSub =
-    '<span class="rate-line"><i>↓</i><strong>' +
-    escapeHtml(networkValue) +
-    "</strong><span>下载</span></span>" +
-    '<span class="rate-line"><i>↑</i><strong>' +
-    escapeHtml(formatRate(network.transmittedBytesPerSecond)) +
-    "</strong><span>上传</span></span>";
 
   elements.resources.innerHTML =
-    resourceCard(
-      "cpu",
-      "CPU",
-      cpu.brand || "处理器",
-      formatPercent(cpu.usagePercent),
-      cpuSub,
-      history.cpu,
-      100,
-    ) +
+    resourceCard("cpu", "CPU", cpu.brand || "处理器", formatPercent(cpu.usagePercent), cpuSub, history.cpu, 100) +
     resourceCard(
       "gpu",
       "GPU",
@@ -263,113 +236,70 @@ function renderResources(hardware) {
       history.gpu,
       100,
     ) +
-    resourceCard(
-      "memory",
-      "RAM",
-      "物理内存",
-      formatPercent(memory.usagePercent),
-      memorySub,
-      history.memory,
-      100,
-    ) +
+    resourceCard("memory", "RAM", "物理内存", formatPercent(memory.usagePercent), memorySub, history.memory, 100) +
     '<article class="resource-card network"><div class="card-top"><span class="card-icon">' +
     icons.network +
     '</span><div class="card-title"><strong>NET</strong><span>网络与磁盘</span></div></div>' +
-    '<div class="rate-stack">' +
-    networkSub +
-    "</div>" +
-    sparkline(history.network) +
-    '<div class="disk-line"><div class="card-note"><strong>' +
-    escapeHtml(disk ? disk.name + " · " + disk.mountPoint : "未发现磁盘") +
-    "</strong><span>" +
+    '<div class="rate-stack"><div class="rate-line"><i>↓</i><strong>' +
+    escapeHtml(formatRate(network.receivedBytesPerSecond)) +
+    '</strong><span>下载</span></div><div class="rate-line"><i>↑</i><strong>' +
+    escapeHtml(formatRate(network.transmittedBytesPerSecond)) +
+    '</strong><span>上传</span></div></div>' +
+    '<div class="disk-line"><span>' +
+    escapeHtml(disk ? disk.name : "磁盘") +
+    "</span><strong>" +
     formatPercent(disk?.usagePercent) +
-    '</span></div><div class="progress"><span style="width:' +
+    '</strong><div class="card-progress"><span style="width:' +
     formatPercent(disk?.usagePercent) +
     '"></span></div></div></article>';
 }
 
 function providerBadge(provider) {
   const state = provider?.state || "error";
-  if (state === "connected") {
-    return '<span class="status-badge ok"><i></i>已连接</span>';
-  }
-  if (state === "unconfigured") {
-    return '<span class="status-badge warn"><i></i>待配置</span>';
-  }
-  if (state === "disabled") {
-    return '<span class="status-badge"><i></i>已停用</span>';
-  }
+  if (state === "connected") return '<span class="status-badge ok"><i></i>在线</span>';
+  if (state === "unconfigured") return '<span class="status-badge warn"><i></i>待配置</span>';
+  if (state === "disabled") return '<span class="status-badge"><i></i>停用</span>';
   return '<span class="status-badge err"><i></i>异常</span>';
 }
 
-function providerEmpty(message, action) {
+function serviceEmpty(message, action) {
   return (
     '<div class="service-empty"><strong>' +
-    escapeHtml(message || "暂时没有数据") +
+    escapeHtml(message || "暂无数据") +
     "</strong><span>" +
-    escapeHtml(action || "请回到电脑端检查服务配置。") +
+    escapeHtml(action || "请在电脑端检查服务配置。") +
     "</span></div>"
   );
 }
 
-function quotaList(meters, mode) {
-  const list = Array.isArray(meters) ? meters : [];
-  if (!list.length) return providerEmpty("暂无配额窗口");
+function compactProgress(label, value, hint) {
   return (
-    '<div class="quota-list">' +
-    list
-      .slice(0, 4)
-      .map((meter) => {
-        const value = mode === "remaining" ? meter.remainingPercent : meter.usedPercent;
-        const width = formatPercent(value);
-        const label = mode === "remaining" ? formatPercent(meter.remainingPercent) + " 剩余" : formatPercent(meter.usedPercent) + " 已用";
-        return (
-          '<div class="quota-item"><div class="quota-copy"><span>' +
-          escapeHtml(meter.label) +
-          "</span><strong>" +
-          label +
-          '</strong></div><div class="progress"><span style="width:' +
-          width +
-          '"></span></div><div class="quota-reset">' +
-          escapeHtml(formatReset(meter.resetsAt)) +
-          "</div></div>"
-        );
-      })
-      .join("") +
-    "</div>"
+    '<div class="service-progress-row"><span>' +
+    escapeHtml(label) +
+    "</span><div class=\"service-progress\"><span style=\"width:" +
+    formatPercent(value) +
+    '"></span></div><strong>' +
+    escapeHtml(hint) +
+    "</strong></div>"
   );
 }
 
 function deepseekCard(provider) {
   const connected = provider?.state === "connected";
   const body = connected
-    ? '<div class="service-main"><div><div class="service-value">' +
+    ? '<div class="service-main"><div class="service-main-copy"><div class="service-value">' +
       escapeHtml(formatCurrency(provider.totalBalance, provider.currency)) +
       '</div><div class="service-caption">账户余额 · ' +
       (provider.minimumBalance !== null
         ? "提醒线 " + escapeHtml(formatCurrency(provider.minimumBalance, provider.currency))
-        : "尚未设置提醒线") +
+        : "未设置提醒线") +
       "</div></div>" +
-      ringSvg(provider.balanceRatio || 0, "ring-svg big-ring") +
-      "</div>" +
-      '<div class="service-metrics"><div class="mini-metric"><span>赠送余额</span><strong>' +
-      escapeHtml(formatCurrency(provider.grantedBalance, provider.currency)) +
-      '</strong></div><div class="mini-metric"><span>充值余额</span><strong>' +
-      escapeHtml(formatCurrency(provider.toppedUpBalance, provider.currency)) +
-      '</strong></div><div class="mini-metric"><span>余额 / 月预算</span><strong>' +
-      (provider.balanceRatio !== null ? formatPercent(provider.balanceRatio) : "未设置") +
-      '</strong></div><div class="mini-metric"><span>额度状态</span><strong>' +
-      (provider.totalBalance !== null && provider.minimumBalance !== null && provider.totalBalance < provider.minimumBalance
-        ? "低于提醒线"
-        : "正常") +
-      "</strong></div></div>"
-    : providerEmpty(
-        provider?.message || "DeepSeek 暂无数据",
-        "在电脑端填入 DeepSeek API Key 后自动读取官方余额。",
-      );
+      ringSvg(provider.balanceRatio || 0) +
+      "</div>"
+    : serviceEmpty(provider?.message || "DeepSeek 暂无数据", "在电脑端填入 DeepSeek API Key 后自动读取余额。");
   return (
     '<article class="service-card deepseek"><div class="service-head"><span class="service-icon">DS</span>' +
-    '<div class="service-heading-copy"><strong>DeepSeek API</strong><span>余额与账户安全线</span></div>' +
+    '<div class="service-heading-copy"><strong>DeepSeek API</strong><span>余额与安全线</span></div>' +
     providerBadge(provider) +
     "</div>" +
     body +
@@ -377,55 +307,36 @@ function deepseekCard(provider) {
   );
 }
 
-function opencodeCard(provider) {
+function meterServiceCard(kind, mark, title, subtitle, provider, mode) {
   const meters = Array.isArray(provider?.meters) ? provider.meters : [];
-  const primary = meters.find((meter) => meter.key === "monthly") || meters[0];
-  const body =
-    provider?.state === "connected" && primary
-      ? '<div class="service-main"><div><div class="service-value">' +
-        formatPercent(primary.remainingPercent) +
-        '</div><div class="service-caption">' +
-        escapeHtml(primary.label) +
-        "额度剩余 · US$" +
-        escapeHtml(provider.planPriceUsd) +
-        "/月</div></div>" +
-        ringSvg(primary.remainingPercent, "ring-svg big-ring") +
-        "</div>" +
-        quotaList(meters, "remaining")
-      : providerEmpty(
-          provider?.message || "OpenCode 暂无数据",
-          "使用带 Usage Read 权限的 OpenCode Console API Key。",
-        );
+  const primary =
+    mode === "opencode" ? meters.find((meter) => meter.key === "monthly") || meters[0] : meters[0];
+  const connected = provider?.state === "connected" && primary;
+  const value = connected ? formatPercent(primary.remainingPercent) : "—";
+  const label = mode === "opencode" ? "月额度" : primary?.label || "模型额度";
+  const caption = connected
+    ? mode === "opencode"
+      ? escapeHtml(provider.planLabel || "OpenCode Go") + " · " + escapeHtml(primary.label + "剩余")
+      : escapeHtml(primary.label) + " · agy CLI"
+    : provider?.message || title + " 暂无数据";
+  const body = connected
+    ? '<div class="service-main"><div class="service-main-copy"><div class="service-value">' +
+      value +
+      ' <small>剩余</small></div><div class="service-caption">' +
+      caption +
+      "</div></div></div>" +
+      compactProgress(label, primary.remainingPercent, formatPercent(primary.remainingPercent))
+    : serviceEmpty(caption, mode === "opencode" ? "使用有 Usage Read 权限的 Console API Key。" : "安装并登录 Antigravity CLI v1.5.22+。");
   return (
-    '<article class="service-card opencode"><div class="service-head"><span class="service-icon">OC</span>' +
-    '<div class="service-heading-copy"><strong>OpenCode Go</strong><span>5 小时 / 每周 / 每月</span></div>' +
-    providerBadge(provider) +
-    "</div>" +
-    body +
-    "</article>"
-  );
-}
-
-function antigravityCard(provider) {
-  const meters = Array.isArray(provider?.meters) ? provider.meters : [];
-  const primary = meters[0];
-  const body =
-    provider?.state === "connected" && primary
-      ? '<div class="service-main"><div><div class="service-value">' +
-        formatPercent(primary.remainingPercent) +
-        '</div><div class="service-caption">' +
-        escapeHtml(primary.label) +
-        "剩余 · 通过 agy CLI 读取</div></div>" +
-        ringSvg(primary.remainingPercent, "ring-svg big-ring") +
-        "</div>" +
-        quotaList(meters, "remaining")
-      : providerEmpty(
-          provider?.message || "Antigravity 暂无数据",
-          "安装并登录 Antigravity CLI v1.5.22+，插件只执行 agy usage。",
-        );
-  return (
-    '<article class="service-card antigravity"><div class="service-head"><span class="service-icon">AG</span>' +
-    '<div class="service-heading-copy"><strong>Gemini Anti-gravity</strong><span>模型组配额</span></div>' +
+    '<article class="service-card ' +
+    kind +
+    '"><div class="service-head"><span class="service-icon">' +
+    mark +
+    '</span><div class="service-heading-copy"><strong>' +
+    escapeHtml(title) +
+    "</strong><span>" +
+    escapeHtml(subtitle) +
+    "</span></div>" +
     providerBadge(provider) +
     "</div>" +
     body +
@@ -435,7 +346,7 @@ function antigravityCard(provider) {
 
 function renderServices(ai) {
   if (!ai) {
-    elements.services.innerHTML = providerEmpty("AI 服务尚未刷新");
+    elements.services.innerHTML = serviceEmpty("AI 服务尚未刷新");
     elements.providerCount.textContent = "0 / 3 已连接";
     return;
   }
@@ -443,7 +354,9 @@ function renderServices(ai) {
   const connected = providers.filter((provider) => provider?.state === "connected").length;
   elements.providerCount.textContent = connected + " / 3 已连接";
   elements.services.innerHTML =
-    deepseekCard(ai.deepseek) + opencodeCard(ai.opencode) + antigravityCard(ai.antigravity);
+    deepseekCard(ai.deepseek) +
+    meterServiceCard("opencode", "OC", "OpenCode Go", "5 小时 / 周 / 月额度", ai.opencode, "opencode") +
+    meterServiceCard("antigravity", "AG", "Gemini Anti-gravity", "模型组配额", ai.antigravity, "antigravity");
 }
 
 function setConnection(state, label) {
@@ -455,30 +368,23 @@ function setConnection(state, label) {
 }
 
 function showError(message) {
-  activeError = message || "";
-  if (activeError) {
-    elements.error.hidden = false;
-    elements.error.textContent = activeError;
-  } else {
-    elements.error.hidden = true;
-    elements.error.textContent = "";
-  }
+  const text = message || "";
+  elements.error.hidden = !text;
+  elements.error.textContent = text;
 }
 
 function renderSnapshot(payload) {
   const hardware = payload.hardware;
-  const ai = payload.ai;
   lastSuccessAt = Date.now();
   document.body.classList.remove("stale");
   showError("");
   setConnection("online", "已连接");
   elements.hostLine.textContent = hardware.host.hostName + " · " + hardware.host.osName;
-  elements.updated.textContent =
-    "最后更新 " + formatTime(hardware.sampledAtMs) + " · " + hardware.sampleDurationMs + " ms";
+  elements.updated.textContent = formatTime(hardware.sampledAtMs) + " · " + hardware.sampleDurationMs + " ms";
   elements.uptime.textContent = formatUptime(hardware.host.uptimeSeconds);
   elements.latency.textContent = "采样 " + hardware.sampleDurationMs + " ms";
   renderResources(hardware);
-  renderServices(ai);
+  renderServices(payload.ai);
 }
 
 async function poll() {
@@ -513,7 +419,6 @@ function updateClock() {
   elements.clock.textContent = new Intl.DateTimeFormat("zh-CN", {
     hour: "2-digit",
     minute: "2-digit",
-    second: "2-digit",
     hour12: false,
   }).format(new Date());
 }

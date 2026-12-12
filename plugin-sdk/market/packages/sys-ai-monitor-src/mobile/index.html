@@ -13,77 +13,80 @@
     <div class="ambient ambient-one" aria-hidden="true"></div>
     <div class="ambient ambient-two" aria-hidden="true"></div>
 
-    <header class="topbar">
-      <div class="brand">
-        <span class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 40 40">
-            <path d="M13 8h14a5 5 0 0 1 5 5v14a5 5 0 0 1-5 5H13a5 5 0 0 1-5-5V13a5 5 0 0 1 5-5Z" />
-            <path d="M12 20h5l3-7 4 14 3-7h3" />
-          </svg>
-        </span>
-        <div>
-          <strong>SYSTEM PULSE</strong>
-          <span id="host-line">正在连接电脑…</span>
+    <div class="device-shell">
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 40 40">
+              <path d="M13 8h14a5 5 0 0 1 5 5v14a5 5 0 0 1-5 5H13a5 5 0 0 1-5-5V13a5 5 0 0 1 5-5Z" />
+              <path d="M12 20h5l3-7 4 14 3-7h3" />
+            </svg>
+          </span>
+          <div class="brand-copy">
+            <strong>SYSTEM PULSE</strong>
+            <span id="host-line">正在连接电脑…</span>
+          </div>
         </div>
-      </div>
-      <div class="top-status">
-        <span id="clock">--:--</span>
-        <span class="connection-pill" id="connection-pill">
-          <i aria-hidden="true"></i>
-          <span>连接中</span>
-        </span>
-      </div>
-    </header>
 
-    <main class="shell">
-      <section class="intro">
-        <div>
-          <p class="eyebrow">LIVE TELEMETRY</p>
-          <h1>本机实时状态</h1>
-          <p id="updated-line">等待第一帧数据</p>
+        <div class="top-meta">
+          <span id="uptime" class="top-meta-item">运行 —</span>
+          <span id="sample-latency" class="top-meta-item">采样 —</span>
+          <span id="clock" class="clock">--:--</span>
+          <span class="connection-pill" id="connection-pill">
+            <i aria-hidden="true"></i>
+            <span>连接中</span>
+          </span>
         </div>
-        <div class="intro-meta">
-          <span id="uptime">运行时间 —</span>
-          <span id="sample-latency">采样 —</span>
-        </div>
-      </section>
+      </header>
+
+      <main class="dashboard">
+        <section class="monitor-pane" aria-labelledby="hardware-title">
+          <div class="pane-head">
+            <div>
+              <p class="eyebrow">HARDWARE</p>
+              <h1 id="hardware-title">资源监控</h1>
+            </div>
+            <span id="updated-line" class="pane-status">等待第一帧数据</span>
+          </div>
+          <div class="resource-grid" id="resource-grid" aria-live="polite">
+            <article class="skeleton-card"></article>
+            <article class="skeleton-card"></article>
+            <article class="skeleton-card"></article>
+            <article class="skeleton-card"></article>
+          </div>
+        </section>
+
+        <section class="service-pane" aria-labelledby="service-title">
+          <div class="pane-head">
+            <div>
+              <p class="eyebrow">AI SERVICES</p>
+              <h1 id="service-title">AI 订阅额度</h1>
+            </div>
+            <span id="provider-count" class="pane-status">0 / 3 已连接</span>
+          </div>
+          <div class="service-stack" id="service-stack" aria-live="polite">
+            <article class="skeleton-card"></article>
+            <article class="skeleton-card"></article>
+            <article class="skeleton-card"></article>
+          </div>
+        </section>
+      </main>
 
       <div id="error-banner" class="error-banner" role="alert" hidden></div>
+    </div>
 
-      <section class="section-head">
-        <div>
-          <p class="eyebrow">HARDWARE</p>
-          <h2>资源监控</h2>
-        </div>
-        <span class="live-label"><i aria-hidden="true"></i>1 秒刷新</span>
-      </section>
-
-      <section class="resource-grid" id="resource-grid" aria-live="polite">
-        <article class="skeleton-card"></article>
-        <article class="skeleton-card"></article>
-        <article class="skeleton-card"></article>
-        <article class="skeleton-card"></article>
-      </section>
-
-      <section class="section-head service-heading">
-        <div>
-          <p class="eyebrow">AI SERVICES</p>
-          <h2>订阅与额度</h2>
-        </div>
-        <span id="provider-count" class="neutral-label">0 / 3 已连接</span>
-      </section>
-
-      <section class="service-stack" id="service-stack" aria-live="polite">
-        <article class="skeleton-card tall"></article>
-        <article class="skeleton-card tall"></article>
-        <article class="skeleton-card tall"></article>
-      </section>
-
-      <footer class="footer">
-        <span>Kitova · 局域网只读视图</span>
-        <span>数据不会上传云端</span>
-      </footer>
-    </main>
+    <div class="portrait-gate" role="status">
+      <span class="rotate-icon" aria-hidden="true">
+        <svg viewBox="0 0 80 80">
+          <rect x="22" y="7" width="36" height="66" rx="8" />
+          <path d="M33 13h14M34 67h12" />
+          <path d="M64 29a25 25 0 0 1 2 24M16 29a25 25 0 0 0-2 24" />
+          <path d="M57 24h10v10M23 56H13V46" />
+        </svg>
+      </span>
+      <strong>请横屏使用</strong>
+      <span>横屏后一页展示全部系统资源与 AI 订阅额度</span>
+    </div>
 
     <script type="module" src="/app.js"></script>
   </body>
