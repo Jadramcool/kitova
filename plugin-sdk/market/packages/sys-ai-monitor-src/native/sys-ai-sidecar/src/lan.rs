@@ -13,6 +13,8 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+const TOKEN_COOKIE: &str = "kitova_sysai_token";
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LanSnapshot {
@@ -243,6 +245,21 @@ fn handle_connection(
     reader
         .read_line(&mut request_line)
         .map_err(|error| error.to_string())?;
+    let mut cookie_header = String::new();
+    loop {
+        let mut header_line = String::new();
+        let read = reader
+            .read_line(&mut header_line)
+            .map_err(|error| error.to_string())?;
+        if read == 0 || header_line == "\r\n" || header_line == "\n" {
+            break;
+        }
+        if let Some((name, value)) = header_line.split_once(':') {
+            if name.eq_ignore_ascii_case("cookie") {
+                cookie_header = value.trim().to_string();
+            }
+        }
+    }
     let mut parts = request_line.split_whitespace();
     let method = parts.next().unwrap_or_default();
     let target = parts.next().unwrap_or_default();
@@ -253,16 +270,19 @@ fn handle_connection(
             "text/plain; charset=utf-8",
             b"Method Not Allowed",
             false,
+            None,
         );
     }
     let (path, token) = split_target(target);
-    if !token_matches(expected_token, token) {
+    let cookie_token = token_from_cookie(&cookie_header).unwrap_or("");
+    if !request_authorized(expected_token, token, cookie_token) {
         return write_response(
             &mut stream,
             401,
             "text/html; charset=utf-8",
             "<!doctype html><meta charset=utf-8><title>401</title><h1>访问令牌无效</h1><p>请重新扫描桌面端二维码。</p>".as_bytes(),
             false,
+            None,
         );
     }
 
@@ -293,7 +313,8 @@ fn handle_connection(
             200,
             "application/json; charset=utf-8",
             &body,
-            true,
+            false,
+            None,
         );
     }
 
@@ -311,6 +332,7 @@ fn handle_connection(
             "text/plain; charset=utf-8",
             b"Not Found",
             false,
+            None,
         );
     };
     let file_path = plugin_dir.join("mobile").join(relative);
@@ -323,6 +345,7 @@ fn handle_connection(
                 "text/plain; charset=utf-8",
                 b"Not Found",
                 false,
+                None,
             )
         }
     };
@@ -332,6 +355,7 @@ fn handle_connection(
         content_type(relative),
         &body,
         relative == "index.html",
+        (relative == "index.html").then_some(expected_token),
     )
 }
 
@@ -341,6 +365,7 @@ fn write_response(
     content_type: &str,
     body: &[u8],
     html_page: bool,
+    set_cookie: Option<&str>,
 ) -> Result<(), String> {
     let reason = match status {
         200 => "OK",
@@ -354,8 +379,15 @@ fn write_response(
     } else {
         "default-src 'none'"
     };
+    let cookie = set_cookie
+        .map(|token| {
+            format!(
+                "Set-Cookie: {TOKEN_COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=28800\r\n"
+            )
+        })
+        .unwrap_or_default();
     let header = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: {csp}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: {csp}\r\n{cookie}Connection: close\r\n\r\n",
         body.len()
     );
     stream
@@ -373,6 +405,17 @@ fn content_type(path: &str) -> &'static str {
         "svg" => "image/svg+xml",
         _ => "application/octet-stream",
     }
+}
+
+fn token_from_cookie(cookie_header: &str) -> Option<&str> {
+    cookie_header.split(';').find_map(|pair| {
+        let (name, value) = pair.trim().split_once('=')?;
+        (name == TOKEN_COOKIE && !value.is_empty()).then_some(value)
+    })
+}
+
+fn request_authorized(expected: &str, query_token: &str, cookie_token: &str) -> bool {
+    token_matches(expected, query_token) || token_matches(expected, cookie_token)
 }
 
 fn split_target(target: &str) -> (&str, &str) {
@@ -468,6 +511,15 @@ mod tests {
         assert!(token_matches("secret", "secret"));
         assert!(!token_matches("secret", "secrez"));
         assert!(!token_matches("", ""));
+    }
+
+    #[test]
+    fn cookie_token_is_extracted_and_authorizes_subresources() {
+        let cookie = "other=1; kitova_sysai_token=secret; theme=dark";
+        assert_eq!(token_from_cookie(cookie), Some("secret"));
+        assert!(request_authorized("secret", "", "secret"));
+        assert!(request_authorized("secret", "secret", ""));
+        assert!(!request_authorized("secret", "", "wrong"));
     }
 
     #[test]
