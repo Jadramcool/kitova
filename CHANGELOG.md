@@ -7,6 +7,34 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.2.0-beta.4] - 2026-12-14
+
+### 变更
+
+- **宿主与插件拆成两个发布单元**
+  - 新增 `check:host` / `check:plugins`，`pnpm run check` 保持聚合门禁
+  - 宿主与插件测试、lint 配置拆分；CI 在同一个必需检查内分两步执行
+  - 新增 `check_versions.py --scope host|plugins` 与 `apiVersion` / `minHostVersion`
+    兼容校验
+- **市场产物锁与独立 Market Build**
+  - 新增 `plugin-sdk/market/artifact.json`：宿主版本、index 哈希与插件源码摘要
+  - ZIP 固定时间戳与条目顺序，生成的 JSON / plugin.json 统一 LF
+  - 宿主 `beforeBuildCommand` 校验市场锁；新增 `Market Build` 工作流构建并上传
+    `plugin-sdk/market` artifact
+- **市场可靠性**
+  - 按 SemVer 判断更新；市场版本较低时显示“本地较新”，不诱导降级
+  - 安装时校验包内 `plugin.json.version` 与市场条目一致
+  - 流式下载进度、下载阶段取消、单任务互斥，新增
+    `market_install_status` / `market_install_cancel`
+  - 每个市场源缓存最近一次成功索引，拉取失败时回退并标记缓存时间
+
+### 修复
+
+- 发布工作流删除没有 tag ref 的 draft Release 时返回 422
+- Windows CI 预取 sys-ai sidecar 依赖，修复离线检查缺少 `if-addrs`
+- 市场构建在 GitHub Windows runner 上的 Python 中文输出编码崩溃
+- 源码摘要改为换行无关，修复 CRLF 工作树与 LF CI 检出不一致
+
 ## [0.2.0-beta.3] - 2026-12-14
 
 ### 新增
