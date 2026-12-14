@@ -109,7 +109,7 @@ pnpm run generate:icons  # 生成 SVG / PNG / ICO / ICNS；需要本机 Chrome �
 | `plugin-sdk/market/packages/image-toolkit-src/`    | 批量图片压缩 / 转换 / 缩放 / 裁剪 / 水印                                                                                                         | **v1.0.0** |
 | `plugin-sdk/market/packages/file-toolkit-src/`     | 批量重命名 / 哈希 / 重复文件、原生 sidecar                                                                                                       | **v1.0.1** |
 | `plugin-sdk/market/packages/network-toolbox-src/`  | 一键断网 / 全机上行限速 / 适配器状态 / 网络诊断 / DNS 助手、UAC sidecar                                                                          | **v1.0.0** |
-| `plugin-sdk/market/packages/sys-ai-monitor-src/`   | CPU / GPU / 内存 / 网络 / 磁盘监控，DeepSeek / OpenCode Go / Antigravity 配额，手机局域网视图、原生 sidecar                                      | **v1.3.0** |
+| `plugin-sdk/market/packages/sys-ai-monitor-src/`   | CPU / GPU / 内存 / 网络 / 磁盘监控，DeepSeek / OpenCode Go / Antigravity 配额，手机局域网视图、原生 sidecar                                      | **v1.4.0** |
 | `plugin-sdk/market/packages/api-workbench-src/`    | HTTP 请求 / 环境变量 / 历史 / cURL                                                                                                               | **v1.0.0** |
 | `plugin-sdk/market/packages/flutter-packager-src/` | Flutter 运行调试 / launch.json 抽屉 / 内嵌 DevTools / JSON 网络检查 / Android·iOS·Windows 打包 / 真实环境配置 / NSIS / 规范产物命名 / 测试 / Git | **v1.1.1** |
 | `plugin-sdk/market/packages/local-search-src/`     | Everything 后台实时 provider、分类搜索、文本/图片预览、打开 / 定位 / 复制路径                                                                    | **v0.5.0** |

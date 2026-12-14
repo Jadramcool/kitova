@@ -29,15 +29,12 @@
         </div>
 
         <div class="top-meta">
-          <span id="uptime" class="top-meta-item">运行 —</span>
-          <span id="sample-latency" class="top-meta-item">采样 —</span>
           <button id="fullscreen-button" class="fullscreen-button" type="button" aria-label="一键全屏" aria-pressed="false">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M8 3H3v5M16 3h5v5M21 16v5h-5M3 16v5h5" />
             </svg>
             <span>全屏</span>
           </button>
-          <span id="clock" class="clock">--:--</span>
           <span class="connection-pill" id="connection-pill">
             <i aria-hidden="true"></i>
             <span>连接中</span>
@@ -46,14 +43,7 @@
       </header>
 
       <main class="dashboard">
-        <section class="monitor-pane" aria-labelledby="hardware-title">
-          <div class="pane-head">
-            <div>
-              <p class="eyebrow">HARDWARE</p>
-              <h1 id="hardware-title">资源监控</h1>
-            </div>
-            <span id="updated-line" class="pane-status">等待第一帧数据</span>
-          </div>
+        <section class="monitor-pane" aria-label="资源监控">
           <div class="resource-grid" id="resource-grid" aria-live="polite">
             <article class="skeleton-card"></article>
             <article class="skeleton-card"></article>
@@ -62,14 +52,7 @@
           </div>
         </section>
 
-        <section class="service-pane" aria-labelledby="service-title">
-          <div class="pane-head">
-            <div>
-              <p class="eyebrow">AI SERVICES</p>
-              <h1 id="service-title">AI 订阅额度</h1>
-            </div>
-            <span id="provider-count" class="pane-status">0 / 3 已连接</span>
-          </div>
+        <section class="service-pane" aria-label="AI 订阅额度">
           <div class="service-stack" id="service-stack" aria-live="polite">
             <article class="skeleton-card"></article>
             <article class="skeleton-card"></article>
