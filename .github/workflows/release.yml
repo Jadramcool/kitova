@@ -171,6 +171,48 @@ jobs:
           tauriScript: pnpm tauri
           args: ""
 
+      - name: Rewrite updater URLs to browser downloads
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $dir = Join-Path $env:RUNNER_TEMP "kitova-updater-json"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $manifestPath = Join-Path $dir "latest.json"
+
+          gh release download $tag --repo $env:GITHUB_REPOSITORY --pattern latest.json --dir $dir --clobber
+          if ($LASTEXITCODE -ne 0) {
+            throw "Failed to download latest.json from $tag"
+          }
+
+          # tauri-action writes api.github.com asset URLs. Some proxy setups
+          # reject that host with 403; resolve the numeric asset ids to names
+          # and switch to stable browser download URLs instead.
+          $manifest = Get-Content $manifestPath -Raw | ConvertFrom-Json
+          $ids = @(
+            $manifest.platforms.PSObject.Properties.Value |
+              ForEach-Object {
+                if ($_.url -match '/releases/assets/(\d+)$') { $matches[1] }
+              } |
+              Sort-Object -Unique
+          )
+          $map = @{}
+          foreach ($id in $ids) {
+            $name = gh api "repos/$env:GITHUB_REPOSITORY/releases/assets/$id" --jq '.name'
+            if ($LASTEXITCODE -ne 0) {
+              throw "Failed to resolve release asset $id"
+            }
+            $map[$id] = $name
+          }
+          $map | ConvertTo-Json | Set-Content (Join-Path $dir "assets.json") -Encoding utf8NoBOM
+
+          python scripts/rewrite_updater_json.py $manifestPath --repo $env:GITHUB_REPOSITORY --tag $tag --assets-json (Join-Path $dir "assets.json")
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          gh release upload $tag $manifestPath --repo $env:GITHUB_REPOSITORY --clobber
+          if ($LASTEXITCODE -ne 0) {
+            throw "Failed to upload rewritten latest.json"
+          }
+
       - name: Verify updater artifacts
         shell: pwsh
         run: |

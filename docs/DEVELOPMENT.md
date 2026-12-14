@@ -12,9 +12,9 @@
 - `master` 已启用 `Windows / full check` 必需检查；最近一次全量门禁和 Windows CI
   均通过。
 - 当前主线已完成 Windows CI、Beta 更新链路、应用内更新和对应宿主状态机测试；
-  `v0.2.0-beta.1`、`v0.2.0-beta.2`、`v0.2.0-beta.3` 与固定 `updater-beta`
-  通道已正式发布。`0.2.0-beta.4` 已进入发布准备：先以草稿构建验证更新产物，
-  确认后再切换更新通道，并完成真实的应用内下载、安装、重启和数据保留验收。
+  `v0.2.0-beta.1`、`v0.2.0-beta.2`、`v0.2.0-beta.3`、`v0.2.0-beta.4` 与固定
+  `updater-beta` 通道已正式发布。beta.4 已从 beta.2 完成真实应用内下载、安装、
+  自动重启和数据保留验收；下一步是签名失败路径验收与后续 Beta。
 
 ### 宿主与插件系统
 
@@ -56,9 +56,13 @@
   - `Windows CI`：在 `windows-latest` 执行完整 `pnpm run check`。
   - `Beta Release`：手动触发，构建 NSIS、生成 `.sig` 和 `latest.json`，可选发布并
     更新固定 `updater-beta` 清单入口。
-- `v0.2.0-beta.1`、`v0.2.0-beta.2` 与 `v0.2.0-beta.3` 已通过 `publish=true`
-  正式发布为 GitHub Pre-release，包含 NSIS 安装包、`.exe.sig` 和 `latest.json`；
-  固定 `updater-beta` Release 已同步维护可变 `latest.json`。
+- `v0.2.0-beta.1`、`v0.2.0-beta.2`、`v0.2.0-beta.3` 与 `v0.2.0-beta.4` 已通过
+  `publish=true` 正式发布为 GitHub Pre-release，包含 NSIS 安装包、`.exe.sig` 和
+  `latest.json`；固定 `updater-beta` Release 已同步维护可变 `latest.json`。
+- 升级链路已完成一次真实端到端验收：已安装 beta.2 → 检查到 beta.4 → 下载 →
+  安装 → 自动重启；升级后市场源、8 个插件、市场缓存、剪贴板历史与授权记录均保留。
+- 发布工作流会把 `latest.json` 的 GitHub API 资产地址改写为
+  `github.com/.../releases/download/...`，避免系统代理环境返回 403。
 - 更新端点已返回 `200` 且 JSON 通过校验；本地安装 Beta 后，客户端检查更新已能
   正确返回“当前已经是最新版本”。
 - 设置页「更新」分区已支持手动检查、下载进度、取消下载、安装与宿主重启；下载和
@@ -91,10 +95,11 @@
       清单均已更新。
 - [x] 发布 `v0.2.0-beta.3`（2026-12-14），草稿构建、NSIS、`.exe.sig`、
       `latest.json` 与 `updater-beta` 清单均已验证并切换。
-- [ ] 发布 `0.2.0-beta.4` 草稿并验证 NSIS、`.exe.sig` 与 `latest.json` 产物，
-      确认后再以 `publish=true` 切换更新通道。
-- [ ] 从 `0.2.0-beta.3` 完成真实应用内下载、取消、重试、安装和重启验收。
-- [ ] 验证升级后插件、配置、市场缓存和用户数据不丢失。
+- [x] 发布 `v0.2.0-beta.4`（2026-12-14），草稿构建、NSIS、`.exe.sig`、
+      `latest.json` 与 `updater-beta` 清单均已验证并切换。
+- [x] 从已安装的 `0.2.0-beta.2` 完成真实应用内下载、安装和自动重启，升级到
+      `0.2.0-beta.4`。
+- [x] 验证升级后插件、配置、市场缓存和用户数据不丢失。
 - [ ] 验证签名失败时会拒绝安装，并给出可恢复的错误提示。
 
 ### P1：兼容性与发布质量

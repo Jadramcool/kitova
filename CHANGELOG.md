@@ -31,6 +31,7 @@
 ### 修复
 
 - 发布工作流删除没有 tag ref 的 draft Release 时返回 422
+- 更新清单改用浏览器下载 URL，避免经系统代理时 GitHub API 资产地址返回 403
 - Windows CI 预取 sys-ai sidecar 依赖，修复离线检查缺少 `if-addrs`
 - 市场构建在 GitHub Windows runner 上的 Python 中文输出编码崩溃
 - 源码摘要改为换行无关，修复 CRLF 工作树与 LF CI 检出不一致

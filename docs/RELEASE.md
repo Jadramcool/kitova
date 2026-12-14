@@ -61,8 +61,13 @@ https://github.com/Jadramcool/kitova/releases/download/updater-beta/latest.json
 每个 Beta 版本创建独立的 GitHub Pre-release：
 
 ```text
-v0.2.0-beta.2
+v0.2.0-beta.4
 ```
+
+发布工作流会在 tauri-action 上传后重写 `latest.json`，把
+`api.github.com/.../releases/assets/<id>` 替换为
+`github.com/.../releases/download/<tag>/<asset>`。部分代理环境只放行
+`github.com`，旧客户端请求 API 资产地址会收到 403。
 
 安装包、`.sig` 和 `latest.json` 上传到版本化 Release。工作流最后把
 `latest.json` 复制到 `updater-beta` Release，客户端只通过该固定入口更新。
