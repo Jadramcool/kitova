@@ -7,13 +7,14 @@
 
 ### 版本与主干
 
-- 当前开发基线为 **`0.2.0-beta.2`**，`package.json`、`src-tauri/Cargo.toml` 和
+- 当前开发基线为 **`0.2.0-beta.3`**，`package.json`、`src-tauri/Cargo.toml` 和
   `src-tauri/tauri.conf.json` 三处版本一致。
 - `master` 已启用 `Windows / full check` 必需检查；最近一次全量门禁和 Windows CI
   均通过。
 - 当前主线已完成 Windows CI、Beta 更新链路、应用内更新和对应宿主状态机测试；
-  `v0.2.0-beta.1` 与固定 `updater-beta` 通道已正式发布。下一阶段是准备后续 Beta，
-  完成真实的应用内下载、安装、重启和数据保留验收。
+  `v0.2.0-beta.1`、`v0.2.0-beta.2` 与固定 `updater-beta` 通道已正式发布。
+  `0.2.0-beta.3` 已进入发布准备：先以草稿构建验证更新产物，确认后再切换更新通道，
+  并完成真实的应用内下载、安装、重启和数据保留验收。
 
 ### 宿主与插件系统
 
@@ -39,6 +40,8 @@
 - 插件市场仍按本地开发市场运行：只维护 `plugin-sdk/market/index.json`、当前引用的
   ZIP 和本地默认市场副本；线上服务、账号、评论、排行榜和第三方提交均未实现。
 - 工作树的本地市场清单以 [`plugin-sdk/market/index.json`](../plugin-sdk/market/index.json) 为准；其中本地搜索是快捷面板实时结果 provider 的首个接入方。
+- 系统与 AI 监控 1.4.0 已作为新市场插件加入；Flutter 调试工作台已升级到 2.3.1，
+  包含 ADB 无线调试与扫码配对。两者都随 `0.2.0-beta.3` 进入发布准备。
 - 二维码、文本工具等源码保留在仓库中，但当前未上架；源码存在不等于市场已发布。
 - 二维码已从宿主抽离为独立市场插件 + Rust sidecar。生成侧 50 张可扫码验收为
   **50/50** UTF-8 原始字节一致；真实手机 50 张照片门禁按用户决定暂缓。
@@ -53,11 +56,11 @@
   - `Windows CI`：在 `windows-latest` 执行完整 `pnpm run check`。
   - `Beta Release`：手动触发，构建 NSIS、生成 `.sig` 和 `latest.json`，可选发布并
     更新固定 `updater-beta` 清单入口。
-- `v0.2.0-beta.1` 已通过 `publish=true` 正式发布为 GitHub Pre-release，包含 NSIS
-  安装包、`.exe.sig` 和 `latest.json`；固定 `updater-beta` Release 已同步维护可变
-  `latest.json`。
-- 更新端点已返回 `200` 且 JSON 通过校验；本地安装 `0.2.0-beta.1` 后，客户端检查更新
-  已成功返回“当前已经是最新版本”。
+- `v0.2.0-beta.1` 与 `v0.2.0-beta.2` 已通过 `publish=true` 正式发布为 GitHub
+  Pre-release，包含 NSIS 安装包、`.exe.sig` 和 `latest.json`；固定 `updater-beta`
+  Release 已同步维护可变 `latest.json`。
+- 更新端点已返回 `200` 且 JSON 通过校验；本地安装 Beta 后，客户端检查更新已能
+  正确返回“当前已经是最新版本”。
 - 设置页「更新」分区已支持手动检查、下载进度、取消下载、安装与宿主重启；下载和
   安装运行在 Rust 宿主后台任务中，设置页通过 `updater_status` 轮询进度。
 - 宿主状态机已覆盖未检查时禁止下载 / 安装、检查成功 / 空结果 / 错误、取消限制和
@@ -65,8 +68,8 @@
 
 ### 质量与兼容性
 
-- 2026-11-29 最近一次完整门禁通过：前端 766 项测试、主宿主 Rust 288 项测试通过，
-  2 项按设计忽略；Clippy、格式检查和全部插件构建 / 测试通过。
+- 2026-12-14 最近一次完整门禁通过：前端 110 个测试文件 / 858 项测试、主宿主 Rust
+  332 项测试通过，2 项按设计忽略；Clippy、格式检查和全部插件构建 / 测试通过。
 - Windows 11 26200 已完成主要功能和窗口冒烟；Windows 10 尚未实机验证。
 - 150% 显示缩放已通过；100% / 125% 尚未回归。
 - 浅色启动与深色 token 已验证；系统深浅主题实机切换和高对比度模式仍待验证。
@@ -83,7 +86,11 @@
       `https://github.com/Jadramcool/kitova/releases/download/updater-beta/latest.json`
       返回 `200` 并指向当前 Beta。
 - [x] 安装 `0.2.0-beta.1` 作为升级基线，确认客户端检查更新返回“当前已经是最新版本”。
-- [ ] 准备并发布 `0.2.0-beta.2`，完成真实应用内下载、取消、重试、安装和重启验收。
+- [x] 发布 `v0.2.0-beta.2`（2026-12-07），版本化 Pre-release 与 `updater-beta`
+      清单均已更新。
+- [ ] 发布 `0.2.0-beta.3` 草稿并验证 NSIS、`.exe.sig` 与 `latest.json` 产物，
+      确认后再以 `publish=true` 切换更新通道。
+- [ ] 从 `0.2.0-beta.2` 完成真实应用内下载、取消、重试、安装和重启验收。
 - [ ] 验证升级后插件、配置、市场缓存和用户数据不丢失。
 - [ ] 验证签名失败时会拒绝安装，并给出可恢复的错误提示。
 

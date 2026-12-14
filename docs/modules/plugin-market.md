@@ -67,7 +67,7 @@ market_install
 `plugin-sdk/market/index.json` 才是当前维护入口；`scripts/make_demo_market.py`
 仅用于开发态重建 ZIP、校验哈希并立即同步默认市场。
 
-当前主市场索引上架 `json-formatter@1.0.0`、`image-toolkit@1.0.0`、`file-toolkit@1.0.1`、`network-toolbox@1.0.0`、`api-workbench@1.0.0` 与 `flutter-packager@1.1.1`。其他源码目录可以继续保留，
+当前主市场索引上架 `json-formatter@1.0.0`、`image-toolkit@1.0.0`、`file-toolkit@1.0.1`、`network-toolbox@1.4.0`、`api-workbench@1.0.0`、`local-search@0.5.0`、`flutter-packager@2.3.1` 与 `sys-ai-monitor@1.4.0`。其他源码目录可以继续保留，
 但不会因为目录存在而自动出现在市场中。
 
 ## 2. 当前文件与代码

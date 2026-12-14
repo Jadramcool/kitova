@@ -7,7 +7,7 @@
 
 ## 版本
 
-当前版本：**0.2.0-beta.2**
+当前版本：**0.2.0-beta.3**
 
 版本号单一来源为 `package.json` 的 `version` 字段，`src-tauri/Cargo.toml` 与 `src-tauri/tauri.conf.json` 与之保持同步；
 前端界面通过 Vite `define` 在构建期注入 `__APP_VERSION__`，不存在硬编码。
@@ -97,22 +97,22 @@ pnpm run generate:icons  # 生成 SVG / PNG / ICO / ICNS；需要本机 Chrome �
 源码存在不等于市场已上架。当前本地开发市场上架 JSON 工具、图片工具箱、文件工具箱、网络工具箱、API 工作台、本地搜索、Flutter 调试工作台与系统·AI 监控；其余源码保留用于开发、
 参考或后续重新上架。
 
-| 源码                                               | 用途                                                                                                                                             | 当前市场   |
-| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ---------- |
-| `plugin-sdk/examples/hello-plugin/`                | 存储 / 剪贴板 / 通知 / 热键最小示例                                                                                                              | 未上架     |
-| `plugin-sdk/market/packages/note-src/`             | 轻量速记与插件私有存储                                                                                                                           | 未上架     |
-| `plugin-sdk/market/packages/password-gen-src/`     | 安全随机密码生成                                                                                                                                 | 未上架     |
-| `plugin-sdk/market/packages/sysinfo-src/`          | 系统信息与 JSON-RPC 原生 sidecar                                                                                                                 | 未上架     |
-| `plugin-sdk/market/packages/json-formatter-src/`   | JSON 解析、格式化、树、比对与导出                                                                                                                | **v1.0.0** |
-| `plugin-sdk/market/packages/qrcode-src/`           | Vue + Rust sidecar 二维码工具                                                                                                                    | 未上架     |
-| `plugin-sdk/market/packages/text-kit-src/`         | 文本编码 / 解析 / 生成 / 命名工具                                                                                                                | 未上架     |
-| `plugin-sdk/market/packages/image-toolkit-src/`    | 批量图片压缩 / 转换 / 缩放 / 裁剪 / 水印                                                                                                         | **v1.0.0** |
-| `plugin-sdk/market/packages/file-toolkit-src/`     | 批量重命名 / 哈希 / 重复文件、原生 sidecar                                                                                                       | **v1.0.1** |
-| `plugin-sdk/market/packages/network-toolbox-src/`  | 一键断网 / 全机上行限速 / 适配器状态 / 网络诊断 / DNS 助手、UAC sidecar                                                                          | **v1.0.0** |
-| `plugin-sdk/market/packages/sys-ai-monitor-src/`   | CPU / GPU / 内存 / 网络 / 磁盘监控，DeepSeek / OpenCode Go / Antigravity 配额，手机局域网视图、原生 sidecar                                      | **v1.4.0** |
-| `plugin-sdk/market/packages/api-workbench-src/`    | HTTP 请求 / 环境变量 / 历史 / cURL                                                                                                               | **v1.0.0** |
-| `plugin-sdk/market/packages/flutter-packager-src/` | Flutter 运行调试 / launch.json 抽屉 / 内嵌 DevTools / JSON 网络检查 / Android·iOS·Windows 打包 / 真实环境配置 / NSIS / 规范产物命名 / 测试 / Git | **v1.1.1** |
-| `plugin-sdk/market/packages/local-search-src/`     | Everything 后台实时 provider、分类搜索、文本/图片预览、打开 / 定位 / 复制路径                                                                    | **v0.5.0** |
+| 源码                                               | 用途                                                                                                                                                                      | 当前市场   |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
+| `plugin-sdk/examples/hello-plugin/`                | 存储 / 剪贴板 / 通知 / 热键最小示例                                                                                                                                       | 未上架     |
+| `plugin-sdk/market/packages/note-src/`             | 轻量速记与插件私有存储                                                                                                                                                    | 未上架     |
+| `plugin-sdk/market/packages/password-gen-src/`     | 安全随机密码生成                                                                                                                                                          | 未上架     |
+| `plugin-sdk/market/packages/sysinfo-src/`          | 系统信息与 JSON-RPC 原生 sidecar                                                                                                                                          | 未上架     |
+| `plugin-sdk/market/packages/json-formatter-src/`   | JSON 解析、格式化、树、比对与导出                                                                                                                                         | **v1.0.0** |
+| `plugin-sdk/market/packages/qrcode-src/`           | Vue + Rust sidecar 二维码工具                                                                                                                                             | 未上架     |
+| `plugin-sdk/market/packages/text-kit-src/`         | 文本编码 / 解析 / 生成 / 命名工具                                                                                                                                         | 未上架     |
+| `plugin-sdk/market/packages/image-toolkit-src/`    | 批量图片压缩 / 转换 / 缩放 / 裁剪 / 水印                                                                                                                                  | **v1.0.0** |
+| `plugin-sdk/market/packages/file-toolkit-src/`     | 批量重命名 / 哈希 / 重复文件、原生 sidecar                                                                                                                                | **v1.0.1** |
+| `plugin-sdk/market/packages/network-toolbox-src/`  | 一键断网 / 全机上行限速 / 适配器状态 / 网络诊断 / DNS 助手、UAC sidecar                                                                                                   | **v1.4.0** |
+| `plugin-sdk/market/packages/sys-ai-monitor-src/`   | CPU / GPU / 内存 / 网络 / 磁盘监控，DeepSeek / OpenCode Go / Antigravity 配额，手机局域网视图、原生 sidecar                                                               | **v1.4.0** |
+| `plugin-sdk/market/packages/api-workbench-src/`    | HTTP 请求 / 环境变量 / 历史 / cURL                                                                                                                                        | **v1.0.0** |
+| `plugin-sdk/market/packages/flutter-packager-src/` | Flutter 运行调试 / ADB 无线调试与扫码配对 / launch.json 抽屉 / 内嵌 DevTools / JSON 网络检查 / Android·iOS·Windows 打包 / 真实环境配置 / NSIS / 规范产物命名 / 测试 / Git | **v2.3.1** |
+| `plugin-sdk/market/packages/local-search-src/`     | Everything 后台实时 provider、分类搜索、文本/图片预览、打开 / 定位 / 复制路径                                                                                             | **v0.5.0** |
 
 剪贴板历史是系统工具能力（见 [docs/modules/clipboard-history.md](docs/modules/clipboard-history.md)），
 不再以独立示例插件形式提供。

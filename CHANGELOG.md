@@ -7,51 +7,26 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
-## [0.2.0-beta.2] - 2026-12-07
-
-### 变更
-
-- **UI 信息层级与提示清理**
-  - 快捷面板移除页面级统计、重复扫描/排序标签、重复插件结果状态和例行成功提示
-  - 命令面板入口收敛到全局标题栏，删除侧栏与工作台重复入口
-  - 工作台搜索改为纯筛选，执行统一回到结果卡片
-  - 插件、工具库、插件市场和工作台的页面标题只说明任务，数量统一留在筛选器旁
-  - 删除“无描述”“未设置”等重复占位，以及实现过程、开发路径和自动刷新等系统噪音
-  - 错误、进度、待处理等影响决策的状态提示保持不变
-
-### 文档
-
-- 在 UI 规范中补充数量归属、状态反馈和低价值提示约束。
-
-## [0.2.0-beta.1] - 2026-11-30
+## [0.2.0-beta.3] - 2026-12-14
 
 ### 新增
 
-- **Windows CI 与发布基础设施**
-  - GitHub Actions 在 `windows-latest` 执行完整 `pnpm run check`
-  - `master` 要求 `Windows / full check` 通过后才能合并
-  - Rust target 与依赖缓存覆盖宿主及所有官方插件 sidecar
-- **Tauri Beta 更新链路**
-  - 加入 `tauri-plugin-updater` 与 NSIS updater 产物
-  - GitHub `release` Environment 保存更新签名密钥
-  - 手动触发的 Beta Release 工作流发布版本化 Pre-release
-  - 固定 `updater-beta` Release 作为可变更新清单入口
-  - 设置页支持检查更新、下载进度、取消下载与安装重启
-
-### 注意
-
-- 当前发布包未配置 Windows Authenticode 证书，Windows 仍可能显示“未知发布者”。
-- 更新包本身使用 Tauri 更新签名校验，不能与 Authenticode 混为一谈。
-
-## [Unreleased]
-
-### 新增
-
+- **系统与 AI 监控 1.4.0（新市场插件）**
+  - CPU / GPU / 内存 / 网络 / 磁盘实时采样，聚合 DeepSeek、OpenCode Go、Antigravity 配额，原生 sidecar
+  - 按需启用的手机局域网视图，启动时生成一次性访问令牌，默认不监听端口
+  - 手机端横屏单屏展示、竖屏视口 CSS 自动旋转、沉浸式布局、一键全屏与 OLED 防烧屏
+- **Flutter 调试工作台 2.2.0 / 2.3.x：ADB 无线调试**
+  - 内置 ADB 无线调试抽屉：Platform-Tools 检测、USB / Wi-Fi 设备列表、配对码配对、mDNS 自动发现与连接
+  - Android 11+ 支持官方 `WIFI:T:ADB` 扫码配对，密码只驻留 sidecar 内存，二维码约 2 分钟有效
+  - ADB 仅开放固定操作白名单，地址参数校验，配对输入加固；连接成功后自动刷新并选中无线真机
 - 快捷面板支持已安装、已授权插件由宿主按需启动隐藏 provider 并注册实时结果。输入 query 会转发给插件，结果按来源展示；选择后只把插件内结果 ID 交回发布结果的插件页面。
 - 本地搜索 0.5.0 通过 `launcherProvider` 提供后台实时结果，无需先打开本地搜索窗口。新增权限 `launcher:provide`，升级后需重新授权；接入见[开发指南](docs/PLUGIN_LAUNCHER_RESULTS.md)。
 
 ### 变更
 
+- **快捷面板外观与结果层级**
+  - 收紧快捷面板外壳、结果分组与键盘选中态视觉
+  - 插件实时结果限制数量并统一移到固定项与 Kitova 工具之后
 - **Flutter 调试工作台 2.1.0：独立顶部工作流栏**
   - 将调试、打包和 Git 从宿主标题栏移入插件独立顶部工作流栏，三个主模式始终完整可见
   - 选中模式使用高对比整块状态，项目信息、运行状态、刷新与主操作集中在同一工作流栏
@@ -71,6 +46,11 @@
 
 ### 修复
 
+- **系统与 AI 监控手机端**
+  - 修复局域网视图启动后无法连接的问题，恢复令牌与静态资源鉴权链路
+  - 手机端从竖屏重排改为横屏单屏版式，避免内容超出视口
+- **ADB 无线调试**
+  - 延长宿主 `native_call` 对 ADB 长操作的超时，避免配对 / 连接被提前中断
 - **Flutter 调试工作台 1.1.4：项目 SDK 与 Android 跨盘构建兼容**
   - SDK 解析新增项目 `android/local.properties` 的 `flutter.sdk`，避免 monorepo 子工程错误落到 PATH SDK
   - Windows 下 Pub 缓存与项目跨盘时自动关闭 Kotlin 增量编译，规避第三方插件 Kotlin 缓存失败
@@ -1022,3 +1002,39 @@
 - README 权限表：`window` 此前标成「宿主侧强制」，但它**没有任何一处 `require` 校验**
   （内置动作由宿主自身执行，插件动作通道未开放），已改为如实标注
 - `src/main.ts` 缺文件末尾换行，导致 `format:check` 失败
+
+## [0.2.0-beta.2] - 2026-12-07
+
+### 变更
+
+- **UI 信息层级与提示清理**
+  - 快捷面板移除页面级统计、重复扫描/排序标签、重复插件结果状态和例行成功提示
+  - 命令面板入口收敛到全局标题栏，删除侧栏与工作台重复入口
+  - 工作台搜索改为纯筛选，执行统一回到结果卡片
+  - 插件、工具库、插件市场和工作台的页面标题只说明任务，数量统一留在筛选器旁
+  - 删除“无描述”“未设置”等重复占位，以及实现过程、开发路径和自动刷新等系统噪音
+  - 错误、进度、待处理等影响决策的状态提示保持不变
+
+### 文档
+
+- 在 UI 规范中补充数量归属、状态反馈和低价值提示约束。
+
+## [0.2.0-beta.1] - 2026-11-30
+
+### 新增
+
+- **Windows CI 与发布基础设施**
+  - GitHub Actions 在 `windows-latest` 执行完整 `pnpm run check`
+  - `master` 要求 `Windows / full check` 通过后才能合并
+  - Rust target 与依赖缓存覆盖宿主及所有官方插件 sidecar
+- **Tauri Beta 更新链路**
+  - 加入 `tauri-plugin-updater` 与 NSIS updater 产物
+  - GitHub `release` Environment 保存更新签名密钥
+  - 手动触发的 Beta Release 工作流发布版本化 Pre-release
+  - 固定 `updater-beta` Release 作为可变更新清单入口
+  - 设置页支持检查更新、下载进度、取消下载与安装重启
+
+### 注意
+
+- 当前发布包未配置 Windows Authenticode 证书，Windows 仍可能显示“未知发布者”。
+- 更新包本身使用 Tauri 更新签名校验，不能与 Authenticode 混为一谈。
