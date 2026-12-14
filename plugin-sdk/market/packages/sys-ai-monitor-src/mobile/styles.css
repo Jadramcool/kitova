@@ -173,6 +173,42 @@ input {
   font-variant-numeric: tabular-nums;
 }
 
+.fullscreen-button {
+  min-block-size: 25px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 7px;
+  color: var(--text-dim);
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font: inherit;
+  font-size: 8px;
+  cursor: pointer;
+}
+
+.fullscreen-button svg {
+  inline-size: 12px;
+  block-size: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.fullscreen-button.active {
+  color: var(--cyan);
+  background: rgba(56, 200, 238, 0.09);
+  border-color: rgba(56, 200, 238, 0.2);
+}
+
+.fullscreen-button:focus-visible {
+  outline: 2px solid rgba(56, 200, 238, 0.45);
+  outline-offset: 2px;
+}
+
 .connection-pill {
   display: inline-flex;
   align-items: center;
@@ -808,6 +844,13 @@ body.stale .service-card {
     transform: rotate(90deg);
     transform-origin: top left;
   }
+}
+
+:fullscreen,
+:fullscreen body {
+  inline-size: 100%;
+  block-size: 100%;
+  background: #000;
 }
 
 @media (prefers-reduced-motion: reduce) {
