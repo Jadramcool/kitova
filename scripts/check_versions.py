@@ -14,12 +14,15 @@
        （最后一条专治「改了清单没重新打包」）
 
 用法：
-    python scripts/check_versions.py       # 检查，违反则退出码 1
+    python scripts/check_versions.py                    # 全部检查
+    python scripts/check_versions.py --scope host       # 只查主程序版本
+    python scripts/check_versions.py --scope plugins    # 插件清单 / 市场 / 兼容性
 
 """
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import re
@@ -154,6 +157,65 @@ def check_market() -> tuple[bool, str]:
     return True, f"{len(entries)} 个插件包齐备且哈希相符"
 
 
+TRIPLET_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
+HOST_API_RE = re.compile(r"pub const PLUGIN_API_VERSION:\s*u32\s*=\s*(\d+)\s*;")
+
+
+def version_triplet(value: str) -> tuple[int, int, int] | None:
+    """与宿主 `core::plugin::version_triplet` 一致：先去掉 -/+ 后缀，再要求恰好三段。"""
+    core = re.split(r"[-+]", value.strip(), maxsplit=1)[0]
+    match = TRIPLET_RE.match(core)
+    if not match:
+        return None
+    return tuple(int(part) for part in match.groups())  # type: ignore[return-value]
+
+
+def host_api_version() -> int:
+    source = (ROOT / "src-tauri" / "src" / "core" / "plugin.rs").read_text(encoding="utf-8")
+    match = HOST_API_RE.search(source)
+    if not match:
+        raise RuntimeError("无法从 core/plugin.rs 读取 PLUGIN_API_VERSION")
+    return int(match.group(1))
+
+
+def check_plugin_compat() -> tuple[bool, str]:
+    """④ 市场插件的 apiVersion / minHostVersion 必须能被当前宿主接受。"""
+    index = read_json(INDEX)
+    entries = index.get("plugins") or []
+    host_version = str(read_json(ROOT / "package.json").get("version") or "")
+    host_triplet = version_triplet(host_version)
+    if host_triplet is None:
+        return False, f"宿主版本 '{host_version}' 无法解析"
+    api_version = host_api_version()
+    problems: list[str] = []
+    for entry in entries:
+        plugin_id = entry.get("id", "?")
+        manifest_path = PACKAGES / f"{plugin_id}-src" / "plugin.json"
+        if not manifest_path.exists():
+            problems.append(f"{plugin_id}：缺少源码清单 {manifest_path.relative_to(ROOT).as_posix()}")
+            continue
+        manifest = read_json(manifest_path)
+        declared_api = manifest.get("apiVersion", 1)
+        if not isinstance(declared_api, int) or declared_api < 1:
+            problems.append(f"{plugin_id}：apiVersion '{declared_api}' 无效")
+        elif declared_api > api_version:
+            problems.append(
+                f"{plugin_id}：要求 API v{declared_api}，宿主只支持到 v{api_version}"
+            )
+        min_host = manifest.get("minHostVersion")
+        if min_host is not None:
+            required = version_triplet(str(min_host))
+            if required is None:
+                problems.append(f"{plugin_id}：minHostVersion '{min_host}' 不是合法的 x.y.z")
+            elif host_triplet < required:
+                problems.append(
+                    f"{plugin_id}：要求宿主 >= {min_host}，当前为 {host_version}"
+                )
+    if problems:
+        return False, "；".join(problems)
+    return True, f"{len(entries)} 个插件兼容宿主 {host_version} / API v{api_version}"
+
+
 def main() -> int:
     # Windows 控制台默认代码页是 GBK，打印 ✓ / ✗ 会 UnicodeEncodeError：
     # 检查全部通过，却因为最后一行 print 崩掉 ⇒ 门禁假红。
@@ -163,11 +225,26 @@ def main() -> int:
     except (AttributeError, OSError):
         pass
 
-    results = [
-        ("① 应用三处版本一致", check_app_versions()),
-        ("② 插件清单与 APP_VERSION 一致", check_plugin_versions()),
-        ("③ 市场索引与产物一致", check_market()),
-    ]
+    parser = argparse.ArgumentParser(description="Kitova 版本与市场一致性检查")
+    parser.add_argument(
+        "--scope",
+        choices=("all", "host", "plugins"),
+        default="all",
+        help="host 只查主程序版本；plugins 查插件清单、市场产物与兼容性",
+    )
+    args = parser.parse_args()
+
+    results = []
+    if args.scope in ("all", "host"):
+        results.append(("① 应用三处版本一致", check_app_versions()))
+    if args.scope in ("all", "plugins"):
+        results.extend(
+            [
+                ("② 插件清单与 APP_VERSION 一致", check_plugin_versions()),
+                ("③ 市场索引与产物一致", check_market()),
+                ("④ 插件兼容当前宿主", check_plugin_compat()),
+            ]
+        )
     failed = False
     for title, (ok, detail) in results:
         print(f"{'✓' if ok else '✗'} {title}：{detail}")

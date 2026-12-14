@@ -72,18 +72,19 @@ market_install
 
 ## 2. 当前文件与代码
 
-| 位置                                | 职责                                       |
-| ----------------------------------- | ------------------------------------------ |
-| `plugin-sdk/market/index.json`      | 当前上架白名单、版本、下载路径与 SHA-256   |
-| `plugin-sdk/market/packages/*-src/` | 插件源码；存在不代表已上架                 |
-| `plugin-sdk/market/packages/*.zip`  | 当前索引引用的发布包                       |
-| `src/MarketView.vue`                | 多源管理、来源筛选、安装状态与安装入口     |
-| `src-tauri/src/market.rs`           | 多源聚合、清单读取、下载、校验、解压与安装 |
-| `src-tauri/src/store/config.rs`     | `marketSources` 持久化、清洗与旧配置迁移   |
-| `src-tauri/tauri.conf.json`         | 将市场索引与 ZIP 声明为安装资源            |
-| `src-tauri/src/market.rs`           | 启动时原子播种并刷新默认市场               |
-| `scripts/make_demo_market.py`       | 开发态按索引构建当前包并同步本地默认市场   |
-| `scripts/check_versions.py`         | 校验索引、版本、ZIP 和 SHA-256             |
+| 位置                                | 职责                                        |
+| ----------------------------------- | ------------------------------------------- |
+| `plugin-sdk/market/index.json`      | 当前上架白名单、版本、下载路径与 SHA-256    |
+| `plugin-sdk/market/packages/*-src/` | 插件源码；存在不代表已上架                  |
+| `plugin-sdk/market/packages/*.zip`  | 当前索引引用的发布包                        |
+| `src/MarketView.vue`                | 多源管理、来源筛选、安装状态与安装入口      |
+| `src-tauri/src/market.rs`           | 多源聚合、清单读取、下载、校验、解压与安装  |
+| `src-tauri/src/store/config.rs`     | `marketSources` 持久化、清洗与旧配置迁移    |
+| `src-tauri/tauri.conf.json`         | 将市场索引与 ZIP 声明为安装资源             |
+| `src-tauri/src/market.rs`           | 启动时原子播种并刷新默认市场                |
+| `scripts/build_market.py`           | 插件 / 市场发布入口：构建全部在架插件并校验 |
+| `scripts/make_demo_market.py`       | 开发态按索引构建当前包并同步本地默认市场    |
+| `scripts/check_versions.py`         | 校验索引、版本、ZIP、SHA-256 与宿主兼容性   |
 
 当前索引条目格式：
 
@@ -98,6 +99,27 @@ market_install
   "sha256": "<zip 的 SHA-256>"
 }
 ```
+
+### 2.1 发布单元边界（第一阶段）
+
+当前仍是单仓，但按两个发布单元组织检查与构建：
+
+| 单元      | 范围                                                       | 入口命令                                           |
+| --------- | ---------------------------------------------------------- | -------------------------------------------------- |
+| 主程序    | `src/`、`src-tauri/`、`plugin-sdk/{schema,types,examples}` | `pnpm run check:host`                              |
+| 插件/市场 | `plugin-sdk/market/`                                       | `pnpm run check:plugins` / `pnpm run build:market` |
+
+规则：
+
+- `plugin-sdk/schema` 与 `plugin-sdk/types` 是宿主—插件契约，留在主程序仓库，
+  不随市场单独发布。
+- `index.json` 与 `packages/*.zip` 由插件侧构建脚本生成；发布前运行
+  `pnpm run build:market`，不要手工同时修改 ZIP 与哈希。
+- `check:host` 不运行插件单测、插件构建或插件原生测试；`check:plugins` 不运行
+  宿主 Rust 测试。插件回归与宿主回归可以独立定位。
+- `pnpm run check` 仍是提交前的聚合门禁，等价于 `check:host && check:plugins`。
+- 未来拆仓时，主程序固定消费某个市场产物版本；当前先以仓库内
+  `plugin-sdk/market/` 为准。
 
 ## 3. 当前安装流程
 
@@ -121,8 +143,10 @@ market_install
 
 - 没有下载进度、暂停和取消。
 - 没有断点续传。
-- 没有安装前备份和失败自动回滚。
-- `minHostVersion` 一类兼容字段只存在插件清单中，市场列表项没有单独携带。
+- `validate_staged_manifest` 尚未比对包内清单版本与市场索引版本；仓库侧由
+  `check_versions.py` 的 ③ 覆盖，安装链路仍可能在索引版本与包内版本不一致时放行。
+- `minHostVersion` 一类兼容字段只存在插件清单中，市场列表项没有单独携带；
+  当前由 `check_versions.py` 的 ④ 在发布前校验，而不是列表页提前提示。
 - 更新状态只比较版本字符串是否不同，不是完整的 SemVer 大小比较。
 - 没有市场缓存；网络或本地源读取失败时显示错误；多源场景下其它成功源仍可用。
 - 同 ID 插件按源顺序去重，不比较版本或发布时间；用户需要通过源排序决定优先级。
@@ -201,11 +225,10 @@ pnpm run tauri dev
 - **SemVer 更新判断**
   - 只有市场版本大于本地版本才显示“可更新”。
   - 市场版本较低时显示“本地版本较新”，不得诱导降级。
-- **安装事务与回滚**
-  - 先解压到 staging 目录并完成全部校验。
-  - 关闭旧插件后备份旧目录。
-  - 新目录发布和注册表切换成功后再清理旧目录。
-  - 任意步骤失败时恢复旧版本。
+- **安装事务与回滚** ✅ 已落地
+  - 已实现 staging 解压与校验、旧目录备份、rename 失败恢复和备份清理
+    （`src-tauri/src/market.rs` 的 `activate_staged_install`）。
+  - 仍待补：安装时显式比对包内清单版本与市场索引版本。
 - **下载体验**
   - 下载进度、字节数、取消和有限重试。
   - 同名安装或下载任务去重。

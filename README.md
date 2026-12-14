@@ -39,7 +39,9 @@ Kitova
 pnpm install          # 前端依赖（构建脚本白名单见 pnpm-workspace.yaml，仅放行 esbuild）
 pnpm run tauri dev    # 开发模式（Rust 首次编译约 5~15 分钟，之后增量秒级）
 pnpm run tauri build  # 打包 NSIS 安装包 + 单独 exe
-pnpm run check        # 提交前必跑：依赖 / 版本 / 前端 / Rust / 二维码插件全门禁
+pnpm run check        # 提交前必跑：check:host + check:plugins 聚合门禁
+pnpm run check:host   # 只查主程序：依赖 / 版本 / 前端 / Rust
+pnpm run build:market # 重建全部在架插件包并刷新本地默认市场
 ```
 
 > **第一次跑本项目 → 看 [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md)**（环境、运行与构建、第一次使用、常见问题）。

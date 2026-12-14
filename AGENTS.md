@@ -20,12 +20,16 @@ Kitova 是私有跨平台桌面框架（当前优先 Windows，逐步适配 macO
 pnpm install
 pnpm run tauri dev
 pnpm run tauri build
-pnpm run check
+pnpm run check           # check:host + check:plugins
+pnpm run check:host      # 主程序门禁
+pnpm run check:plugins   # 插件 / 市场门禁
+pnpm run build:market    # 构建全部在架插件并同步默认市场
 pnpm test
 cargo test --manifest-path src-tauri/Cargo.toml
 ```
 
-提交前必须通过 `pnpm run check`。Git Bash 或精简环境中，链接 Rust 二进制前先运行 `source scripts/msvc_env.sh`。
+提交前必须通过 `pnpm run check`。`check:host` 与 `check:plugins` 是两个发布单元，
+插件构建失败不应被当成宿主回归。Git Bash 或精简环境中，链接 Rust 二进制前先运行 `source scripts/msvc_env.sh`。
 
 ## 编码风格与命名规范
 

@@ -172,11 +172,14 @@ scripts/                辅助脚本（图标生成 / 打包示例市场 / MSVC 
 ## 质量门禁
 
 ```bash
-pnpm run check          # 全量：依赖图 + 版本 + 前端测试 + Rust + 二维码插件
+pnpm run check          # 全量：check:host + check:plugins
+pnpm run check:host     # 主程序：依赖图、应用版本、前端、主程序测试、Rust
+pnpm run check:plugins  # 插件 / 市场：版本、兼容性、lint、插件测试、各插件构建与原生测试
 pnpm run check:deps     # 依赖图无环 + 叶子模块干净（python scripts/check_deps.py）
-pnpm run check:versions # 应用 / 插件 / 市场索引版本与 ZIP 哈希
+pnpm run check:versions # 应用 / 插件 / 市场索引版本与 ZIP 哈希（全部范围）
 pnpm run check:frontend # vue-tsc --noEmit + eslint + prettier --check
 pnpm run check:rust     # cargo fmt --check + clippy -D warnings + cargo test
+pnpm run build:market   # 构建全部在架插件 → 同步本地默认市场 → 校验市场
 ```
 
 单独运行：

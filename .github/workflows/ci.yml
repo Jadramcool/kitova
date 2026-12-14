@@ -104,5 +104,8 @@ jobs:
             Write-Host "::endgroup::"
           }
 
-      - name: Run project checks
-        run: pnpm run check
+      - name: Run host checks
+        run: pnpm run check:host
+
+      - name: Run plugin and market checks
+        run: pnpm run check:plugins

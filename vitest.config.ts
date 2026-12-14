@@ -18,24 +18,9 @@ export default mergeConfig(
   defineConfig({
     test: {
       environment: "happy-dom",
-      include: [
-        "src/**/*.test.ts",
-        "plugin-sdk/market/packages/qrcode-src/src/**/*.test.ts",
-        "plugin-sdk/market/packages/text-kit-src/src/**/*.test.ts",
-        "plugin-sdk/market/packages/image-toolkit-src/src/**/*.test.ts",
-        "plugin-sdk/market/packages/file-toolkit-src/src/**/*.test.ts",
-        "plugin-sdk/market/packages/api-workbench-src/src/**/*.test.ts",
-        "plugin-sdk/market/packages/flutter-packager-src/src/**/*.test.ts",
-        "plugin-sdk/market/packages/network-toolbox-src/src/**/*.test.ts",
-        "plugin-sdk/market/packages/sys-ai-monitor-src/src/**/*.test.ts",
-        "plugin-sdk/market/packages/local-search-src/src/**/*.test.ts",
-        /**
-         * 插件是纯 JS（无构建步骤），纯逻辑放在 `js/lib/` 并用普通 ESM 导入，
-         * 因此可以一并纳入 vitest —— 折叠 / 差异 / 转换这些算法不测就是盲写。
-         * `__tests__/` 不会被打进插件 zip（见 scripts/make_demo_market.py）。
-         */
-        "plugin-sdk/market/packages/*-src/__tests__/*.test.js",
-      ],
+      // 主程序测试。插件测试在 vitest.plugins.config.ts —— 两个发布单元分开跑，
+      // 插件回归不应拖垮宿主门禁，反之亦然。
+      include: ["src/**/*.test.ts"],
       /**
        * 不开 `globals`：`describe` / `it` / `expect` 一律显式 import。
        * 开了的话 tsconfig 要补 `types`、eslint 要放行这几个未定义标识符 ——
