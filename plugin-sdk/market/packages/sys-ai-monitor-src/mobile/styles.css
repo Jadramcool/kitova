@@ -771,60 +771,26 @@ body.stale .service-card {
 }
 
 @media (orientation: portrait) {
+  html,
+  body {
+    min-inline-size: 0;
+    min-block-size: 0;
+    overflow: hidden;
+  }
+
   body {
     min-inline-size: 300px;
+    min-block-size: 0;
   }
 
   .device-shell {
-    display: none;
-  }
-
-  .portrait-gate {
     position: fixed;
-    inset: 0;
-    z-index: 100;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    padding: 28px;
-    color: var(--text-muted);
-    text-align: center;
-  }
-
-  .portrait-gate strong {
-    color: var(--text);
-    font-size: 22px;
-    letter-spacing: -0.03em;
-  }
-
-  .portrait-gate > span:last-child {
-    max-inline-size: 280px;
-    font-size: 12px;
-    line-height: 1.55;
-  }
-
-  .rotate-icon {
-    inline-size: 92px;
-    block-size: 92px;
-    display: grid;
-    place-items: center;
-    margin-bottom: 6px;
-    color: var(--cyan);
-    background: rgba(56, 200, 238, 0.08);
-    border: 1px solid rgba(56, 200, 238, 0.16);
-    border-radius: 28px;
-  }
-
-  .rotate-icon svg {
-    inline-size: 58px;
-    block-size: 58px;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 3;
-    stroke-linecap: round;
-    stroke-linejoin: round;
+    inset-block-start: 0;
+    inset-inline-start: 100vw;
+    inline-size: 100dvh;
+    block-size: 100dvw;
+    transform: rotate(90deg);
+    transform-origin: top left;
   }
 }
 
