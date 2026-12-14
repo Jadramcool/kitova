@@ -423,6 +423,40 @@ function updateClock() {
   }).format(new Date());
 }
 
+const OLED_SHIFT_PATTERN = [
+  [0, 0], [1, -1], [-1, 1], [2, 1], [-2, -1], [1, 2], [-1, -2], [0, 0],
+];
+let oledShiftIndex = 0;
+let oledDimTimer;
+let oledRestTimer;
+
+function applyOledShift() {
+  const shift = OLED_SHIFT_PATTERN[oledShiftIndex % OLED_SHIFT_PATTERN.length];
+  document.documentElement.style.setProperty("--oled-shift-x", shift[0] + "px");
+  document.documentElement.style.setProperty("--oled-shift-y", shift[1] + "px");
+  oledShiftIndex += 1;
+}
+
+function scheduleOledDim() {
+  window.clearTimeout(oledDimTimer);
+  window.clearTimeout(oledRestTimer);
+  document.body.classList.remove("oled-dim", "oled-rest");
+  oledDimTimer = window.setTimeout(() => document.body.classList.add("oled-dim"), 60_000);
+  oledRestTimer = window.setTimeout(() => {
+    document.body.classList.add("oled-dim", "oled-rest");
+  }, 240_000);
+}
+
+function startOledCare() {
+  document.documentElement.dataset.oledCare = "active";
+  applyOledShift();
+  window.setInterval(applyOledShift, 45_000);
+  for (const eventName of ["pointerdown", "touchstart", "keydown"]) {
+    document.addEventListener(eventName, scheduleOledDim, { passive: true });
+  }
+  scheduleOledDim();
+}
+
 async function requestLandscapeLock() {
   try {
     if (screen.orientation && typeof screen.orientation.lock === "function") {
@@ -434,6 +468,7 @@ async function requestLandscapeLock() {
 }
 
 updateClock();
+startOledCare();
 void requestLandscapeLock();
 document.addEventListener("pointerdown", () => void requestLandscapeLock(), { once: true });
 void poll();
