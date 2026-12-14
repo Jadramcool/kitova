@@ -423,7 +423,19 @@ function updateClock() {
   }).format(new Date());
 }
 
+async function requestLandscapeLock() {
+  try {
+    if (screen.orientation && typeof screen.orientation.lock === "function") {
+      await screen.orientation.lock("landscape-primary");
+    }
+  } catch {
+    // CSS 横屏布局是 iOS Safari 和不支持方向锁浏览器的兜底。
+  }
+}
+
 updateClock();
+void requestLandscapeLock();
+document.addEventListener("pointerdown", () => void requestLandscapeLock(), { once: true });
 void poll();
 window.setInterval(updateClock, 1000);
 window.setInterval(poll, 1000);
