@@ -31,12 +31,12 @@
     {
       "id": "local-search",
       "version": "0.5.0",
-      "sourceSha256": "40ce09add5f5bb163000ce9e711a986c6ffd53d846f2689e19337233016067bf"
+      "sourceSha256": "97b8881095304f3303d1009c383054e61c583df98c60ce35f364ace867db0188"
     },
     {
       "id": "flutter-packager",
       "version": "2.3.1",
-      "sourceSha256": "03b22493134c3bb6f3e3a71edc156d7cd19ed469b0e4c5127980b3aae6b0334d"
+      "sourceSha256": "c36912eebc89cf04fb254ef72e05bdf3ed60cc2873d5d87ffd483fbab0158734"
     },
     {
       "id": "sys-ai-monitor",

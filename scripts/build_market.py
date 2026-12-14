@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -44,7 +45,11 @@ BUILDERS = {
 def run(script: str, *args: str) -> None:
     command = [sys.executable, str(ROOT / "scripts" / script), *args]
     print("+", " ".join(command))
-    subprocess.run(command, cwd=ROOT, check=True)
+    # GitHub Windows runner 默认用 cp1252 控制台；子脚本打印中文会直接抛
+    # UnicodeEncodeError。统一让 Python 子进程使用 UTF-8。
+    env = os.environ.copy()
+    env["PYTHONIOENCODING"] = "utf-8"
+    subprocess.run(command, cwd=ROOT, check=True, env=env)
 
 
 def load_entries() -> list[dict]:
@@ -74,6 +79,11 @@ def validate(entries: list[dict]) -> None:
 
 
 def main() -> int:
+    try:
+        sys.stdout.reconfigure(errors="replace")
+    except (AttributeError, OSError):
+        pass
+
     parser = argparse.ArgumentParser(description="构建 Kitova 市场插件包")
     parser.add_argument(
         "--check",

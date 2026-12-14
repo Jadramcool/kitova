@@ -56,6 +56,11 @@ def validate_prebuilt(zip_path: Path, plugin_id: str, version: str) -> None:
 
 
 def main() -> None:
+    try:
+        sys.stdout.reconfigure(errors="replace")
+    except (AttributeError, OSError):
+        pass
+
     parser = argparse.ArgumentParser()
     parser.add_argument("--rebuild", action="store_true", help="忽略预构建 ZIP，从源码重新打包")
     args = parser.parse_args()

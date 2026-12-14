@@ -43,6 +43,7 @@ jobs:
       CARGO_INCREMENTAL: "0"
       CARGO_TERM_COLOR: always
       RUST_BACKTRACE: "1"
+      PYTHONIOENCODING: "utf-8"
 
     steps:
       - name: Checkout

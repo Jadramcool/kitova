@@ -48,7 +48,11 @@ def version_triplet(value: str) -> tuple[int, int, int] | None:
 
 
 def source_digest(src: Path) -> str:
-    """对插件源码做稳定摘要：路径排序 + 跳过构建/测试材料 + 文件内容。"""
+    """对插件源码做稳定摘要：路径排序 + 跳过构建/测试材料 + 文件内容。
+
+    文本文件统一按 LF 计算：Windows 检出 / 编辑器可能把工作树改成 CRLF，
+    但 Git 索引与 CI 检出是 LF；不归一化会让同一份源码在不同机器上摘要不同。
+    """
     if not src.is_dir():
         raise SystemExit(f"插件源码目录不存在：{src}")
     digest = hashlib.sha256()
@@ -59,9 +63,16 @@ def source_digest(src: Path) -> str:
                 continue
             path = Path(root) / name
             relative = path.relative_to(src).as_posix()
+            data = path.read_bytes()
+            try:
+                text = data.decode("utf-8")
+            except UnicodeDecodeError:
+                payload = data
+            else:
+                payload = text.replace("\r\n", "\n").replace("\r", "\n").encode("utf-8")
             digest.update(relative.encode("utf-8"))
             digest.update(b"\0")
-            digest.update(path.read_bytes())
+            digest.update(payload)
             digest.update(b"\0")
     return digest.hexdigest()
 
