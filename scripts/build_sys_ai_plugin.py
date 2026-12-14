@@ -59,7 +59,11 @@ def main() -> int:
     mobile_destination = DIST / "mobile"
     if mobile_destination.exists():
         shutil.rmtree(mobile_destination)
-    shutil.copytree(mobile_source, mobile_destination)
+    shutil.copytree(
+        mobile_source,
+        mobile_destination,
+        ignore=shutil.ignore_patterns("tmp*", ".tmp*", "*.bdic"),
+    )
 
     native_dir = DIST / "native"
     native_dir.mkdir(parents=True, exist_ok=True)

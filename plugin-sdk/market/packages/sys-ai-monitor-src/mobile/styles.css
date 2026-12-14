@@ -407,13 +407,7 @@ body.oled-rest .dashboard {
 
 .card-title span,
 .service-heading-copy span {
-  display: block;
-  overflow: hidden;
-  margin-top: 1px;
-  color: var(--text-muted);
-  font-size: 8px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  display: none;
 }
 
 .metric-row {
@@ -477,7 +471,7 @@ body.oled-rest .dashboard {
 .service-progress {
   block-size: 5px;
   overflow: hidden;
-  background: rgba(166, 188, 219, 0.12);
+  background: rgba(166, 188, 219, 0.2);
   border-radius: 999px;
 }
 
@@ -487,6 +481,12 @@ body.oled-rest .dashboard {
   block-size: 100%;
   background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent) 55%, #fff));
   border-radius: inherit;
+}
+
+.service-progress > span {
+  inline-size: var(--progress, 0%);
+  max-inline-size: 100%;
+  transition: inline-size 500ms ease;
 }
 
 .rate-stack {
@@ -577,6 +577,28 @@ body.oled-rest .dashboard {
 
 .service-head {
   min-block-size: 25px;
+}
+
+.provider-state {
+  inline-size: 6px;
+  block-size: 6px;
+  flex: 0 0 auto;
+  margin-inline-start: auto;
+  background: var(--text-muted);
+  border-radius: 50%;
+}
+
+.provider-state.connected {
+  background: var(--green);
+  box-shadow: 0 0 0 3px rgba(57, 216, 144, 0.11);
+}
+
+.provider-state.unconfigured {
+  background: var(--amber);
+}
+
+.provider-state.error {
+  background: var(--danger);
 }
 
 .service-icon {
