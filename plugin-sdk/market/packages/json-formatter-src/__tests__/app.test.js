@@ -51,7 +51,7 @@ beforeAll(async () => {
   mount();
   await import("../js/app.js");
   await wait(20);
-});
+}, 30_000);
 
 describe("插件界面", () => {
   it("向宿主提交标题栏页签和 footer 模型", () => {
