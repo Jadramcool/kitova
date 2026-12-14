@@ -15,6 +15,16 @@
       "description": "接收快捷面板中的文本、JSON、文件或图片",
       "permissions": ["storage", "clipboard", "notification", "quick-input:read"],
       "quickInput": ["text", "json", "files", "images"]
+    },
+    {
+      "id": "headless-demo",
+      "kind": "action",
+      "name": "无头动作演示",
+      "icon": "",
+      "description": "不打开窗口，在隐藏页面执行并回传结果",
+      "entry": "action.html",
+      "headless": true,
+      "permissions": ["notification"]
     }
   ]
 }

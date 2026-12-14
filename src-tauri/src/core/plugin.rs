@@ -282,11 +282,29 @@ impl PluginMeta {
 
 /// 从窗口 label 推导插件 ID（非插件窗口会报错）
 pub fn plugin_id_from_label(label: &str) -> Result<String, String> {
-    label
+    let rest = label
         .strip_prefix("plugin-")
         .filter(|s| !s.is_empty())
-        .map(|s| s.to_string())
-        .ok_or_else(|| "该命令只能由插件窗口调用".to_string())
+        .ok_or_else(|| "该命令只能由插件窗口调用".to_string())?;
+    // 无头动作窗口的 label 是 `plugin-<id>:action-<request>`；插件 ID 不允许 ':'，
+    // 因此可以安全地在这里截断。窗口 label 不允许 '@'，只能用 Tauri 允许的字符。
+    let id = rest.split(':').next().unwrap_or(rest);
+    if id.is_empty() {
+        return Err("该命令只能由插件窗口调用".to_string());
+    }
+    Ok(id.to_string())
+}
+
+/// 无头动作窗口的 label。`:` 是插件 ID 不允许的字符，不会与普通窗口冲突。
+pub fn headless_action_label(plugin_id: &str, request_id: u64) -> String {
+    format!("plugin-{plugin_id}:action-{request_id}")
+}
+
+/// 是否无头动作窗口。用于限制 `plugin_action_result` 只能从动作窗口调用。
+pub fn is_headless_action_label(label: &str) -> bool {
+    label
+        .strip_prefix("plugin-")
+        .is_some_and(|rest| rest.contains(":action-"))
 }
 
 /// 是否已授权（granted ⊇ permissions，两侧都做旧权限名兼容展开）。
@@ -337,9 +355,17 @@ mod tests {
             plugin_id_from_label("plugin-clip-board_2").unwrap(),
             "clip-board_2"
         );
+        assert_eq!(
+            plugin_id_from_label("plugin-hello:action-42").unwrap(),
+            "hello"
+        );
+        assert!(is_headless_action_label("plugin-hello:action-42"));
+        assert!(!is_headless_action_label("plugin-hello"));
+        assert_eq!(headless_action_label("hello", 42), "plugin-hello:action-42");
         assert!(plugin_id_from_label("main").is_err());
         assert!(plugin_id_from_label("plugin-").is_err());
         assert!(plugin_id_from_label("plugin").is_err());
+        assert!(plugin_id_from_label("plugin-:action-1").is_err());
     }
 
     // ---------- 清单解析（serde 默认值与可选字段） ----------

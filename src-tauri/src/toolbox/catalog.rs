@@ -196,6 +196,7 @@ mod tests {
             icon: None,
             description: String::new(),
             entry: None,
+            headless: false,
             permissions: Vec::new(),
             quick_input: Vec::new(),
             size: None,

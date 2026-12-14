@@ -113,8 +113,28 @@ interface KitovaQuickInputApi {
   onAvailable(handler: (input: { id: string }) => void | Promise<void>): void;
 }
 
+interface KitovaActionResult {
+  /** 缺省按 true 处理；显式 false 会让宿主把本次动作视为失败。 */
+  ok?: boolean;
+  message?: string | null;
+}
+
+interface KitovaActionContext {
+  /** 无头动作的请求 ID；可见窗口动作里为空字符串。 */
+  requestId: string;
+  /** 手动回传结果；返回 Promise 时桥脚本也会自动回传。 */
+  respond(result?: KitovaActionResult | string): void;
+}
+
 interface KitovaActionApi {
-  onRun(handler: (featureId: string) => void | Promise<void>): void;
+  onRun(
+    handler: (
+      featureId: string,
+      context: KitovaActionContext,
+    ) => void | KitovaActionResult | string | Promise<void | KitovaActionResult | string>,
+  ): void;
+  /** 原始 kitova:action 事件处理函数可手动回传无头动作结果。 */
+  respond(requestId: string, result?: KitovaActionResult | string): void;
 }
 
 interface KitovaFeatureApi {

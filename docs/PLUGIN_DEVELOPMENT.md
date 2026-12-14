@@ -480,7 +480,8 @@ await invoke("notify", {
 | `name`        | 功能显示名                                                                   |
 | `icon`        | 推荐使用 Fluent Icons / MDL2 共用码位，不要用 emoji                          |
 | `description` | 功能说明                                                                     |
-| `entry`       | `module` 必填；`action` 不应有                                               |
+| `entry`       | `module` 必填；`headless` action 必填；普通 `action` 不应有                  |
+| `headless`    | 仅普通插件 `action` 可用：在隐藏窗口执行 `entry`，不打开可见窗口             |
 | `permissions` | 功能启动后的能力范围，必须是插件权限子集                                     |
 | `quickInput`  | 可接收 `text` / `json` / `files` / `images`；非空时须声明 `quick-input:read` |
 | `size`        | 已无效果，不要依赖                                                           |
@@ -513,6 +514,48 @@ await invoke("notify", {
 - 已打开窗口：`kitova:action` 事件，不重新加载页面。
 
 如果 action 页面会调用能力桥，必须在对应 Feature 上声明权限。
+
+### 6.2.1 无头动作（headless action）
+
+如果动作不需要用户看到窗口，给 `action` 声明 `headless: true` 和专用 `entry`：
+
+```json
+{
+  "id": "clean",
+  "kind": "action",
+  "name": "清理缓存",
+  "entry": "actions/clean.html",
+  "headless": true,
+  "permissions": ["storage"]
+}
+```
+
+宿主会创建一个**隐藏 WebView** 加载 `actions/clean.html`，派发动作并等待结果；
+执行期间不显示窗口、不抢焦点。动作结束后隐藏窗口自动销毁。
+
+`actions/clean.html` 仍然引桥脚本，并返回 `{ ok, message }`：
+
+```html
+<script src="/my-plugin/__kitova/actions.js"></script>
+<script>
+  window.KitovaAction.onRun(async (featureId, context) => {
+    if (featureId !== "clean") return { ok: false, message: "未知动作" };
+    await window.__TAURI__.core.invoke("storage_save", { data: {} });
+    return { ok: true, message: "缓存已清理" };
+  });
+</script>
+```
+
+规则：
+
+- `headless` 只能出现在普通插件的 `action` 上；`module` / `widget` / `host` 功能不能声明。
+- 返回值可以是 `{ ok, message }`、字符串，或省略；抛错会被当成失败。
+- 15 秒内没有回传结果视为超时，宿主会回收隐藏窗口并提示失败。
+- 不想用 `onRun` 返回值时，可以在 `kitova:action` 事件里用
+  `event.detail.requestId`，然后调用 `KitovaAction.respond(requestId, result)`。
+- 隐藏窗口仍按该 Feature 的 `permissions` 执行能力校验；页面没有可见 UI，
+  不要依赖 `document.visibilityState` 或用户交互。
+- 关闭隐藏窗口时，只有在没有可见插件窗口的情况下才回收该插件的 sidecar。
 
 ### 6.3 module 通道
 

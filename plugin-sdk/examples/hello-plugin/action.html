@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>Hello 无头动作</title>
+  </head>
+  <body>
+    <script src="/hello/__kitova/actions.js"></script>
+    <script>
+      window.KitovaAction.onRun(async (id) => {
+        if (id !== "headless-demo") {
+          return { ok: false, message: "未知动作：" + id };
+        }
+        return { ok: true, message: "无头动作已静默执行" };
+      });
+    </script>
+  </body>
+</html>

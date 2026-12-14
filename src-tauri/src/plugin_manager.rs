@@ -429,11 +429,148 @@ const ACTION_BRIDGE_JS: &str = r#"/* Kitova 功能通道（宿主动态提供，
     };
   }
 
-  var action = createChannel("kitova:action", "kt_action");
+  function normalizeResult(value) {
+    if (typeof value === "string") return { ok: true, message: value };
+    if (value && typeof value === "object") {
+      return {
+        ok: value.ok !== false,
+        message: typeof value.message === "string" ? value.message : null,
+      };
+    }
+    return { ok: true, message: null };
+  }
+
+  function invokeResult(requestId, value) {
+    var api = window.__TAURI__;
+    if (!api || !api.core || typeof api.core.invoke !== "function") return;
+    api.core
+      .invoke("plugin_action_result", {
+        requestId: requestId,
+        result: normalizeResult(value),
+      })
+      .catch(function (error) {
+        console.error("[Kitova] 回传动作结果失败:", error);
+      });
+  }
+
+  var seenRequests = Object.create(null);
+
+  function createActionChannel(eventName, queryKey) {
+    var handlers = [];
+    var queue = [];
+
+    function dispatch(id, requestId) {
+      if (typeof id !== "string" || !id) return;
+      requestId = typeof requestId === "string" ? requestId : "";
+      if (requestId) {
+        if (seenRequests[requestId]) return;
+        seenRequests[requestId] = true;
+      }
+      if (!handlers.length) {
+        queue.push({ id: id, requestId: requestId });
+        return;
+      }
+      runHandlers(handlers, id, requestId);
+    }
+
+    function runHandlers(list, id, requestId) {
+      var values = [];
+      var pending = 0;
+      var settled = false;
+
+      function finish() {
+        if (settled) return;
+        settled = true;
+        if (!requestId) return;
+        var value;
+        for (var i = 0; i < values.length; i++) {
+          if (values[i] !== undefined) {
+            value = values[i];
+            break;
+          }
+        }
+        invokeResult(requestId, value === undefined ? { ok: true } : value);
+      }
+
+      function fail(error) {
+        if (settled) return;
+        settled = true;
+        if (requestId) {
+          invokeResult(requestId, {
+            ok: false,
+            message: String((error && error.message) || error),
+          });
+        } else {
+          console.error("[Kitova] 功能处理失败:", error);
+        }
+      }
+
+      for (var i = 0; i < list.length; i++) {
+        try {
+          var returned = list[i](id, {
+            requestId: requestId,
+            respond: function (value) {
+              if (requestId) invokeResult(requestId, value);
+            },
+          });
+          if (returned && typeof returned.then === "function") {
+            pending += 1;
+            (function (promise) {
+              promise.then(
+                function (value) {
+                  values.push(value);
+                  pending -= 1;
+                  if (pending === 0) finish();
+                },
+                fail,
+              );
+            })(returned);
+          } else if (returned !== undefined) {
+            values.push(returned);
+          }
+        } catch (error) {
+          fail(error);
+          return;
+        }
+      }
+      if (pending === 0) finish();
+    }
+
+    try {
+      var params = new URLSearchParams(location.search);
+      var first = params.get(queryKey);
+      if (first) dispatch(first, params.get("kt_request") || "");
+    } catch (e) {
+      /* 老浏览器没有 URLSearchParams 就算了，事件入口仍然可用 */
+    }
+    window.addEventListener(eventName, function (e) {
+      if (e && e.detail) dispatch(e.detail.id, e.detail.requestId || "");
+    });
+
+    return {
+      onOpen: function (cb) {
+        if (typeof cb !== "function") return;
+        handlers.push(cb);
+        while (queue.length) {
+          var pending = queue.shift();
+          runHandlers(handlers, pending.id, pending.requestId);
+        }
+      },
+      respond: function (requestId, value) {
+        if (typeof requestId === "string" && requestId) {
+          invokeResult(requestId, value);
+        }
+      },
+    };
+  }
+
+  var action = createActionChannel("kitova:action", "kt_action");
   var feature = createChannel("kitova:feature", "kt_feature");
   window.KitovaAction = {
-    /** 注册 action 处理函数；注册之前到达的动作会补发 */
+    /** 注册 action 处理函数；注册之前到达的动作会补发。headless 动作可返回结果。 */
     onRun: action.onOpen,
+    /** 原始事件处理函数可手动回传 headless 动作结果。 */
+    respond: action.respond,
   };
   window.KitovaFeature = {
     /** 注册 module feature 切换处理函数；注册之前的打开请求会补发 */
@@ -1194,7 +1331,14 @@ fn split_request_path(raw_path: &str) -> Result<(String, String), u16> {
 /// 这是 `plugin://` 静态资源的第二道身份校验：即使某个页面猜到另一个插件的
 /// 路径，也不能从自己的窗口读取它的文件。
 fn request_allowed_for_window(webview_label: &str, plugin_id: &str) -> bool {
-    webview_label == format!("plugin-{plugin_id}")
+    if webview_label == format!("plugin-{plugin_id}") {
+        return true;
+    }
+    crate::core::plugin::is_headless_action_label(webview_label)
+        && crate::core::plugin::plugin_id_from_label(webview_label)
+            .ok()
+            .as_deref()
+            == Some(plugin_id)
 }
 
 /// 在**指定插件目录**内解析资源路径。
@@ -1437,6 +1581,11 @@ mod tests {
         assert!(request_allowed_for_window(
             "plugin-clip-board_2",
             "clip-board_2"
+        ));
+        assert!(request_allowed_for_window("plugin-hello:action-1", "hello"));
+        assert!(!request_allowed_for_window(
+            "plugin-hello:action-1",
+            "other"
         ));
         assert!(!request_allowed_for_window("plugin-other", "hello"));
         assert!(!request_allowed_for_window("main", "hello"));

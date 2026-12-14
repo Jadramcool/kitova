@@ -40,6 +40,7 @@ const PLUGIN_GRANTED_COMMANDS: &[&str] = &[
     "clipboard_read",
     "clipboard_write",
     "quick_input_take",
+    "plugin_action_result",
     "launcher_register_provider",
     "launcher_unregister_provider",
     "launcher_page_ready",

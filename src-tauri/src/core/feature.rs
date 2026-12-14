@@ -69,9 +69,13 @@ pub struct Feature {
     pub icon: Option<String>,
     #[serde(default)]
     pub description: String,
-    /// Widget / Module 的界面入口（相对插件目录的 HTML）
+    /// Widget / Module 的界面入口，或 headless action 的执行页面（相对插件目录的 HTML）
     #[serde(default)]
     pub entry: Option<String>,
+    /// 无头动作：宿主创建隐藏 WebView 执行 `entry`，等待插件返回结果，
+    /// 不打开可见窗口。仅普通插件的 `action` 可以声明。
+    #[serde(default)]
+    pub headless: bool,
     /// 该功能需要的权限（必须是插件已声明权限的子集）
     #[serde(default)]
     pub permissions: Vec<String>,
@@ -117,6 +121,7 @@ pub fn open_plugin_action(plugin_name: &str, description: &str) -> Feature {
         icon: Some("🪟".to_string()),
         description: description.to_string(),
         entry: None,
+        headless: false,
         permissions: Vec::new(),
         quick_input: Vec::new(),
         size: None,
@@ -153,6 +158,20 @@ pub fn validate_feature(
             feature.id
         ));
     }
+    if feature.headless {
+        if feature.kind != FeatureKind::Action {
+            return Err(format!(
+                "功能 '{}' 只有 action 可以声明 headless",
+                feature.id
+            ));
+        }
+        if feature.host {
+            return Err(format!(
+                "功能 '{}' 由宿主实现，不能声明 headless",
+                feature.id
+            ));
+        }
+    }
     if feature.kind == FeatureKind::Widget && !feature.quick_input.is_empty() {
         return Err(format!(
             "功能 '{}' 是 widget，当前没有可接收快捷面板输入的窗口",
@@ -175,8 +194,23 @@ pub fn validate_feature(
     }
     match feature.kind {
         FeatureKind::Action => {
-            if feature.entry.is_some() {
-                return Err(format!("功能 '{}' 是 action，不应有 entry", feature.id));
+            if feature.entry.is_some() && !feature.headless {
+                return Err(format!(
+                    "功能 '{}' 是 action，不应有 entry（除非声明 headless）",
+                    feature.id
+                ));
+            }
+            if feature.headless {
+                let entry = feature.entry.as_deref().unwrap_or("");
+                if entry.trim().is_empty() {
+                    return Err(format!("无头动作 '{}' 必须提供 entry", feature.id));
+                }
+                if entry.contains("..") || entry.starts_with('/') || entry.starts_with('\\') {
+                    return Err(format!(
+                        "功能 '{}' 的 entry 必须是插件目录内的相对路径",
+                        feature.id
+                    ));
+                }
             }
         }
         // host 功能的界面（如果有）由宿主负责，不要求插件提供 entry
@@ -236,6 +270,7 @@ mod tests {
             icon: None,
             description: String::new(),
             entry: None,
+            headless: false,
             permissions: vec![],
             quick_input: vec![],
             size: None,
@@ -251,6 +286,7 @@ mod tests {
             icon: None,
             description: String::new(),
             entry: Some(entry.into()),
+            headless: false,
             permissions: vec![],
             quick_input: vec![],
             size: Some(FeatureSize { w: 2, h: 1 }),
@@ -277,6 +313,38 @@ mod tests {
         let mut f = action("a");
         f.entry = Some("index.html".into());
         assert!(validate_feature(&f, &[], false).is_err());
+    }
+
+    #[test]
+    fn headless_action_requires_action_kind_and_safe_entry() {
+        let mut f = action("run");
+        f.headless = true;
+        assert!(
+            validate_feature(&f, &[], false).is_err(),
+            "headless action 必须有 entry"
+        );
+        f.entry = Some("action.html".into());
+        assert!(validate_feature(&f, &[], false).is_ok());
+
+        f.entry = Some("../outside.html".into());
+        assert!(validate_feature(&f, &[], false).is_err());
+
+        let mut module = widget("w", "w/index.html");
+        module.kind = FeatureKind::Module;
+        module.headless = true;
+        assert!(
+            validate_feature(&module, &[], false).is_err(),
+            "只有 action 可以 headless"
+        );
+
+        let mut host = action("host-action");
+        host.headless = true;
+        host.host = true;
+        host.entry = Some("action.html".into());
+        assert!(
+            validate_feature(&host, &[], true).is_err(),
+            "宿主实现的动作不能声明 headless"
+        );
     }
 
     #[test]

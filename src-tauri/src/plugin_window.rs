@@ -557,6 +557,30 @@ fn plugin_url(
     tauri::Url::parse(&url).map_err(|e| e.to_string())
 }
 
+/// 无头动作窗口的内容 URL：带上 `kt_action` 与 `kt_request`，桥脚本据此执行
+/// 并回传结果。隐藏窗口直接加载插件页面，不经过 Host Chrome。
+pub(crate) fn headless_action_url(
+    id: &str,
+    entry: &str,
+    action: &str,
+    request_id: &str,
+    quick_input: Option<&str>,
+) -> Result<tauri::Url, String> {
+    let url = plugin_url(
+        id,
+        entry,
+        Some(action),
+        None,
+        quick_input,
+        current_host_theme(),
+    )?;
+    let joined = format!(
+        "{url}&kt_request={}",
+        utf8_percent_encode(request_id, NON_ALPHANUMERIC)
+    );
+    tauri::Url::parse(&joined).map_err(|error| error.to_string())
+}
+
 fn dispatch_plugin_theme<R: Runtime>(win: &WebviewWindow<R>, theme: &str) -> Result<(), String> {
     let detail = serde_json::json!({ "theme": theme }).to_string();
     let js =

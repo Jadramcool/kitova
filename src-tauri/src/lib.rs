@@ -12,6 +12,7 @@ pub mod capability;
 pub mod core;
 pub mod dev_metrics;
 pub mod feature_scope;
+pub mod headless_action;
 pub mod launcher;
 pub mod launcher_provider;
 mod main_window;
@@ -80,6 +81,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updater::UpdaterManager::default())
         .manage(market::MarketInstallManager::default())
+        .manage(headless_action::HeadlessActionManager::default())
         .manage(launcher::CatalogState::default())
         .manage(launcher::LauncherIcons::default())
         .manage(NativeManager::new())
@@ -108,6 +110,7 @@ pub fn run() {
             bridge::clipboard_write,
             bridge::quick_input_take,
             bridge::notify,
+            headless_action::plugin_action_result,
             launcher_provider::launcher_register_provider,
             launcher_provider::launcher_unregister_provider,
             launcher_provider::launcher_page_ready,

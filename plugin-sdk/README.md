@@ -470,7 +470,8 @@ if !covers(&meta.permissions, &[permission.as_str().to_string()]) {
 | `name`        | ✅   | 显示名称                                                    |
 | `icon`        |      | 系统图标字体的码位（见下）；缺省为 `\ue7c4`                  |
 | `description` |      | 一句话说明                                                  |
-| `entry`       |      | **`module` 必填**（`widget` 亦必填，但该 kind 暂不可用）；`action` **不应**有 |
+| `entry`       |      | **`module` 必填**（`widget` 亦必填，但该 kind 暂不可用）；普通 `action` **不应**有；`headless` action 必填 |
+| `headless`    |      | 仅普通插件 `action`：在隐藏 WebView 执行 `entry`，不打开可见窗口 |
 | `permissions` |      | 该功能需要的能力，**必须是插件 `permissions` 的子集**       |
 | `quickInput`  |      | 可接收的快捷面板类型：`text` / `json` / `files` / `images`；非空时须声明 `quick-input:read` |
 | `size`        |      | **已无效果**：原本是看板卡片推荐尺寸，看板移除后宿主不再读它 |
@@ -505,7 +506,7 @@ if !covers(&meta.permissions, &[permission.as_str().to_string()]) {
 ### 校验规则（非法项会被剔除并打日志）
 
 - `id` 合法且在插件内唯一
-- `action` 不应有 `entry`；`widget` / `module` 必须有 `entry`（`host` 功能除外）
+- 普通 `action` 不应有 `entry`；`headless` action 必须有安全的 `entry`；`widget` / `module` 必须有 `entry`（`host` 功能除外）
 - `entry` 必须是插件目录内的安全相对路径（禁 `..`、禁绝对路径）
 - `permissions` 必须是插件已声明权限的子集；从工具箱启动该功能时，能力桥会按这个列表执行 Feature 级最小权限检查
 - `quickInput` 非空时，插件和功能都必须声明 `quick-input:read`；`widget` / `host` 功能不能接收快捷输入
@@ -550,6 +551,39 @@ if !covers(&meta.permissions, &[permission.as_str().to_string()]) {
 
 > 若你不想用桥，也可以自己处理这两个入口：启动时读 `location.search` 的
 > `kt_action`，并在 `window` 上监听 `kitova:action` 事件（`event.detail.id` 即功能 ID）。
+
+### 无头动作：不开窗口执行
+
+给 `action` 声明 `headless: true` 和专用 `entry`，宿主会创建隐藏 WebView 执行它，
+不打开可见窗口，并把返回值作为执行结果：
+
+```json
+{
+  "id": "clean",
+  "kind": "action",
+  "name": "清理缓存",
+  "entry": "actions/clean.html",
+  "headless": true,
+  "permissions": ["storage"]
+}
+```
+
+```html
+<script src="/my-plugin/__kitova/actions.js"></script>
+<script>
+  KitovaAction.onRun(async (featureId, context) => {
+    if (featureId !== "clean") return { ok: false, message: "未知动作" };
+    await window.__TAURI__.core.invoke("storage_save", { data: {} });
+    return { ok: true, message: "缓存已清理" };
+  });
+</script>
+```
+
+- 返回 `{ ok, message }` 或字符串；抛错视为失败；15 秒无结果视为超时。
+- 原始 `kitova:action` 事件里可用 `event.detail.requestId`，然后调用
+  `KitovaAction.respond(requestId, result)`。
+- 隐藏窗口仍按 Feature 的 `permissions` 做能力校验，不显示 UI。
+- `headless` 只允许普通插件的 `action`，不能用于 `module` / `widget` / `host` 功能。
 
 ### module 功能入口：KitovaFeature
 

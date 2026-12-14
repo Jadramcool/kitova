@@ -7,7 +7,8 @@
 
 - 插件是纯 HTML/JS 页面，由宿主通过 `plugin://` 加载；宿主注入 `window.__TAURI__`。
 - 插件类型：`action`（只执行动作）、`module`（独立窗口）、`widget`（清单兼容，
-  当前没有通用看板容器；只有自带窗口的系统工具可执行）。
+  当前没有通用看板容器；只有自带窗口的系统工具可执行）。`action` 可声明
+  `headless: true`，由宿主创建隐藏 WebView 执行并等待结果，不打开可见窗口。
 - 插件目录：`%APPDATA%\app.kitova.desktop\plugins\<id>\`；系统插件在
   `%APPDATA%\app.kitova.desktop\system-plugins\system\`。
 - 内置示例与市场包：`plugin-sdk/market/packages/`。
@@ -25,7 +26,7 @@
 | `native`                        | 原生 sidecar 可执行文件路径与参数                                       |
 | `window`                        | `module` 独立窗口的宽高、最小尺寸、`chrome`、`decorations`、`resizable` |
 
-- 插件窗口 label 固定为 `plugin-{id}`；每个插件使用独立 WebView2 数据目录，避免 `localStorage` / IndexedDB 跨插件共享，并校验静态资源请求必须来自对应窗口。目录位于 `%LOCALAPPDATA%\app.kitova.desktop\plugin-webview-data\<插件ID>`；旧 Roaming 路径会在启动阶段递归合并迁移，失败时回退旧目录避免丢数据。
+- 插件窗口 label 固定为 `plugin-{id}`；无头动作使用 `plugin-{id}@action-{request}`，两者都由 label 前缀推导插件身份。每个插件使用独立 WebView2 数据目录，避免 `localStorage` / IndexedDB 跨插件共享，并校验静态资源请求必须来自对应窗口。目录位于 `%LOCALAPPDATA%\app.kitova.desktop\plugin-webview-data\<插件ID>`；旧 Roaming 路径会在启动阶段递归合并迁移，失败时回退旧目录避免丢数据。
 - 宿主用 `ResolvedPluginWindow` 解析并夹取窗口尺寸，并解析 `native` / `host` / `custom` 三种外壳。
 - `host` 模式由 `PluginHostView.vue` 提供标题栏、页签、置顶/最小化/最大化/关闭和 Footer；
   插件 iframe 只渲染内容，通过 `window.KitovaChrome` 与宿主同步状态。
@@ -39,7 +40,11 @@
 - 自定义命令全部经 `src-tauri/commands.txt` + `build.rs` 生成
   `allow-<command>` 权限；没有 default 权限集，默认拒绝。
 - 插件窗口只拿到白名单中的能力桥命令：`storage_load` / `storage_save` /
-  `clipboard_read` / `clipboard_write` / `quick_input_take` / `launcher_register_provider` / `launcher_unregister_provider` / `launcher_page_ready` / `launcher_query_response` / `launcher_query_error` / `notify` / `native_call`。provider 注册与响应并不授予读取面板或激活其他插件结果的能力。
+  `clipboard_read` / `clipboard_write` / `quick_input_take` / `plugin_action_result` /
+  `launcher_register_provider` / `launcher_unregister_provider` / `launcher_page_ready` /
+  `launcher_query_response` / `launcher_query_error` / `notify` / `native_call`。
+  `plugin_action_result` 只接受无头动作窗口的请求 ID，且必须与注册时的插件一致。
+  provider 注册与响应并不授予读取面板或激活其他插件结果的能力。
 - 能力桥在宿主侧按插件 label 推导身份，再按 manifest 权限强校验；通过某个
   Feature 启动时还会额外执行该 Feature 的 permissions 范围。未授权插件不能打开、
   唤起或注册热键。

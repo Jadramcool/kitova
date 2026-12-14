@@ -174,6 +174,15 @@ pub fn run_with_input<R: Runtime>(
         }
         // Widget 没有宿主窗口可打开，不能先绑定输入。
         FeatureKind::Widget => Err(widget_without_board(&feature.name)),
+        // 无头动作：宿主创建隐藏 WebView，等插件页面回传结果，不打开可见窗口。
+        FeatureKind::Action if feature.headless => {
+            bind_quick_input()?;
+            let result = crate::headless_action::run(app, &plugin, feature, quick_input_id);
+            if result.is_err() {
+                rollback_quick_input();
+            }
+            result
+        }
         // 宿主补的打开插件动作（见 `core::feature::open_plugin_action`）：
         // 它不需要插件自己跑逻辑，直接把窗口打开 ——
         // 普通插件声明 host 会在清洗时被剔除，所以这里不会误放行插件的 host 动作

@@ -101,8 +101,20 @@ impl PageLoadTarget {
         }
     }
 
+    fn is_plugin_origin(&self) -> bool {
+        (self.scheme == "plugin" && self.host.as_deref() == Some("localhost"))
+            || (matches!(self.scheme.as_str(), "http" | "https")
+                && self.host.as_deref() == Some("plugin.localhost"))
+    }
+
     fn matches(&self, url: &tauri::Url) -> bool {
-        self == &Self::from_url(url)
+        let other = Self::from_url(url);
+        // Windows WebView2 会把 plugin://localhost/... 呈现为
+        // http://plugin.localhost/...，两者是同一个插件页面，只比较路径与查询。
+        if self.is_plugin_origin() && other.is_plugin_origin() {
+            return self.path == other.path && self.query == other.query;
+        }
+        self == &other
     }
 }
 
@@ -1046,6 +1058,27 @@ mod tests {
         ));
         assert!(!expected.matches(
             &tauri::Url::parse("http://plugin.localhost/search/index.html?kt_theme=light").unwrap()
+        ));
+    }
+
+    #[test]
+    fn page_load_target_matches_windows_plugin_origin_mapping() {
+        let target =
+            tauri::Url::parse("plugin://localhost/hello/action.html?kt_action=demo&kt_request=1")
+                .unwrap();
+        let expected = PageLoadTarget::from_url(&target);
+
+        assert!(expected.matches(
+            &tauri::Url::parse(
+                "http://plugin.localhost/hello/action.html?kt_action=demo&kt_request=1"
+            )
+            .unwrap()
+        ));
+        assert!(!expected.matches(
+            &tauri::Url::parse(
+                "http://plugin.localhost/hello/action.html?kt_action=demo&kt_request=2"
+            )
+            .unwrap()
         ));
     }
 

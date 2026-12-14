@@ -7,6 +7,18 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### 新增
+
+- **无头插件动作（Headless Action）**
+  - 普通插件的 `action` 可声明 `headless: true` 与专用 `entry`，宿主创建隐藏
+    WebView 执行，不打开可见窗口、不抢焦点
+  - 插件通过 `KitovaAction.onRun` 的返回值或 `KitovaAction.respond(requestId, result)`
+    回传 `{ ok, message }`；15 秒内无结果视为超时
+  - 新增 `plugin_action_result` 能力桥命令，仅无头动作窗口且请求 ID 与插件匹配时可用
+  - 隐藏窗口使用 `plugin-{id}@action-{request}` 身份，仍按 Feature 权限执行能力校验
+
 ## [0.2.0-beta.4] - 2026-12-14
 
 ### 变更

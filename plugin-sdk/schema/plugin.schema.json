@@ -137,7 +137,12 @@
           },
           "entry": {
             "type": "string",
-            "description": "module 的界面入口（相对插件目录的 HTML），宿主打开该功能时使用此路径；widget 亦要求此项但该 kind 暂不可用。action 不应提供此项；host 功能也不应有（界面由宿主负责）"
+            "description": "module 的界面入口（相对插件目录的 HTML），宿主打开该功能时使用此路径；widget 亦要求此项但该 kind 暂不可用。action 只有声明 headless 时才提供此项（无头动作执行页）；host 功能不应有（界面由宿主负责）"
+          },
+          "headless": {
+            "type": "boolean",
+            "default": false,
+            "description": "仅普通插件的 action 可用：宿主创建隐藏 WebView 执行 entry，不打开可见窗口。插件通过 KitovaAction.onRun 的返回值或 KitovaAction.respond(requestId, result) 回传 { ok, message }；15 秒内没有结果视为超时"
           },
           "host": {
             "type": "boolean",
