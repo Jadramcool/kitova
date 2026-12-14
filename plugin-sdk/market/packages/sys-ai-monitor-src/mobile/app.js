@@ -10,6 +10,7 @@ const elements = {
   resources: document.getElementById("resource-grid"),
   services: document.getElementById("service-stack"),
   providerCount: document.getElementById("provider-count"),
+  fullscreenButton: document.getElementById("fullscreen-button"),
 };
 
 const history = {
@@ -457,6 +458,41 @@ function startOledCare() {
   scheduleOledDim();
 }
 
+function fullscreenElement() {
+  return document.fullscreenElement || document.webkitFullscreenElement || null;
+}
+
+function syncFullscreenButton() {
+  const active = !!fullscreenElement();
+  elements.fullscreenButton.classList.toggle("active", active);
+  elements.fullscreenButton.setAttribute("aria-pressed", String(active));
+  elements.fullscreenButton.setAttribute("aria-label", active ? "退出全屏" : "一键全屏");
+  const label = elements.fullscreenButton.querySelector("span");
+  if (label) label.textContent = active ? "退出" : "全屏";
+}
+
+async function toggleFullscreen() {
+  try {
+    if (fullscreenElement()) {
+      const exit = document.exitFullscreen || document.webkitExitFullscreen;
+      if (exit) await exit.call(document);
+    } else {
+      const root = document.documentElement;
+      const request = root.requestFullscreen || root.webkitRequestFullscreen;
+      if (!request) {
+        throw new Error("当前浏览器不支持一键全屏");
+      }
+      await request.call(root);
+      await requestLandscapeLock();
+    }
+  } catch (error) {
+    showError(error instanceof Error ? error.message : String(error));
+    window.setTimeout(() => showError(""), 4000);
+  } finally {
+    syncFullscreenButton();
+  }
+}
+
 async function requestLandscapeLock() {
   try {
     if (screen.orientation && typeof screen.orientation.lock === "function") {
@@ -478,3 +514,7 @@ document.addEventListener("visibilitychange", () => {
   if (!document.hidden) void poll();
 });
 window.addEventListener("online", () => void poll());
+elements.fullscreenButton.addEventListener("click", () => void toggleFullscreen());
+document.addEventListener("fullscreenchange", syncFullscreenButton);
+document.addEventListener("webkitfullscreenchange", syncFullscreenButton);
+syncFullscreenButton();

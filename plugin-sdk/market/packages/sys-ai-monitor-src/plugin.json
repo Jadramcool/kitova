@@ -2,7 +2,7 @@
   "$schema": "../../../schema/plugin.schema.json",
   "id": "sys-ai-monitor",
   "name": "系统与 AI 监控",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "apiVersion": 1,
   "minHostVersion": "0.2.0",
   "description": "实时监控 CPU、GPU、内存、网络与磁盘，聚合 DeepSeek、OpenCode Go、Antigravity 配额，并提供安全的手机局域网视图",
