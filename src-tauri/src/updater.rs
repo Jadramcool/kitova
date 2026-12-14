@@ -458,4 +458,27 @@ mod tests {
         assert!(manager.cancel().is_err());
         assert_eq!(manager.snapshot().unwrap().stage, UpdateStage::Checking);
     }
+
+    #[test]
+    fn failed_install_reports_error_and_requires_redownload() {
+        let manager = UpdaterManager::default();
+        {
+            let mut runtime = manager.inner.lock().unwrap();
+            runtime.generation = 3;
+            runtime.status.stage = UpdateStage::Downloaded;
+            runtime.status.version = Some("0.2.0-beta.3".into());
+            runtime.downloaded = Some(vec![0x4d, 0x5a]);
+        }
+
+        let status =
+            manager.fail_install(3, vec![0x4d, 0x5a], "安装更新失败：签名校验不通过".into());
+
+        assert_eq!(status.stage, UpdateStage::Error);
+        assert_eq!(
+            status.error.as_deref(),
+            Some("安装更新失败：签名校验不通过")
+        );
+        // 签名校验失败后不能直接重试安装，只能重新检查或重新下载。
+        assert!(manager.begin_install().is_err());
+    }
 }
