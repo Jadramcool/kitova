@@ -5,7 +5,14 @@ import ToolIcon from "./components/ToolIcon.vue";
 import { useHostEvents } from "./composables/useHostEvents";
 import { api } from "./api";
 import { useToast } from "./composables/useToast";
-import type { MarketEntry, MarketSource, MarketSourceStatus, PluginMeta } from "./types";
+import { compareSemver } from "./lib/semver";
+import type {
+  MarketEntry,
+  MarketInstallStatus,
+  MarketSource,
+  MarketSourceStatus,
+  PluginMeta,
+} from "./types";
 import { EVENTS } from "./types/events";
 
 const { message: toast, type: toastType, show: showToast } = useToast();
@@ -17,6 +24,7 @@ const sourceFilter = ref("all");
 const plugins = shallowRef<PluginMeta[]>([]);
 const loading = ref(false);
 const installing = ref("");
+const installJob = shallowRef<MarketInstallStatus | null>(null);
 const updatingAll = ref(false);
 const batchTotal = ref(0);
 const batchIndex = ref(0);
@@ -36,25 +44,33 @@ const sourceEntryCounts = computed(() => {
   return counts;
 });
 
-function installedState(e: MarketEntry): "installed" | "update" | "none" {
+function installedState(e: MarketEntry): "installed" | "update" | "local-newer" | "none" {
   const p = pluginById.value.get(e.id);
   if (!p) return "none";
-  return p.version === e.version ? "installed" : "update";
+  const comparison = compareSemver(e.version, p.version);
+  // 版本无法解析时退回旧行为：只有完全相等才算已安装，避免静默隐藏更新。
+  if (comparison === null) return p.version === e.version ? "installed" : "update";
+  if (comparison > 0) return "update";
+  if (comparison < 0) return "local-newer";
+  return "installed";
 }
 
 const counts = computed(() => {
   let installed = 0;
   let update = 0;
+  let localNewer = 0;
   for (const e of entries.value) {
     const s = installedState(e);
     if (s === "installed") installed++;
     else if (s === "update") update++;
+    else if (s === "local-newer") localNewer++;
   }
   return {
     all: entries.value.length,
-    none: entries.value.length - installed - update,
+    none: entries.value.length - installed - update - localNewer,
     installed,
     update,
+    localNewer,
   };
 });
 
@@ -63,6 +79,7 @@ const CATS = computed(() => [
   { key: "none", label: "未安装", icon: "\ue896", count: counts.value.none },
   { key: "installed", label: "已安装", icon: "\ue73e", count: counts.value.installed },
   { key: "update", label: "可更新", icon: "\ue72c", count: counts.value.update },
+  { key: "local-newer", label: "本地较新", icon: "\ue7ba", count: counts.value.localNewer },
 ]);
 
 const enabledSources = computed(() =>
@@ -77,15 +94,22 @@ const disabledSourceCount = computed(
   () => sources.value.filter((source) => !source.enabled).length,
 );
 const sourceOptions = computed(() => [
-  { id: "all", name: "全部来源", count: entries.value.length, ok: true },
+  { id: "all", name: "全部来源", count: entries.value.length, ok: true, stale: false },
   ...sourceResults.value.map((source) => ({
     id: source.id,
     name: source.name,
     count: sourceEntryCounts.value.get(source.id) ?? 0,
     ok: source.ok,
+    stale: source.stale,
   })),
 ]);
 const sourceIssues = computed(() => sourceResults.value.filter((source) => !source.ok));
+const staleSources = computed(() => sourceResults.value.filter((source) => source.stale));
+
+function formatCacheTime(value: number | null): string {
+  if (!value) return "未知时间";
+  return new Date(value).toLocaleString();
+}
 const filtered = computed(() =>
   entries.value.filter((entry) => {
     if (cat.value !== "all" && installedState(entry) !== cat.value) return false;
@@ -95,6 +119,12 @@ const filtered = computed(() =>
 );
 
 const updatable = computed(() => entries.value.filter((e) => installedState(e) === "update"));
+
+const installPercent = computed(() => {
+  const job = installJob.value;
+  if (!job || !job.contentLength || job.contentLength <= 0) return null;
+  return Math.min(100, Math.round((job.downloadedBytes / job.contentLength) * 100));
+});
 
 const updateAllLabel = computed(() => {
   if (updatingAll.value) {
@@ -160,18 +190,102 @@ async function loadMarket(showSuccessToast = true, persistSources = true) {
   }
 }
 
+function installStageLabel(e: MarketEntry) {
+  const job = installJob.value;
+  if (!job || job.pluginId !== e.id) return "安装中…";
+  if (job.stage === "downloading") {
+    return installPercent.value === null ? "下载中…" : `下载 ${installPercent.value}%`;
+  }
+  if (job.stage === "verifying") return "校验中…";
+  if (job.stage === "installing") return "安装中…";
+  return "安装中…";
+}
+
+interface InstallOutcome {
+  stage: MarketInstallStatus["stage"];
+  error: string | null;
+  pluginName: string;
+}
+
+async function pollInstallOnce(silent: boolean): Promise<InstallOutcome | null> {
+  const status = await api.marketInstallStatus();
+  if (disposed) return null;
+  installJob.value = status;
+  if (
+    status.stage === "downloading" ||
+    status.stage === "verifying" ||
+    status.stage === "installing"
+  ) {
+    installing.value = status.pluginId;
+    return null;
+  }
+
+  installing.value = "";
+  if (status.stage === "done") {
+    await refreshInstalled();
+    if (!silent) {
+      showToast(`「${status.pluginName}」已安装，请到「插件」页完成授权`);
+    }
+  } else if (status.stage === "cancelled") {
+    if (!silent) showToast("已取消下载", "err");
+  } else if (status.stage === "error") {
+    error.value = status.error || "安装失败";
+    if (!silent) showToast(error.value, "err");
+  }
+  return { stage: status.stage, error: status.error, pluginName: status.pluginName };
+}
+
+async function waitForInstall(silent: boolean): Promise<InstallOutcome | null> {
+  while (!disposed) {
+    const outcome = await pollInstallOnce(silent);
+    if (outcome) return outcome;
+    await new Promise((resolve) => window.setTimeout(resolve, 250));
+  }
+  return null;
+}
+
 async function install(e: MarketEntry) {
+  if (installing.value || updatingAll.value) return;
   installing.value = e.id;
+  installJob.value = null;
   error.value = "";
   try {
-    const msg = await api.marketInstall(e);
-    await refreshInstalled();
-    showToast(msg || `已安装「${e.name}」，请到「插件」页完成授权`);
+    installJob.value = await api.marketInstall(e);
+    await waitForInstall(false);
   } catch (err) {
     error.value = String(err);
     showToast(String(err), "err");
   } finally {
     installing.value = "";
+  }
+}
+
+async function cancelInstall() {
+  try {
+    installJob.value = await api.marketInstallCancel();
+  } catch (err) {
+    showToast(String(err), "err");
+  }
+}
+
+/** 切页返回时恢复仍在进行的安装任务。 */
+async function resumeInstall() {
+  try {
+    const status = await api.marketInstallStatus();
+    if (disposed) return;
+    if (
+      status.stage === "idle" ||
+      status.stage === "done" ||
+      status.stage === "error" ||
+      status.stage === "cancelled"
+    ) {
+      return;
+    }
+    installJob.value = status;
+    installing.value = status.pluginId;
+    await waitForInstall(false);
+  } catch {
+    /* 忽略：没有进行中的任务时各命令会返回空闲状态 */
   }
 }
 
@@ -189,11 +303,21 @@ async function updateAll() {
 
   try {
     for (const [index, entry] of targets.entries()) {
+      if (disposed) break;
       batchIndex.value = index;
       installing.value = entry.id;
+      installJob.value = null;
       try {
-        await api.marketInstall(entry);
-        succeeded++;
+        installJob.value = await api.marketInstall(entry);
+        const outcome = await waitForInstall(true);
+        if (outcome?.stage === "done") {
+          succeeded++;
+        } else if (outcome?.stage === "cancelled") {
+          failures.push(`${entry.name}：已取消`);
+          break;
+        } else {
+          failures.push(`${entry.name}：${outcome?.error ?? "安装失败"}`);
+        }
       } catch (err) {
         failures.push(`${entry.name}：${String(err)}`);
       }
@@ -213,10 +337,11 @@ async function updateAll() {
 }
 
 function actionLabel(e: MarketEntry) {
-  if (installing.value === e.id) return "安装中…";
+  if (installing.value === e.id) return installStageLabel(e);
   const s = installedState(e);
   if (s === "update") return "更新";
   if (s === "installed") return "重装";
+  if (s === "local-newer") return "重装";
   return "安装";
 }
 
@@ -283,6 +408,7 @@ onMounted(async () => {
   // 进入市场页时自动拉取一次最新清单；首次加载不弹成功提示，避免切页噪音。
   // 配置已在上面读过，挂载刷新不应再写一次盘；安装状态也由本次加载统一刷新一次。
   await loadMarket(false, false);
+  void resumeInstall();
 });
 
 onBeforeUnmount(() => {
@@ -431,11 +557,21 @@ onBeforeUnmount(() => {
             v-for="sourceItem in sourceOptions"
             :key="sourceItem.id"
             class="side-item"
-            :class="{ active: sourceFilter === sourceItem.id, failed: !sourceItem.ok }"
+            :class="{
+              active: sourceFilter === sourceItem.id,
+              failed: !sourceItem.ok,
+              stale: sourceItem.stale,
+            }"
             @click="sourceFilter = sourceItem.id"
           >
-            <span class="source-state-dot" :class="{ failed: !sourceItem.ok }" aria-hidden="true" />
-            <span class="side-label" :title="sourceItem.name">{{ sourceItem.name }}</span>
+            <span
+              class="source-state-dot"
+              :class="{ failed: !sourceItem.ok, stale: sourceItem.stale }"
+              aria-hidden="true"
+            />
+            <span class="side-label" :title="sourceItem.name">
+              {{ sourceItem.name }}{{ sourceItem.stale ? "（缓存）" : "" }}
+            </span>
             <span class="side-count">{{ sourceItem.count }}</span>
           </button>
         </template>
@@ -459,6 +595,21 @@ onBeforeUnmount(() => {
                   class="source-error-line"
                 >
                   {{ sourceItem.name }}：{{ sourceItem.error }}
+                </span>
+              </div>
+            </div>
+
+            <div v-if="staleSources.length" class="banner warn source-errors">
+              <span class="dot warn" />
+              <div class="banner-text">
+                <strong>{{ staleSources.length }} 个市场源使用缓存</strong>
+                <span
+                  v-for="sourceItem in staleSources"
+                  :key="sourceItem.id"
+                  class="source-error-line"
+                >
+                  {{ sourceItem.name }}：{{ sourceItem.error }}（缓存于
+                  {{ formatCacheTime(sourceItem.fetchedAt) }}）
                 </span>
               </div>
             </div>
@@ -509,6 +660,17 @@ onBeforeUnmount(() => {
                     }}</span>
                   </div>
                   <div v-if="e.description" class="row-desc market-desc">{{ e.description }}</div>
+                  <div
+                    v-if="installing === e.id && installPercent !== null"
+                    class="market-progress"
+                    role="progressbar"
+                    aria-label="插件下载进度"
+                    aria-valuemin="0"
+                    aria-valuemax="100"
+                    :aria-valuenow="installPercent"
+                  >
+                    <span :style="{ width: `${installPercent}%` }"></span>
+                  </div>
                 </div>
 
                 <div class="row-actions">
@@ -521,6 +683,13 @@ onBeforeUnmount(() => {
                     <span>已安装</span>
                   </span>
                   <span v-else-if="installedState(e) === 'update'" class="state warn">可更新</span>
+                  <span
+                    v-else-if="installedState(e) === 'local-newer'"
+                    class="state"
+                    title="已安装版本高于市场版本，不会自动降级"
+                  >
+                    本地较新
+                  </span>
                   <button
                     class="btn sm"
                     :class="{ warn: installedState(e) === 'update' }"
@@ -528,6 +697,14 @@ onBeforeUnmount(() => {
                     @click="install(e)"
                   >
                     {{ actionLabel(e) }}
+                  </button>
+                  <button
+                    v-if="installing === e.id && installJob?.stage === 'downloading'"
+                    class="btn ghost sm"
+                    type="button"
+                    @click="cancelInstall"
+                  >
+                    取消
                   </button>
                 </div>
               </div>
@@ -793,6 +970,9 @@ onBeforeUnmount(() => {
 .side-item.failed {
   color: var(--kt-warning);
 }
+.side-item.stale {
+  color: var(--kt-text-dim);
+}
 .source-state-dot {
   width: 7px;
   height: 7px;
@@ -804,6 +984,10 @@ onBeforeUnmount(() => {
 .source-state-dot.failed {
   background: var(--kt-warning);
 }
+.source-state-dot.stale {
+  background: var(--kt-warning);
+  opacity: 0.6;
+}
 
 /* 市场描述可能较长，允许折到两行；右侧给状态与按钮留出安全距离 */
 .market-desc {
@@ -812,6 +996,21 @@ onBeforeUnmount(() => {
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   padding-right: var(--kt-space-3);
+}
+
+.market-progress {
+  height: 4px;
+  margin-top: var(--kt-space-2);
+  overflow: hidden;
+  background: var(--kt-surface-2);
+  border-radius: var(--kt-radius-full);
+}
+
+.market-progress > span {
+  display: block;
+  height: 100%;
+  background: var(--kt-accent);
+  transition: width 0.2s ease;
 }
 
 .state {

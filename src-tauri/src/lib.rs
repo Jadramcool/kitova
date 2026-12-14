@@ -79,6 +79,7 @@ pub fn run() {
         ))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updater::UpdaterManager::default())
+        .manage(market::MarketInstallManager::default())
         .manage(launcher::CatalogState::default())
         .manage(launcher::LauncherIcons::default())
         .manage(NativeManager::new())
@@ -124,6 +125,8 @@ pub fn run() {
             webview_cache::clear_webview_cache,
             market::market_fetch,
             market::market_install,
+            market::market_install_status,
+            market::market_install_cancel,
             native::native_call,
             service::hotkey::reload_hotkeys,
             service::hotkey::set_feature_hotkey,

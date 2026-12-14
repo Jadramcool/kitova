@@ -8,6 +8,8 @@ const apiMocks = vi.hoisted(() => ({
   listPlugins: vi.fn(),
   marketFetch: vi.fn(),
   marketInstall: vi.fn(),
+  marketInstallStatus: vi.fn(),
+  marketInstallCancel: vi.fn(),
 }));
 
 vi.mock("./api", () => ({ api: apiMocks }));
@@ -40,6 +42,19 @@ const baseConfig = {
   featureHotkeyDefaultsVersion: 1,
   clipboardBlacklist: [],
 };
+
+function installStatus(overrides: Record<string, unknown> = {}) {
+  return {
+    stage: "downloading",
+    pluginId: "demo-plugin",
+    pluginName: "示例插件",
+    version: "2.0.0",
+    downloadedBytes: 0,
+    contentLength: null,
+    error: null,
+    ...overrides,
+  };
+}
 
 function mountMarket() {
   const host = document.createElement("div");
@@ -166,7 +181,12 @@ describe("MarketView", () => {
         },
       ],
     });
-    apiMocks.marketInstall.mockResolvedValue("已更新示例插件");
+    apiMocks.marketInstall.mockResolvedValue(
+      installStatus({ stage: "downloading", pluginId: "demo-plugin" }),
+    );
+    apiMocks.marketInstallStatus.mockResolvedValue(
+      installStatus({ stage: "done", pluginId: "demo-plugin", pluginName: "示例插件" }),
+    );
 
     const host = mountMarket();
     await settle();
@@ -239,5 +259,129 @@ describe("MarketView", () => {
     await settle();
     expect(host.textContent).toContain("当前筛选没有条目");
     expect(host.textContent).not.toContain("本地插件");
+  });
+
+  it("按 SemVer 判断可更新：0.10.0 大于 0.2.0", async () => {
+    apiMocks.getConfig.mockResolvedValue(baseConfig);
+    apiMocks.setConfig.mockResolvedValue(baseConfig);
+    apiMocks.listPlugins.mockResolvedValue([
+      { id: "demo-plugin", name: "示例插件", version: "0.2.0" },
+    ]);
+    apiMocks.marketFetch.mockResolvedValue({
+      entries: [
+        {
+          id: "demo-plugin",
+          name: "示例插件",
+          version: "0.10.0",
+          description: "",
+          author: "Kitova",
+          download: "D:/market/packages/demo.zip",
+          sha256: null,
+          sourceId: "builtin",
+          sourceName: "内置市场",
+          sourceLocation: "D:/market/index.json",
+        },
+      ],
+      sources: [
+        {
+          id: "builtin",
+          name: "内置市场",
+          location: "D:/market/index.json",
+          ok: true,
+          entryCount: 1,
+          duplicateCount: 0,
+          error: null,
+        },
+      ],
+    });
+
+    const host = mountMarket();
+    await settle();
+
+    expect(host.querySelector(".update-all")?.textContent).toContain("一键更新 (1)");
+  });
+
+  it("本地版本较新时显示提示，不计入可更新", async () => {
+    apiMocks.getConfig.mockResolvedValue(baseConfig);
+    apiMocks.setConfig.mockResolvedValue(baseConfig);
+    apiMocks.listPlugins.mockResolvedValue([
+      { id: "demo-plugin", name: "示例插件", version: "2.0.0" },
+    ]);
+    apiMocks.marketFetch.mockResolvedValue({
+      entries: [
+        {
+          id: "demo-plugin",
+          name: "示例插件",
+          version: "1.0.0",
+          description: "",
+          author: "Kitova",
+          download: "D:/market/packages/demo.zip",
+          sha256: null,
+          sourceId: "builtin",
+          sourceName: "内置市场",
+          sourceLocation: "D:/market/index.json",
+        },
+      ],
+      sources: [
+        {
+          id: "builtin",
+          name: "内置市场",
+          location: "D:/market/index.json",
+          ok: true,
+          entryCount: 1,
+          duplicateCount: 0,
+          error: null,
+        },
+      ],
+    });
+
+    const host = mountMarket();
+    await settle();
+
+    expect(host.textContent).toContain("本地较新");
+    expect(host.querySelector(".update-all")?.textContent).toContain("已是最新");
+    expect(apiMocks.marketInstall).not.toHaveBeenCalled();
+  });
+
+  it("源加载失败时展示缓存条目并标记缓存时间", async () => {
+    apiMocks.getConfig.mockResolvedValue(baseConfig);
+    apiMocks.setConfig.mockResolvedValue(baseConfig);
+    apiMocks.listPlugins.mockResolvedValue([]);
+    apiMocks.marketFetch.mockResolvedValue({
+      entries: [
+        {
+          id: "cached-plugin",
+          name: "缓存插件",
+          version: "1.0.0",
+          description: "",
+          author: "Kitova",
+          download: "D:/market/packages/cached.zip",
+          sha256: null,
+          sourceId: "builtin",
+          sourceName: "内置市场",
+          sourceLocation: "D:/market/index.json",
+        },
+      ],
+      sources: [
+        {
+          id: "builtin",
+          name: "内置市场",
+          location: "D:/market/index.json",
+          ok: true,
+          entryCount: 1,
+          duplicateCount: 0,
+          stale: true,
+          fetchedAt: 1_700_000_000_000,
+          error: "读取市场清单失败: 连接超时",
+        },
+      ],
+    });
+
+    const host = mountMarket();
+    await settle();
+
+    expect(host.textContent).toContain("1 个市场源使用缓存");
+    expect(host.textContent).toContain("缓存插件");
+    expect(host.textContent).toContain("缓存于");
   });
 });

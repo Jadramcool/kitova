@@ -93,6 +93,10 @@ export interface MarketSourceStatus {
   ok: boolean;
   entryCount: number;
   duplicateCount: number;
+  /** 本次展示的是最近一次成功清单的缓存 */
+  stale: boolean;
+  /** 缓存写入时间（Unix 毫秒） */
+  fetchedAt: number | null;
   error: string | null;
 }
 
@@ -117,6 +121,21 @@ export interface MarketEntry {
 export interface MarketFetchResult {
   entries: MarketEntry[];
   sources: MarketSourceStatus[];
+}
+
+/** 市场安装任务阶段（↔ `src-tauri/src/market.rs::MarketInstallStage`）。 */
+export type MarketInstallStage =
+  "idle" | "downloading" | "verifying" | "installing" | "done" | "error" | "cancelled";
+
+/** 市场安装任务状态（↔ `src-tauri/src/market.rs::MarketInstallStatus`）。 */
+export interface MarketInstallStatus {
+  stage: MarketInstallStage;
+  pluginId: string;
+  pluginName: string;
+  version: string;
+  downloadedBytes: number;
+  contentLength: number | null;
+  error: string | null;
 }
 
 /** 全局热键注册状态 */

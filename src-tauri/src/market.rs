@@ -17,10 +17,10 @@ use std::collections::HashSet;
 use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
-use tauri::{AppHandle, Manager, Runtime};
+use tauri::{AppHandle, Manager, Runtime, State};
 
 /// 单次下载体积上限（市场清单 / 插件包）。
 ///
@@ -87,6 +87,10 @@ pub struct MarketSourceStatus {
     pub ok: bool,
     pub entry_count: usize,
     pub duplicate_count: usize,
+    /// 本次展示的是最近一次成功清单的缓存，而不是刚拉取到的数据。
+    pub stale: bool,
+    /// 缓存写入时间（Unix 毫秒）；实时成功时为本次拉取时间。
+    pub fetched_at: Option<u64>,
     pub error: Option<String>,
 }
 
@@ -372,6 +376,8 @@ fn failed_source_fetch(source: MarketSourceConfig, error: String) -> MarketSourc
             ok: false,
             entry_count: 0,
             duplicate_count: 0,
+            stale: false,
+            fetched_at: None,
             error: Some(error),
         },
         entries: Vec::new(),
@@ -409,43 +415,93 @@ fn resolve_download_target(source_location: &str, download: &str) -> Result<Stri
     Ok(parent.join(download).to_string_lossy().to_string())
 }
 
-async fn fetch_market_source(source: MarketSourceConfig) -> MarketSourceFetch {
-    let text = match fetch_bytes(&source.location).await {
-        Ok(bytes) => match String::from_utf8(bytes) {
-            Ok(text) => text,
-            Err(error) => {
-                return failed_source_fetch(source, format!("市场清单不是合法 UTF-8: {error}"))
-            }
-        },
-        Err(error) => return failed_source_fetch(source, format!("读取市场清单失败: {error}")),
-    };
+const MARKET_CACHE_VERSION: u32 = 1;
 
-    let index: MarketIndex = match serde_json::from_str(&text) {
-        Ok(index) => index,
-        Err(error) => return failed_source_fetch(source, format!("市场清单格式错误: {error}")),
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MarketSourceCache {
+    version: u32,
+    location: String,
+    fetched_at: u64,
+    index: String,
+}
+
+fn now_millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn cache_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_data_dir()
+        .map(|dir| dir.join("market-cache"))
+        .map_err(|error| format!("取不到应用数据目录: {error}"))
+}
+
+fn source_cache_path(cache_root: &Path, location: &str) -> PathBuf {
+    let hash = format!("{:x}", Sha256::digest(location.as_bytes()));
+    cache_root.join(format!("{hash}.json"))
+}
+
+fn write_source_cache(
+    cache_root: &Path,
+    source: &MarketSourceConfig,
+    text: &str,
+    fetched_at: u64,
+) -> Result<(), String> {
+    fs::create_dir_all(cache_root)
+        .map_err(|error| format!("创建市场缓存目录失败 {}: {error}", cache_root.display()))?;
+    let cache = MarketSourceCache {
+        version: MARKET_CACHE_VERSION,
+        location: source.location.clone(),
+        fetched_at,
+        index: text.to_string(),
     };
+    let bytes =
+        serde_json::to_vec(&cache).map_err(|error| format!("序列化市场缓存失败: {error}"))?;
+    crate::store::atomic::write(&source_cache_path(cache_root, &source.location), bytes)
+}
+
+fn read_source_cache(cache_root: &Path, source: &MarketSourceConfig) -> Option<MarketSourceCache> {
+    let path = source_cache_path(cache_root, &source.location);
+    let text = fs::read_to_string(&path).ok()?;
+    let cache: MarketSourceCache = serde_json::from_str(&text).ok()?;
+    if cache.version != MARKET_CACHE_VERSION || cache.location != source.location {
+        return None;
+    }
+    Some(cache)
+}
+
+fn parse_market_index(source: &MarketSourceConfig, text: &str) -> Result<Vec<MarketEntry>, String> {
+    let index: MarketIndex =
+        serde_json::from_str(text).map_err(|error| format!("市场清单格式错误: {error}"))?;
     if index.api_version > crate::core::plugin::PLUGIN_API_VERSION {
-        return failed_source_fetch(
-            source,
-            format!(
-                "市场清单要求 API v{}，当前宿主只支持到 v{}",
-                index.api_version,
-                crate::core::plugin::PLUGIN_API_VERSION
-            ),
-        );
+        return Err(format!(
+            "市场清单要求 API v{}，当前宿主只支持到 v{}",
+            index.api_version,
+            crate::core::plugin::PLUGIN_API_VERSION
+        ));
     }
 
     let mut entries = index.plugins;
     for entry in &mut entries {
-        match resolve_download_target(&source.location, &entry.download) {
-            Ok(download) => entry.download = download,
-            Err(error) => return failed_source_fetch(source, error),
-        }
+        entry.download = resolve_download_target(&source.location, &entry.download)?;
         entry.source_id = source.id.clone();
         entry.source_name = source.name.clone();
         entry.source_location = source.location.clone();
     }
+    Ok(entries)
+}
 
+fn fetched_source_fetch(
+    source: MarketSourceConfig,
+    entries: Vec<MarketEntry>,
+    fetched_at: u64,
+    stale: bool,
+    error: Option<String>,
+) -> MarketSourceFetch {
     MarketSourceFetch {
         status: MarketSourceStatus {
             id: source.id,
@@ -454,9 +510,61 @@ async fn fetch_market_source(source: MarketSourceConfig) -> MarketSourceFetch {
             ok: true,
             entry_count: entries.len(),
             duplicate_count: 0,
-            error: None,
+            stale,
+            fetched_at: Some(fetched_at),
+            error,
         },
         entries,
+    }
+}
+
+fn cached_source_fetch(
+    app: &AppHandle,
+    source: MarketSourceConfig,
+    fetch_error: String,
+) -> MarketSourceFetch {
+    let Ok(cache_root) = cache_dir(app) else {
+        return failed_source_fetch(source, fetch_error);
+    };
+    let Some(cache) = read_source_cache(&cache_root, &source) else {
+        return failed_source_fetch(source, fetch_error);
+    };
+    match parse_market_index(&source, &cache.index) {
+        Ok(entries) => {
+            fetched_source_fetch(source, entries, cache.fetched_at, true, Some(fetch_error))
+        }
+        Err(_) => failed_source_fetch(source, fetch_error),
+    }
+}
+
+async fn fetch_market_source(app: AppHandle, source: MarketSourceConfig) -> MarketSourceFetch {
+    let text = match fetch_bytes(&source.location).await {
+        Ok(bytes) => match String::from_utf8(bytes) {
+            Ok(text) => text,
+            Err(error) => {
+                return cached_source_fetch(
+                    &app,
+                    source,
+                    format!("市场清单不是合法 UTF-8: {error}"),
+                )
+            }
+        },
+        Err(error) => {
+            return cached_source_fetch(&app, source, format!("读取市场清单失败: {error}"))
+        }
+    };
+
+    let fetched_at = now_millis();
+    match parse_market_index(&source, &text) {
+        Ok(entries) => {
+            if let Ok(cache_root) = cache_dir(&app) {
+                if let Err(error) = write_source_cache(&cache_root, &source, &text, fetched_at) {
+                    eprintln!("[Kitova] 写入市场缓存失败: {error}");
+                }
+            }
+            fetched_source_fetch(source, entries, fetched_at, false, None)
+        }
+        Err(error) => cached_source_fetch(&app, source, error),
     }
 }
 
@@ -500,7 +608,7 @@ pub async fn market_fetch(
         let fallback = source.clone();
         jobs.push((
             fallback,
-            tauri::async_runtime::spawn(fetch_market_source(source)),
+            tauri::async_runtime::spawn(fetch_market_source(app.clone(), source)),
         ));
     }
     let mut fetches = Vec::with_capacity(jobs.len());
@@ -675,7 +783,11 @@ fn create_staging_dir(plugins_root: &Path, plugin_id: &str) -> Result<StagingDir
     Err("无法创建唯一的插件安装暂存目录".to_string())
 }
 
-fn validate_staged_manifest(staging: &Path, expected_id: &str) -> Result<String, String> {
+fn validate_staged_manifest(
+    staging: &Path,
+    expected_id: &str,
+    expected_version: &str,
+) -> Result<String, String> {
     let manifest_raw = fs::read_to_string(staging.join("plugin.json"))
         .map_err(|_| "压缩包缺少 plugin.json".to_string())?;
     let manifest: serde_json::Value =
@@ -686,6 +798,12 @@ fn validate_staged_manifest(staging: &Path, expected_id: &str) -> Result<String,
         return Err(format!(
             "包内插件 id '{}' 与市场条目 '{}' 不一致",
             parsed_manifest.id, expected_id
+        ));
+    }
+    if parsed_manifest.version != expected_version {
+        return Err(format!(
+            "包内插件版本 '{}' 与市场条目 '{}' 不一致",
+            parsed_manifest.version, expected_version
         ));
     }
     validate_plugin_api(&parsed_manifest)?;
@@ -758,9 +876,248 @@ fn activate_staged_install(
     Ok(())
 }
 
-/// 安装市场插件：下载 → 校验 → 解压 → 校验清单 → 覆盖安装 → 刷新
-#[tauri::command]
-pub async fn market_install(app: AppHandle, entry: MarketEntry) -> Result<String, String> {
+// ---------------- 安装任务 ----------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MarketInstallStage {
+    Idle,
+    Downloading,
+    Verifying,
+    Installing,
+    Done,
+    Error,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MarketInstallStatus {
+    pub stage: MarketInstallStage,
+    pub plugin_id: String,
+    pub plugin_name: String,
+    pub version: String,
+    pub downloaded_bytes: u64,
+    pub content_length: Option<u64>,
+    pub error: Option<String>,
+}
+
+impl Default for MarketInstallStatus {
+    fn default() -> Self {
+        Self {
+            stage: MarketInstallStage::Idle,
+            plugin_id: String::new(),
+            plugin_name: String::new(),
+            version: String::new(),
+            downloaded_bytes: 0,
+            content_length: None,
+            error: None,
+        }
+    }
+}
+
+struct MarketInstallRuntime {
+    status: MarketInstallStatus,
+    task: Option<tauri::async_runtime::JoinHandle<()>>,
+    generation: u64,
+    cancel: Arc<AtomicBool>,
+}
+
+impl Default for MarketInstallRuntime {
+    fn default() -> Self {
+        Self {
+            status: MarketInstallStatus::default(),
+            task: None,
+            generation: 0,
+            cancel: Arc::new(AtomicBool::new(false)),
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct MarketInstallManager {
+    inner: Mutex<MarketInstallRuntime>,
+}
+
+impl MarketInstallManager {
+    fn lock(&self) -> Result<std::sync::MutexGuard<'_, MarketInstallRuntime>, String> {
+        self.inner
+            .lock()
+            .map_err(|_| "安装状态锁已损坏".to_string())
+    }
+
+    pub fn snapshot(&self) -> Result<MarketInstallStatus, String> {
+        Ok(self.lock()?.status.clone())
+    }
+
+    fn begin(&self, entry: &MarketEntry) -> Result<(u64, Arc<AtomicBool>), String> {
+        let mut runtime = self.lock()?;
+        if matches!(
+            runtime.status.stage,
+            MarketInstallStage::Downloading
+                | MarketInstallStage::Verifying
+                | MarketInstallStage::Installing
+        ) {
+            return Err("已有安装任务进行中，请等待完成或取消".into());
+        }
+        if let Some(task) = runtime.task.take() {
+            task.abort();
+        }
+        runtime.generation = runtime.generation.wrapping_add(1);
+        let cancel = Arc::new(AtomicBool::new(false));
+        runtime.cancel = cancel.clone();
+        runtime.status = MarketInstallStatus {
+            stage: MarketInstallStage::Downloading,
+            plugin_id: entry.id.clone(),
+            plugin_name: entry.name.clone(),
+            version: entry.version.clone(),
+            downloaded_bytes: 0,
+            content_length: None,
+            error: None,
+        };
+        Ok((runtime.generation, cancel))
+    }
+
+    fn progress(&self, generation: u64, downloaded_bytes: u64, content_length: Option<u64>) {
+        let Ok(mut runtime) = self.lock() else {
+            return;
+        };
+        if runtime.generation != generation
+            || runtime.status.stage != MarketInstallStage::Downloading
+        {
+            return;
+        }
+        runtime.status.downloaded_bytes = downloaded_bytes;
+        if content_length.is_some() {
+            runtime.status.content_length = content_length;
+        }
+    }
+
+    fn set_stage(&self, generation: u64, stage: MarketInstallStage) -> bool {
+        let Ok(mut runtime) = self.lock() else {
+            return false;
+        };
+        if runtime.generation != generation {
+            return false;
+        }
+        runtime.status.stage = stage;
+        runtime.status.error = None;
+        true
+    }
+
+    fn finish(&self, generation: u64, stage: MarketInstallStage, error: Option<String>) {
+        let Ok(mut runtime) = self.lock() else {
+            return;
+        };
+        if runtime.generation != generation {
+            return;
+        }
+        runtime.status.stage = stage;
+        runtime.status.error = error;
+        runtime.task = None;
+        if stage == MarketInstallStage::Done {
+            if let Some(total) = runtime.status.content_length {
+                runtime.status.downloaded_bytes = total;
+            }
+        }
+    }
+
+    fn attach_task(
+        &self,
+        generation: u64,
+        task: tauri::async_runtime::JoinHandle<()>,
+    ) -> Result<(), String> {
+        let mut runtime = self.lock()?;
+        if runtime.generation != generation {
+            task.abort();
+            return Err("安装任务已被新的操作替代".into());
+        }
+        if runtime.status.stage != MarketInstallStage::Downloading {
+            // 极快的失败 / 完成可能在句柄挂上之前就结束，不要留下旧句柄。
+            task.abort();
+            return Ok(());
+        }
+        runtime.task = Some(task);
+        Ok(())
+    }
+
+    fn cancel(&self) -> Result<MarketInstallStatus, String> {
+        let mut runtime = self.lock()?;
+        if runtime.status.stage != MarketInstallStage::Downloading {
+            return Err("当前阶段无法取消下载".into());
+        }
+        runtime.cancel.store(true, Ordering::Relaxed);
+        runtime.generation = runtime.generation.wrapping_add(1);
+        if let Some(task) = runtime.task.take() {
+            task.abort();
+        }
+        runtime.status.stage = MarketInstallStage::Cancelled;
+        runtime.status.error = None;
+        Ok(runtime.status.clone())
+    }
+}
+
+/// 带进度回调的下载。取消标志在每个 chunk 之间检查；本地文件读取是阻塞的，
+/// 只在读取前后检查一次。
+async fn fetch_bytes_with_progress(
+    target: &str,
+    cancel: &AtomicBool,
+    mut on_progress: impl FnMut(u64, Option<u64>),
+) -> Result<Vec<u8>, String> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err("已取消下载".into());
+    }
+    if target.starts_with("http://") || target.starts_with("https://") {
+        let mut resp = http()
+            .get(target)
+            .send()
+            .await
+            .map_err(|e| format!("下载失败: {e}"))?;
+        let status = resp.status();
+        if !status.is_success() {
+            return Err(format!("下载失败: HTTP {status}"));
+        }
+        let content_length = resp.content_length();
+        if let Some(len) = content_length {
+            if len > MAX_DOWNLOAD_BYTES {
+                return Err(format!("下载体积 {len} 超过上限 {MAX_DOWNLOAD_BYTES}"));
+            }
+        }
+        on_progress(0, content_length);
+        let mut buf: Vec<u8> = Vec::new();
+        while let Some(chunk) = resp.chunk().await.map_err(|e| format!("下载失败: {e}"))? {
+            if cancel.load(Ordering::Relaxed) {
+                return Err("已取消下载".into());
+            }
+            if buf.len() as u64 + chunk.len() as u64 > MAX_DOWNLOAD_BYTES {
+                return Err(format!(
+                    "下载体积超过上限 {MAX_DOWNLOAD_BYTES} 字节，已中止"
+                ));
+            }
+            buf.extend_from_slice(&chunk);
+            on_progress(buf.len() as u64, content_length);
+        }
+        Ok(buf)
+    } else {
+        let path = target.strip_prefix("file://").unwrap_or(target).to_string();
+        let bytes = tauri::async_runtime::spawn_blocking(move || read_local_market_bytes(path))
+            .await
+            .map_err(|error| format!("任务调度失败: {error}"))??;
+        if cancel.load(Ordering::Relaxed) {
+            return Err("已取消下载".into());
+        }
+        let len = bytes.len() as u64;
+        on_progress(len, Some(len));
+        Ok(bytes)
+    }
+}
+
+async fn perform_market_install(
+    app: AppHandle,
+    entry: MarketEntry,
+    generation: u64,
+    cancel: Arc<AtomicBool>,
+) -> Result<(), String> {
     if !valid_plugin_id(&entry.id) {
         return Err(format!("非法插件 ID '{}'", entry.id));
     }
@@ -773,15 +1130,23 @@ pub async fn market_install(app: AppHandle, entry: MarketEntry) -> Result<String
         ));
     }
 
-    // 1. 下载
-    let bytes = fetch_bytes(&entry.download).await?;
+    let manager = app.state::<MarketInstallManager>();
+    let bytes = fetch_bytes_with_progress(&entry.download, &cancel, |downloaded, total| {
+        manager.progress(generation, downloaded, total);
+    })
+    .await?;
 
-    // 2. SHA-256、解压和清单校验都在阻塞线程完成；大 ZIP 的摘要计算同样是
+    if !manager.set_stage(generation, MarketInstallStage::Verifying) {
+        return Ok(());
+    }
+
+    // SHA-256、解压和清单校验都在阻塞线程完成；大 ZIP 的摘要计算同样是
     // CPU 重活，不能占住 async runtime 的工作线程。
     //
     // staging 必须和 dest 在同一文件系统：这样最后一步是 rename 而不是跨卷
     // 拷贝；固定 temp_dir 名称的旧实现还会让两个安装请求互相清空目录。
     let plugin_id = entry.id.clone();
+    let expected_version = entry.version.clone();
     let expected_sha = entry.sha256.clone();
     let prepare_app = app.clone();
     let prepared = tauri::async_runtime::spawn_blocking(
@@ -795,19 +1160,24 @@ pub async fn market_install(app: AppHandle, entry: MarketEntry) -> Result<String
             let plugins_root = plugins_dir(&prepare_app)?;
             let staging = create_staging_dir(&plugins_root, &plugin_id)?;
             extract_zip(&bytes, staging.path())?;
-            let name = validate_staged_manifest(staging.path(), &plugin_id)?;
+            let name = validate_staged_manifest(staging.path(), &plugin_id, &expected_version)?;
             let staging_path = staging.into_path();
             Ok((plugins_root, name, staging_path))
         },
     )
     .await
     .map_err(|error| format!("任务调度失败: {error}"))?;
-    let (plugins_root, name, staging_path) = prepared?;
+    let (plugins_root, _name, staging_path) = prepared?;
 
-    // 4. 先关掉旧窗口，避免 Windows 文件锁导致目录替换失败。
+    if !manager.set_stage(generation, MarketInstallStage::Installing) {
+        let _ = fs::remove_dir_all(&staging_path);
+        return Ok(());
+    }
+
+    // 先关掉旧窗口，避免 Windows 文件锁导致目录替换失败。
     crate::plugin_window::close_plugin_window(&app, &entry.id);
 
-    // 5. backup-then-replace：旧 dest 先移到隐藏备份，staging rename 成功后才
+    // backup-then-replace：旧 dest 先移到隐藏备份，staging rename 成功后才
     // 删除备份；rename 失败则把备份恢复回来，已有插件不会因安装失败被清空。
     let swap_staging = staging_path.clone();
     let swap_root = plugins_root.clone();
@@ -827,7 +1197,7 @@ pub async fn market_install(app: AppHandle, entry: MarketEntry) -> Result<String
         return Err(error);
     }
 
-    // 6. **重建注册表**，必须早于注册热键与广播。
+    // **重建注册表**，必须早于注册热键与广播。
     //
     // 此前只广播 plugins_changed、不重扫磁盘：前端收到事件后 list_plugins
     // 拿到的还是旧表，新插件根本不显示；只有文件监控的防抖刷新兜底，
@@ -845,7 +1215,7 @@ pub async fn market_install(app: AppHandle, entry: MarketEntry) -> Result<String
         Err(e) => eprintln!("[Kitova] 安装后插件注册表刷新失败: {e}"),
     }
 
-    // 7. 刷新热键 + 广播变更（安装后插件处于未授权状态，需在面板授权）
+    // 刷新热键 + 广播变更（安装后插件处于未授权状态，需在面板授权）
     if let Err(e) = hotkey::register_all(&app) {
         eprintln!("[Kitova] 安装后热键刷新失败: {e}");
     }
@@ -853,7 +1223,41 @@ pub async fn market_install(app: AppHandle, entry: MarketEntry) -> Result<String
     // 不在这里裸写字符串（否则改名时漏改、前端契约静默失效）
     crate::bus::plugins_changed(&app, app.state::<PluginRegistry>().len());
 
-    Ok(format!("{name} v{} 安装成功", entry.version))
+    Ok(())
+}
+
+/// 启动市场安装任务并立即返回初始状态；前端通过 `market_install_status` 轮询。
+#[tauri::command]
+pub fn market_install(app: AppHandle, entry: MarketEntry) -> Result<MarketInstallStatus, String> {
+    let manager = app.state::<MarketInstallManager>();
+    let (generation, cancel) = manager.begin(&entry)?;
+    let task_app = app.clone();
+    let task = tauri::async_runtime::spawn(async move {
+        let manager = task_app.state::<MarketInstallManager>();
+        let result =
+            perform_market_install(task_app.clone(), entry, generation, cancel.clone()).await;
+        match result {
+            Ok(()) => manager.finish(generation, MarketInstallStage::Done, None),
+            Err(_) if cancel.load(Ordering::Relaxed) => {
+                manager.finish(generation, MarketInstallStage::Cancelled, None)
+            }
+            Err(error) => manager.finish(generation, MarketInstallStage::Error, Some(error)),
+        }
+    });
+    manager.attach_task(generation, task)?;
+    manager.snapshot()
+}
+
+#[tauri::command]
+pub fn market_install_status(
+    manager: State<'_, MarketInstallManager>,
+) -> Result<MarketInstallStatus, String> {
+    manager.snapshot()
+}
+
+#[tauri::command]
+pub fn market_install_cancel(app: AppHandle) -> Result<MarketInstallStatus, String> {
+    app.state::<MarketInstallManager>().cancel()
 }
 
 #[cfg(test)]
@@ -915,6 +1319,8 @@ mod tests {
                     ok: true,
                     entry_count: 2,
                     duplicate_count: 0,
+                    stale: false,
+                    fetched_at: None,
                     error: None,
                 },
                 entries: vec![
@@ -930,6 +1336,8 @@ mod tests {
                     ok: true,
                     entry_count: 2,
                     duplicate_count: 0,
+                    stale: false,
+                    fetched_at: None,
                     error: None,
                 },
                 entries: vec![
@@ -1086,20 +1494,47 @@ mod tests {
             r#"{"apiVersion":1,"plugins":[{"id":"demo","name":"演示","version":"1.0.0","download":"packages/demo.zip"}]}"#,
         )
         .unwrap();
-        let fetched = tauri::async_runtime::block_on(fetch_market_source(MarketSourceConfig {
+        let source_config = MarketSourceConfig {
             id: "demo-source".into(),
             name: "本地测试源".into(),
             location: index_path.to_string_lossy().to_string(),
             enabled: true,
-        }));
-        assert!(fetched.status.ok, "{:?}", fetched.status.error);
-        assert_eq!(fetched.entries.len(), 1);
-        assert_eq!(fetched.entries[0].source_id, "demo-source");
-        assert_eq!(fetched.entries[0].source_name, "本地测试源");
-        assert!(fetched.entries[0]
+        };
+        let text = String::from_utf8(
+            tauri::async_runtime::block_on(fetch_bytes(&source_config.location)).unwrap(),
+        )
+        .unwrap();
+        let entries = parse_market_index(&source_config, &text).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].source_id, "demo-source");
+        assert_eq!(entries[0].source_name, "本地测试源");
+        assert!(entries[0]
             .download
             .replace('\\', "/")
             .ends_with("packages/demo.zip"));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn source_cache_roundtrips_and_rejects_other_location() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "kitova-market-cache-test-{}-{nonce}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let primary = source("primary", "主市场");
+        let text = r#"{"apiVersion":1,"plugins":[]}"#;
+
+        write_source_cache(&dir, &primary, text, 42).unwrap();
+        let cache = read_source_cache(&dir, &primary).unwrap();
+        assert_eq!(cache.fetched_at, 42);
+        assert_eq!(cache.index, text);
+        assert!(read_source_cache(&dir, &source("mirror", "镜像")).is_none());
+
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -1196,5 +1631,80 @@ mod tests {
         let root = Path::new("C:/app/plugins/x");
         assert!(safe_join(root, "").is_err());
         assert!(safe_join(root, "./").is_err());
+    }
+
+    #[test]
+    fn staged_manifest_rejects_version_mismatch() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let staging = std::env::temp_dir().join(format!(
+            "kitova-market-manifest-test-{}-{nonce}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&staging).unwrap();
+        fs::write(
+            staging.join("plugin.json"),
+            r#"{"id":"demo","name":"Demo","version":"2.0.0"}"#,
+        )
+        .unwrap();
+
+        let error = validate_staged_manifest(&staging, "demo", "1.0.0").unwrap_err();
+        assert!(error.contains("包内插件版本"), "unexpected error: {error}");
+        assert_eq!(
+            validate_staged_manifest(&staging, "demo", "2.0.0").unwrap(),
+            "Demo"
+        );
+
+        let _ = fs::remove_dir_all(staging);
+    }
+
+    #[test]
+    fn install_manager_rejects_concurrent_jobs_and_cancels_download() {
+        let manager = MarketInstallManager::default();
+        let demo = entry("demo", "1.0.0", "src");
+        let (generation, cancel) = manager.begin(&demo).unwrap();
+        assert_eq!(
+            manager.snapshot().unwrap().stage,
+            MarketInstallStage::Downloading
+        );
+        assert!(manager.begin(&demo).is_err());
+
+        manager.progress(generation, 10, Some(20));
+        let status = manager.snapshot().unwrap();
+        assert_eq!(status.downloaded_bytes, 10);
+        assert_eq!(status.content_length, Some(20));
+
+        let cancelled = manager.cancel().unwrap();
+        assert_eq!(cancelled.stage, MarketInstallStage::Cancelled);
+        assert!(cancel.load(Ordering::Relaxed));
+
+        // 取消后旧任务的完成回调必须被 generation 挡住。
+        manager.finish(generation, MarketInstallStage::Done, None);
+        assert_eq!(
+            manager.snapshot().unwrap().stage,
+            MarketInstallStage::Cancelled
+        );
+
+        let (next, _) = manager.begin(&demo).unwrap();
+        assert_ne!(next, generation);
+    }
+
+    #[test]
+    fn install_manager_exposes_error_and_allows_retry() {
+        let manager = MarketInstallManager::default();
+        let demo = entry("demo", "1.0.0", "src");
+        let (generation, _) = manager.begin(&demo).unwrap();
+        manager.finish(
+            generation,
+            MarketInstallStage::Error,
+            Some("网络失败".into()),
+        );
+
+        let status = manager.snapshot().unwrap();
+        assert_eq!(status.stage, MarketInstallStage::Error);
+        assert_eq!(status.error.as_deref(), Some("网络失败"));
+        assert!(manager.begin(&demo).is_ok());
     }
 }

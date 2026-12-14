@@ -6,6 +6,7 @@ import type {
   HotkeyStatus,
   MarketEntry,
   MarketFetchResult,
+  MarketInstallStatus,
   MarketSource,
   PluginMeta,
   WebViewCacheClearResult,
@@ -164,7 +165,9 @@ export const api = {
     invoke<MarketFetchResult>("market_fetch", { sources }),
 
   /** 安装市场插件，返回结果信息 */
-  marketInstall: (entry: MarketEntry) => invoke<string>("market_install", { entry }),
+  marketInstall: (entry: MarketEntry) => invoke<MarketInstallStatus>("market_install", { entry }),
+  marketInstallStatus: () => invoke<MarketInstallStatus>("market_install_status"),
+  marketInstallCancel: () => invoke<MarketInstallStatus>("market_install_cancel"),
 
   // ---------- 开发环境 ----------
 

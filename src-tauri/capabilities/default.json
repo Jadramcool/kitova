@@ -47,6 +47,8 @@
     "allow-set-feature-hotkey",
     "allow-market-fetch",
     "allow-market-install",
+    "allow-market-install-status",
+    "allow-market-install-cancel",
     "allow-toolbox-catalog",
     "allow-set-feature-enabled",
     "allow-run-feature",

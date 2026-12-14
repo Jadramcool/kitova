@@ -61,6 +61,8 @@ clear_webview_cache
 # ---------- 插件市场 ----------
 market_fetch
 market_install
+market_install_status
+market_install_cancel
 
 # ---------- 工具箱 ----------
 toolbox_catalog
