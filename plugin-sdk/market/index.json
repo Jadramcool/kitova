@@ -67,11 +67,11 @@
     {
       "id": "sys-ai-monitor",
       "name": "系统与 AI 监控",
-      "version": "1.1.1",
+      "version": "1.2.0",
       "description": "实时监控 CPU、GPU、内存、网络与磁盘，聚合 DeepSeek、OpenCode Go、Antigravity 配额，并提供安全的手机局域网视图",
       "author": "Kitova",
-      "download": "packages/sys-ai-monitor-1.1.1.zip",
-      "sha256": "4892c8f1e3c18131d5293d926dafbc5857dad130f48844e6d34e353b6e46eb7c"
+      "download": "packages/sys-ai-monitor-1.2.0.zip",
+      "sha256": "74f1fec0c0e4b1312ac1776c0663da17147e36e9dc0f46ca1d4e27f837506290"
     }
   ]
 }

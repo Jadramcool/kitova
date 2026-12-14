@@ -1,14 +1,14 @@
 :root {
   color-scheme: dark;
-  --bg: #070b12;
+  --bg: #000000;
   --surface: rgba(16, 23, 35, 0.92);
   --surface-strong: #111927;
   --surface-soft: rgba(255, 255, 255, 0.045);
   --border: rgba(166, 188, 219, 0.15);
   --border-strong: rgba(166, 188, 219, 0.23);
-  --text: #f2f7ff;
-  --text-dim: #b8c4d6;
-  --text-muted: #748299;
+  --text: #d7e0eb;
+  --text-dim: #a5b2c3;
+  --text-muted: #687589;
   --cyan: #38c8ee;
   --green: #39d890;
   --blue: #5e92ff;
@@ -17,6 +17,8 @@
   --danger: #ff707b;
   --gap: 8px;
   --radius: 16px;
+  --oled-shift-x: 0px;
+  --oled-shift-y: 0px;
   font-family:
     Inter, "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
   font-synthesis: none;
@@ -40,10 +42,7 @@ body {
   min-inline-size: 560px;
   min-block-size: 300px;
   color: var(--text);
-  background:
-    radial-gradient(circle at 4% 0%, rgba(24, 176, 210, 0.14), transparent 29%),
-    radial-gradient(circle at 96% 12%, rgba(140, 87, 237, 0.11), transparent 28%),
-    linear-gradient(180deg, #080d16, #060a11);
+  background: #000;
   user-select: none;
 }
 
@@ -53,12 +52,7 @@ input {
 }
 
 .ambient {
-  position: fixed;
-  z-index: 0;
-  border-radius: 50%;
-  filter: blur(65px);
-  opacity: 0.22;
-  pointer-events: none;
+  display: none;
 }
 
 .ambient-one {
@@ -99,6 +93,12 @@ input {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  opacity: 1;
+  transform: translate3d(var(--oled-shift-x), var(--oled-shift-y), 0);
+  transition:
+    opacity 500ms ease,
+    transform 1200ms ease;
+  will-change: transform, opacity;
 }
 
 .brand {
@@ -215,6 +215,22 @@ input {
   display: grid;
   grid-template-columns: minmax(0, 0.88fr) minmax(0, 1.22fr);
   gap: 10px;
+  opacity: 1;
+  transform: translate3d(var(--oled-shift-x), var(--oled-shift-y), 0);
+  transition:
+    opacity 500ms ease,
+    transform 1200ms ease;
+  will-change: transform, opacity;
+}
+
+body.oled-dim .topbar,
+body.oled-dim .dashboard {
+  opacity: 0.82;
+}
+
+body.oled-rest .topbar,
+body.oled-rest .dashboard {
+  opacity: 0.62;
 }
 
 .monitor-pane,
@@ -275,7 +291,7 @@ input {
   min-block-size: 0;
   overflow: hidden;
   background:
-    radial-gradient(circle at 100% 0%, rgba(var(--accent-rgb, 56, 200, 238), 0.085), transparent 44%),
+    radial-gradient(circle at 100% 0%, rgba(var(--accent-rgb, 56, 200, 238), 0.055), transparent 44%),
     linear-gradient(180deg, rgba(18, 26, 40, 0.96), rgba(13, 20, 31, 0.96));
   border: 1px solid var(--border);
   border-radius: var(--radius);
