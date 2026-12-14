@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>执行场景</title>
+  </head>
+  <body>
+    <script src="/scene-switcher/__kitova/actions.js"></script>
+    <script>
+      window.KitovaAction.onRun(async (featureId, context) => {
+        if (featureId !== "run-scene") {
+          return { ok: false, message: "未知动作：" + featureId };
+        }
+        const sceneId = context && context.entryId;
+        if (!sceneId) {
+          return { ok: false, message: "缺少场景 ID" };
+        }
+        const api = window.__TAURI__.core;
+        const store = (await api.invoke("storage_load")) || {};
+        const scenes = Array.isArray(store.scenes) ? store.scenes : [];
+        const scene = scenes.find((item) => item && item.id === sceneId);
+        if (!scene) {
+          return { ok: false, message: "场景不存在：" + sceneId };
+        }
+        const report = await api.invoke("native_call", {
+          method: "scene_execute_plan",
+          params: {
+            launch: scene.launch || [],
+            close: scene.close || [],
+            graceMs: scene.graceMs || 3000,
+          },
+        });
+        await api.invoke("storage_save", {
+          data: {
+            ...store,
+            lastRun: {
+              at: Date.now(),
+              sceneId: scene.id,
+              sceneName: scene.name,
+              report,
+            },
+          },
+        });
+        const closed = (report.closed || []).filter(
+          (item) => item.status === "closed" || item.status === "terminated",
+        ).length;
+        const launched = (report.launched || []).filter((item) => item.status === "started").length;
+        const failed = [...(report.closed || []), ...(report.launched || [])].filter(
+          (item) => item.status === "failed" || item.status === "protected",
+        );
+        if (failed.length || !report.ok) {
+          return {
+            ok: false,
+            message: `「${scene.name}」部分失败：启动 ${launched}，关闭 ${closed}，失败 ${failed.length}`,
+          };
+        }
+        try {
+          await api.invoke("notify", {
+            title: "场景已切换",
+            body: `${scene.name}：启动 ${launched}，关闭 ${closed}`,
+          });
+        } catch (_) {
+          /* 通知失败不影响场景切换结果 */
+        }
+        return { ok: true, message: `已切换「${scene.name}」：启动 ${launched}，关闭 ${closed}` };
+      });
+    </script>
+  </body>
+</html>

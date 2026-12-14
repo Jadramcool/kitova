@@ -92,6 +92,26 @@ impl NativeManager {
         alive
     }
 
+    /// 当前存活的 sidecar 进程快照（插件 ID → PID）。
+    pub fn snapshot_pids(&self) -> Vec<(String, u32)> {
+        let mut procs = self.procs.lock().unwrap_or_else(|error| error.into_inner());
+        let mut out = Vec::new();
+        let stale: Vec<String> = procs
+            .iter()
+            .filter(|(_, sidecar)| !sidecar.is_alive())
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in stale {
+            procs.remove(&id);
+        }
+        for (id, sidecar) in procs.iter() {
+            if sidecar.is_alive() {
+                out.push((id.clone(), sidecar.pid()));
+            }
+        }
+        out
+    }
+
     /// 回收某插件的进程
     pub fn kill_plugin(&self, plugin_id: &str) {
         let sidecar = self
@@ -175,6 +195,9 @@ fn native_call_timeout(method: &str) -> Duration {
     if method.starts_with("adb_") {
         return ADB_OPERATION_TIMEOUT;
     }
+    if method.starts_with("scene_") {
+        return DIALOG_TIMEOUT;
+    }
 
     const LONG_RUNNING: &[&str] = &[
         "pick_images",
@@ -213,6 +236,12 @@ fn native_call_timeout(method: &str) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scene_operations_get_the_long_timeout() {
+        assert_eq!(native_call_timeout("scene_execute_plan"), DIALOG_TIMEOUT);
+        assert_eq!(native_call_timeout("scene_list_processes"), DIALOG_TIMEOUT);
+    }
 
     #[test]
     fn adb_operations_get_a_network_timeout() {

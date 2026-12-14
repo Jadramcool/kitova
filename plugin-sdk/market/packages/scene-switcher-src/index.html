@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>场景切换</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <div class="title-block">
+          <h1>场景切换</h1>
+          <p class="sub">一键启动所需应用、关闭多余进程；误操作可以撤回恢复。</p>
+        </div>
+        <div class="top-actions">
+          <button id="btn-refresh" class="btn ghost" type="button">刷新</button>
+          <button id="btn-new" class="btn primary" type="button">新建场景</button>
+        </div>
+      </header>
+      <div id="banner" class="banner" hidden></div>
+      <main id="content" class="content"></main>
+    </div>
+
+    <div id="modal" class="modal" hidden>
+      <div class="modal-card">
+        <div class="modal-head">
+          <div>
+            <h2 id="modal-title">选择进程</h2>
+            <p class="sub">从当前运行中的进程里选择要启动 / 关闭的目标。</p>
+          </div>
+          <button id="modal-close" class="btn ghost small" type="button">关闭</button>
+        </div>
+        <div class="modal-filter">
+          <input id="proc-filter" type="search" placeholder="按进程名或路径筛选…" />
+        </div>
+        <div id="proc-list" class="proc-list"></div>
+      </div>
+    </div>
+
+    <script src="/scene-switcher/__kitova/dynamic-features.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>

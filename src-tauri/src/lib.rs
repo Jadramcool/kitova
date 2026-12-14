@@ -11,6 +11,7 @@ pub mod bus;
 pub mod capability;
 pub mod core;
 pub mod dev_metrics;
+pub mod dynamic_features;
 pub mod feature_scope;
 pub mod headless_action;
 pub mod launcher;
@@ -25,6 +26,7 @@ pub mod process;
 pub mod quick_input;
 pub mod quick_note;
 pub mod registry;
+pub mod runtime_stats;
 pub mod script_runner;
 pub mod service;
 pub mod shutdown;
@@ -82,6 +84,7 @@ pub fn run() {
         .manage(updater::UpdaterManager::default())
         .manage(market::MarketInstallManager::default())
         .manage(headless_action::HeadlessActionManager::default())
+        .manage(dynamic_features::DynamicFeatureStore::default())
         .manage(launcher::CatalogState::default())
         .manage(launcher::LauncherIcons::default())
         .manage(NativeManager::new())
@@ -97,6 +100,7 @@ pub fn run() {
         .register_uri_scheme_protocol("plugin", serve_plugin_asset)
         .invoke_handler(tauri::generate_handler![
             plugin_manager::list_plugins,
+            runtime_stats::plugin_runtime_status,
             plugin_window::open_plugin,
             plugin_window::set_host_theme,
             plugin_manager::open_plugins_dir,
@@ -111,6 +115,7 @@ pub fn run() {
             bridge::quick_input_take,
             bridge::notify,
             headless_action::plugin_action_result,
+            dynamic_features::dynamic_features_register,
             launcher_provider::launcher_register_provider,
             launcher_provider::launcher_unregister_provider,
             launcher_provider::launcher_page_ready,
@@ -198,6 +203,7 @@ pub fn run() {
                 Err(e) => eprintln!("[Kitova] 插件注册表初始化失败: {e}"),
             }
             launcher_provider::start_background_providers(app.handle().clone());
+            dynamic_features::start_background_features(app.handle().clone());
 
             // 启动后台服务（失败不影响宿主启动）
             let services: [&dyn Service; 2] = [

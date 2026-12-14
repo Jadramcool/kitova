@@ -109,12 +109,31 @@ pub fn run_with_input<R: Runtime>(
         .state::<PluginRegistry>()
         .get(plugin_id)
         .ok_or_else(|| format!("未找到插件 '{plugin_id}'（请确认插件目录）"))?;
-    let feature = plugin
-        .features
-        .iter()
-        .find(|f| &f.id == feature_id)
-        .ok_or_else(|| format!("插件 '{plugin_id}' 没有功能 '{feature_id}'"))?;
-    ensure_enabled(&plugin.disabled_features, &feature.id, &feature.name)?;
+    // 静态功能优先；找不到时按「动态入口 ID」解析到它指向的静态功能。
+    let (feature, dynamic_entry) = match plugin.features.iter().find(|f| &f.id == feature_id) {
+        Some(feature) => (feature.clone(), None),
+        None => {
+            let entry = app
+                .state::<crate::dynamic_features::DynamicFeatureStore>()
+                .lookup(plugin_id, feature_id)
+                .ok_or_else(|| format!("插件 '{plugin_id}' 没有功能 '{feature_id}'"))?;
+            let target = plugin
+                .features
+                .iter()
+                .find(|f| f.id == entry.feature_id)
+                .ok_or_else(|| {
+                    format!(
+                        "动态入口 '{feature_id}' 指向的功能 '{}' 不存在",
+                        entry.feature_id
+                    )
+                })?
+                .clone();
+            (target, Some(entry))
+        }
+    };
+    if dynamic_entry.is_none() {
+        ensure_enabled(&plugin.disabled_features, &feature.id, &feature.name)?;
+    }
 
     // 必须先完成所有可能失败的清单 / 授权校验，再绑定一次性输入；否则一个
     // 未授权或已停用的插件会让输入状态进入 bind，却永远没有窗口来 take。
@@ -177,7 +196,9 @@ pub fn run_with_input<R: Runtime>(
         // 无头动作：宿主创建隐藏 WebView，等插件页面回传结果，不打开可见窗口。
         FeatureKind::Action if feature.headless => {
             bind_quick_input()?;
-            let result = crate::headless_action::run(app, &plugin, feature, quick_input_id);
+            let dynamic_id = dynamic_entry.as_ref().map(|entry| entry.id.as_str());
+            let result =
+                crate::headless_action::run(app, &plugin, &feature, quick_input_id, dynamic_id);
             if result.is_err() {
                 rollback_quick_input();
             }

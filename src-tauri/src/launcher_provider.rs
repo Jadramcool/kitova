@@ -964,6 +964,7 @@ mod tests {
             launcher_provider: provider_entry.map(|entry| LauncherProviderConfig {
                 entry: entry.to_string(),
             }),
+            dynamic_features: None,
             hotkey: None,
             dir: PathBuf::new(),
             permissions: permissions.iter().map(|value| value.to_string()).collect(),

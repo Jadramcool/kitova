@@ -585,6 +585,30 @@ if !covers(&meta.permissions, &[permission.as_str().to_string()]) {
 - 隐藏窗口仍按 Feature 的 `permissions` 做能力校验，不显示 UI。
 - `headless` 只允许普通插件的 `action`，不能用于 `module` / `widget` / `host` 功能。
 
+### 动态入口：KitovaDynamicFeatures
+
+插件可以在运行时向工具箱 / 快捷面板注册条目。清单声明后台页与权限：
+
+```json
+{
+  "permissions": ["storage", "dynamic-features:register"],
+  "dynamicFeatures": { "entry": "background.html" }
+}
+```
+
+```html
+<script src="/my-plugin/__kitova/dynamic-features.js"></script>
+<script>
+  KitovaDynamicFeatures.register([
+    { id: "work", name: "工作模式", description: "启动工作应用", featureId: "run-scene" },
+  ]);
+</script>
+```
+
+- `featureId` 指向本插件静态 features 中的 action / module，推荐使用 `headless` action；无头动作可通过 `context.entryId` 知道是哪一个动态条目触发的。
+- `register` 会用本次列表整体替换；传空数组清空。
+- 后台页由宿主在授权后自动启动（隐藏窗口），停用 / 撤权 / 卸载时清空。
+
 ### module 功能入口：KitovaFeature
 
 一个插件可以声明多个 `module` 功能，并为每个功能提供独立的 `entry`。

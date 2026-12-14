@@ -147,6 +147,7 @@ pub fn run<R: Runtime>(
     plugin: &PluginMeta,
     feature: &Feature,
     quick_input_id: Option<&str>,
+    dynamic_entry: Option<&str>,
 ) -> Result<String, String> {
     if !feature.headless {
         return Err(format!("「{}」不是无头动作", feature.name));
@@ -174,6 +175,7 @@ pub fn run<R: Runtime>(
         &feature.id,
         &request_id,
         quick_input_id,
+        dynamic_entry,
     )?;
     let data_dir = crate::webview_profile::plugin_profile_dir(app, &plugin.id)?;
     let page_load = crate::launcher_provider::prepare_page_load_wait(&label, &target);
@@ -238,6 +240,7 @@ pub fn run<R: Runtime>(
     let detail = serde_json::json!({
         "id": feature.id,
         "requestId": request_id,
+        "entryId": dynamic_entry.unwrap_or(""),
     });
     let script =
         format!("window.dispatchEvent(new CustomEvent('kitova:action', {{ detail: {detail} }}));");

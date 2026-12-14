@@ -1,0 +1,58 @@
+{
+  "$schema": "../../../schema/plugin.schema.json",
+  "id": "scene-switcher",
+  "name": "场景切换",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "minHostVersion": "0.2.0",
+  "description": "一键切换工作、游戏等场景：启动应用、关闭多余进程，并支持撤回恢复",
+  "entry": "index.html",
+  "permissions": [
+    "storage",
+    "native",
+    "notification",
+    "dynamic-features:register"
+  ],
+  "window": {
+    "width": 1180,
+    "height": 800,
+    "minWidth": 960,
+    "minHeight": 640,
+    "decorations": false,
+    "chrome": "host",
+    "resizable": true
+  },
+  "native": {
+    "command": "native/scene-sidecar.exe",
+    "args": []
+  },
+  "dynamicFeatures": {
+    "entry": "background.html"
+  },
+  "features": [
+    {
+      "id": "manager",
+      "kind": "module",
+      "name": "场景切换",
+      "icon": "",
+      "description": "配置并切换电脑使用场景",
+      "entry": "index.html",
+      "permissions": [
+        "storage",
+        "native",
+        "notification",
+        "dynamic-features:register"
+      ]
+    },
+    {
+      "id": "run-scene",
+      "kind": "action",
+      "name": "执行场景",
+      "icon": "",
+      "description": "静默执行指定场景",
+      "entry": "action.html",
+      "headless": true,
+      "permissions": ["storage", "native", "notification"]
+    }
+  ]
+}

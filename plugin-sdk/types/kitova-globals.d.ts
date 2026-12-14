@@ -122,6 +122,8 @@ interface KitovaActionResult {
 interface KitovaActionContext {
   /** 无头动作的请求 ID；可见窗口动作里为空字符串。 */
   requestId: string;
+  /** 由动态入口触发时的动态条目 ID；普通静态动作里为空字符串。 */
+  entryId: string;
   /** 手动回传结果；返回 Promise 时桥脚本也会自动回传。 */
   respond(result?: KitovaActionResult | string): void;
 }
@@ -192,8 +194,25 @@ interface KitovaLauncherApi {
   onActivate(handler: (id: string) => void): () => void;
 }
 
+interface KitovaDynamicFeature {
+  id: string;
+  name: string;
+  description?: string;
+  icon?: string | null;
+  /** 指向本插件静态 features 中可执行的功能。 */
+  featureId: string;
+}
+
+interface KitovaDynamicFeaturesApi {
+  /** 用本次列表整体替换本插件的动态入口；传空数组即清空。 */
+  register(entries: KitovaDynamicFeature[]): Promise<number>;
+  /** 清空本插件已注册的动态入口。 */
+  clear(): Promise<number>;
+}
+
 interface Window {
   KitovaAction?: KitovaActionApi;
+  KitovaDynamicFeatures?: KitovaDynamicFeaturesApi;
   KitovaChrome?: KitovaChromeApi;
   KitovaWindow?: KitovaWindowApi;
   KitovaContextMenu?: KitovaContextMenuApi;

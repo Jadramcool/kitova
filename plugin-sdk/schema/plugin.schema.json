@@ -45,6 +45,17 @@
       "default": "index.html",
       "description": "入口 HTML 文件（相对插件目录）"
     },
+    "dynamicFeatures": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["entry"],
+      "properties": {
+        "entry": {
+          "type": "string",
+          "description": "后台动态功能注册页面（相对插件目录的 HTML）。宿主在隐藏 WebView 中自动启动；页面通过 KitovaDynamicFeatures.register 上报条目"
+        }
+      }
+    },
     "launcherProvider": {
       "type": "object",
       "description": "后台快捷面板 provider 页面（可选）。仅在插件 permissions 包含 launcher:provide，且插件已授权、启用、非加载失败时，宿主才会创建隐藏 provider 窗口",
@@ -95,14 +106,16 @@
           "hotkey",
           "native",
           "quick-input:read",
-          "launcher:provide"
+          "launcher:provide",
+          "dynamic-features:register"
         ]
       },
       "description": "声明的权限集合（缺省 = [storage]）。安装后需用户在面板中授权；清单变更后需重新授权。注意：没在这里声明的权限，即使已授权也调不通",
       "x-enumDescriptions": {
         "clipboard": "【旧名，建议改用细粒度】等价于 clipboard:read + clipboard:write，宿主会自动展开",
         "quick-input:read": "读取用户在快捷面板显式粘贴、并交给当前功能的一次性输入；需要在 feature.quickInput 中声明兼容类型",
-        "launcher:provide": "注册插件生命周期内的实时结果 provider；声明 launcherProvider 时完整窗口未打开也可由宿主启动隐藏 provider 页。空 query 返回空数组，结果最多 50 条，激活时只回传当前查询生成的 opaque id"
+        "launcher:provide": "注册插件生命周期内的实时结果 provider；声明 launcherProvider 时完整窗口未打开也可由宿主启动隐藏 provider 页。空 query 返回空数组，结果最多 50 条，激活时只回传当前查询生成的 opaque id",
+        "dynamic-features:register": "向工具箱 / 快捷入口注册运行时动态条目（例如场景切换的各个模式）；声明 dynamicFeatures 时宿主会启动隐藏后台页，条目可指向本插件的无头 action"
       }
     },
     "features": {

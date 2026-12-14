@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "hostVersion": "0.2.0-beta.3",
-  "indexSha256": "d302eefedc84b536ccfe2c29465b37cbebc0048c5de51e91795966874cf53dcf",
+  "hostVersion": "0.2.0-beta.4",
+  "indexSha256": "9e8eb84a6ed78cad1f138edd352f2857e66d524134ce15613f1ff720dfc6306a",
   "plugins": [
     {
       "id": "json-formatter",
@@ -42,6 +42,11 @@
       "id": "sys-ai-monitor",
       "version": "1.4.0",
       "sourceSha256": "0e70fe2fbba665174e76bd2129b4f4ad76aba9eec20c5318bd083eec640586fa"
+    },
+    {
+      "id": "scene-switcher",
+      "version": "1.0.0",
+      "sourceSha256": "976cdfa5c9f9c04cb25eeb70ef2c27ae44eed3a5e2ee5f9aa94e5d67481bf0c3"
     }
   ]
 }

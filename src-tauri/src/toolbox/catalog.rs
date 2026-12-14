@@ -16,6 +16,7 @@ use super::FeatureRef;
 use crate::core::feature::{Feature, FeatureKind};
 use crate::core::plugin::PluginMeta;
 use crate::core::quick_input::QuickInputType;
+use crate::dynamic_features::{DynamicFeature, DynamicFeatureStore};
 use crate::registry::PluginRegistry;
 
 /// 工具箱里的一项
@@ -88,6 +89,8 @@ pub fn toolbox_catalog(app: AppHandle) -> Result<Vec<CatalogEntry>, String> {
         }
         system_loaded |= plugin.system;
         out.extend(entries_of(plugin));
+        let dynamic = app.state::<DynamicFeatureStore>().list(&plugin.id);
+        out.extend(dynamic_entries_of(plugin, &dynamic));
     }
 
     // 系统插件没加载出来（物化失败 / 目录被删且尚未重启）时用内嵌清单兜底，
@@ -135,6 +138,46 @@ fn entries_of(plugin: &PluginMeta) -> Vec<CatalogEntry> {
                 enabled,
                 authorized,
             )
+        })
+        .collect()
+}
+
+/// 插件运行时注册的动态入口（如场景切换的模式）。
+fn dynamic_entries_of(plugin: &PluginMeta, entries: &[DynamicFeature]) -> Vec<CatalogEntry> {
+    let authorized = crate::core::plugin::is_authorized(plugin);
+    entries
+        .iter()
+        .filter_map(|entry| {
+            let target = plugin.features.iter().find(|f| f.id == entry.feature_id)?;
+            let source = FeatureRef::new(plugin.id.clone(), entry.id.clone());
+            let runnable = matches!(target.kind, FeatureKind::Action | FeatureKind::Module);
+            let key = source.as_key();
+            Some(CatalogEntry {
+                key,
+                source,
+                name: entry.name.clone(),
+                icon: entry
+                    .icon
+                    .clone()
+                    .or_else(|| target.icon.clone())
+                    .or_else(|| Some("\u{e7c4}".into())),
+                description: if entry.description.trim().is_empty() {
+                    target.description.clone()
+                } else {
+                    entry.description.clone()
+                },
+                kind: target.kind.as_str().to_string(),
+                origin: plugin.name.clone(),
+                system: plugin.system,
+                enabled: true,
+                authorized,
+                entry: target.entry.clone(),
+                permissions: target.permissions.clone(),
+                quick_input: target.quick_input.clone(),
+                host: false,
+                plugin_version: plugin.version.clone(),
+                runnable,
+            })
         })
         .collect()
 }
@@ -214,6 +257,7 @@ mod tests {
             min_host_version: None,
             entry: "index.html".into(),
             launcher_provider: None,
+            dynamic_features: None,
             hotkey: None,
             dir: std::path::PathBuf::new(),
             permissions: Vec::new(),
@@ -242,6 +286,7 @@ mod tests {
             min_host_version: None,
             entry: "index.html".into(),
             launcher_provider: None,
+            dynamic_features: None,
             hotkey: None,
             dir: std::path::PathBuf::new(),
             permissions: vec!["storage".to_string()],

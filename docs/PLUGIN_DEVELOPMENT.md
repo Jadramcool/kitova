@@ -557,6 +557,36 @@ await invoke("notify", {
   不要依赖 `document.visibilityState` 或用户交互。
 - 关闭隐藏窗口时，只有在没有可见插件窗口的情况下才回收该插件的 sidecar。
 
+### 6.2.2 动态入口（dynamicFeatures）
+
+插件可以在运行时向工具箱 / 命令面板 / 快捷面板注册条目（例如场景切换的各个模式）：
+
+```json
+{
+  "permissions": ["storage", "dynamic-features:register"],
+  "dynamicFeatures": { "entry": "background.html" }
+}
+```
+
+宿主在插件授权并启用后自动创建隐藏 WebView 加载 `background.html`。页面引入桥脚本并上报：
+
+```html
+<script src="/my-plugin/__kitova/dynamic-features.js"></script>
+<script>
+  window.KitovaDynamicFeatures.register([
+    { id: "work", name: "工作模式", description: "启动工作应用", featureId: "run-scene" },
+  ]);
+</script>
+```
+
+规则：
+
+- `id` 必须符合插件 ID 规则且在本插件内唯一，最多 64 条；`name` 非空。
+- `featureId` 必须指向本插件静态 `features` 中的 `action` 或 `module`（不能是 `widget`），推荐指向 `headless` action。
+- 执行动态条目时，宿主运行该静态 feature；无头动作会在 `KitovaAction.onRun` 的 `context.entryId` 里收到动态条目 ID。
+- 后台页每次启动 / 重载都会重新注册；插件停用、撤权、卸载或后台窗口销毁时清空条目。
+- 插件主界面保存配置后也可以调用 `KitovaDynamicFeatures.register(entries)` 整体替换（空数组清空）。
+
 ### 6.3 module 通道
 
 每个 `module` 可以使用自己的 `entry`：

@@ -565,6 +565,7 @@ pub(crate) fn headless_action_url(
     action: &str,
     request_id: &str,
     quick_input: Option<&str>,
+    dynamic_entry: Option<&str>,
 ) -> Result<tauri::Url, String> {
     let url = plugin_url(
         id,
@@ -574,10 +575,16 @@ pub(crate) fn headless_action_url(
         quick_input,
         current_host_theme(),
     )?;
-    let joined = format!(
+    let mut joined = format!(
         "{url}&kt_request={}",
         utf8_percent_encode(request_id, NON_ALPHANUMERIC)
     );
+    if let Some(entry_id) = dynamic_entry {
+        joined.push_str(&format!(
+            "&kt_entry={}",
+            utf8_percent_encode(entry_id, NON_ALPHANUMERIC)
+        ));
+    }
     tauri::Url::parse(&joined).map_err(|error| error.to_string())
 }
 
@@ -689,6 +696,7 @@ pub fn close_plugin_window<R: Runtime>(app: &AppHandle<R>, id: &str) {
     app.state::<crate::feature_scope::FeatureScopeRegistry>()
         .clear(&label);
     forget_host_entry(&label);
+    crate::dynamic_features::clear_plugin(app, id);
 }
 
 /// 插件目录更新后重载已打开的插件窗口，让新资源立即生效。
@@ -698,6 +706,7 @@ pub fn reload_plugin_window<R: Runtime>(app: &AppHandle<R>, id: &str) {
     if let Some(win) = app.get_webview_window(&label) {
         let _ = win.reload();
     }
+    crate::dynamic_features::reload_plugin(app, id);
 }
 
 /// 兼容没有 watcher 事件集合的调用方：只校正窗口有效性，不主动重载。
@@ -723,6 +732,34 @@ pub fn reconcile_plugin_windows_for<R: Runtime>(
         let Ok(id) = plugin_id_from_label(&label) else {
             continue;
         };
+        if crate::core::plugin::is_headless_action_label(&label) {
+            // 无头动作窗口是短生命周期子窗口，由动作执行本身回收。
+            continue;
+        }
+        if crate::core::plugin::is_dynamic_window_label(&label) {
+            let meta = app.state::<PluginRegistry>().get(&id);
+            let valid = meta
+                .as_ref()
+                .map(|m| {
+                    !m.is_draft()
+                        && is_authorized(m)
+                        && (m.system || !crate::store::plugin_state::is_disabled(app, &id))
+                        && m.dynamic_features.is_some()
+                })
+                .unwrap_or(false);
+            if valid {
+                if affected_ids.contains(&id) {
+                    let _ = win.reload();
+                }
+            } else {
+                let _ = win.close();
+                app.state::<crate::dynamic_features::DynamicFeatureStore>()
+                    .clear(&id);
+                app.state::<crate::feature_scope::FeatureScopeRegistry>()
+                    .clear(&label);
+            }
+            continue;
+        }
         let meta = app.state::<PluginRegistry>().get(&id);
         let hidden_provider = !win.is_visible().unwrap_or(true);
         let valid = meta

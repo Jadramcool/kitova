@@ -17,7 +17,27 @@
   - 插件通过 `KitovaAction.onRun` 的返回值或 `KitovaAction.respond(requestId, result)`
     回传 `{ ok, message }`；15 秒内无结果视为超时
   - 新增 `plugin_action_result` 能力桥命令，仅无头动作窗口且请求 ID 与插件匹配时可用
-  - 隐藏窗口使用 `plugin-{id}@action-{request}` 身份，仍按 Feature 权限执行能力校验
+  - 隐藏窗口使用 `plugin-{id}:action-{request}` 身份，仍按 Feature 权限执行能力校验
+- **动态入口与场景切换插件**
+  - `dynamicFeatures` 后台页 + `KitovaDynamicFeatures.register`；条目进入工具箱 / 命令面板 / 快捷面板
+  - 新市场插件 `scene-switcher` 1.0.0：场景配置、启动/关闭进程、两阶段关闭、保护黑名单、撤回恢复
+  - 场景启动通过短命启动助手脱离 sidecar 进程树，宿主回收 sidecar 时不会误杀已启动软件
+- **插件运行状态与资源占用**
+  - 新增 `plugin_runtime_status`：可见窗口、后台窗口、sidecar、WebView2 进程树的内存与 CPU
+  - 插件页展示运行中 / 后台运行状态与资源指标
+- **快捷面板缓存**
+  - 应用与工具索引写入本地缓存，首次打开立即显示上一次结果，不再出现加载骨架屏；后台静默刷新
+- **插件图标重构与自定义图标**
+  - 全部插件 / 功能图标重绘为扁平、拟物与液态玻璃风格的深浅两套 SVG
+  - 插件页支持上传 PNG / JPEG / WebP / SVG 自定义图标并一键恢复默认
+- **皮肤与主题热插拔**
+  - 新增亚克力、液态玻璃皮肤，保留默认主题与深浅切换
+  - 设置页支持导入 JSON 自定义主题并即时应用，校验并过滤危险的 CSS 令牌
+
+### 修复
+
+- 修正 Windows 下 `plugin://localhost` 与 `http://plugin.localhost` 页面加载匹配
+- 隐藏动作 / 动态后台窗口按插件子窗口身份放行静态资源
 
 ## [0.2.0-beta.4] - 2026-12-14
 

@@ -264,8 +264,25 @@ pub fn scan_roots(roots: &[PluginRoot]) -> Result<Vec<PluginMeta>, String> {
                     continue;
                 }
             }
+            if let Some(dynamic) = manifest.dynamic_features.as_ref() {
+                if let Err(reason) = dynamic.validate() {
+                    eprintln!("[Kitova] {reason}（{}）", manifest_path.display());
+                    metas.push(draft_entry(&dir, &dir_name, &reason, kind));
+                    continue;
+                }
+            }
 
             let permissions = sanitize_permissions(&manifest.permissions);
+            if manifest.dynamic_features.is_some()
+                && !permissions.iter().any(|p| {
+                    p == crate::core::permission::Permission::DynamicFeaturesRegister.as_str()
+                })
+            {
+                let reason = "声明了 dynamicFeatures 但缺少 dynamic-features:register 权限";
+                eprintln!("[Kitova] {reason}（{}）", manifest_path.display());
+                metas.push(draft_entry(&dir, &dir_name, reason, kind));
+                continue;
+            }
             let is_system = kind == RootKind::System;
             let mut features = sanitize_features(&manifest.features, &permissions, is_system);
             // 没声明任何功能的插件 = 一个独立窗口应用。宿主补一条打开动作，
@@ -282,6 +299,7 @@ pub fn scan_roots(roots: &[PluginRoot]) -> Result<Vec<PluginMeta>, String> {
                 min_host_version: manifest.min_host_version,
                 entry: manifest.entry,
                 launcher_provider: manifest.launcher_provider,
+                dynamic_features: manifest.dynamic_features,
                 hotkey: manifest.hotkey,
                 permissions,
                 features,
@@ -342,6 +360,7 @@ fn draft_entry(dir: &Path, dir_name: &str, reason: &str, kind: RootKind) -> Plug
         min_host_version: None,
         entry: String::new(),
         launcher_provider: None,
+        dynamic_features: None,
         hotkey: None,
         dir: dir.to_path_buf(),
         permissions: Vec::new(),
@@ -376,6 +395,7 @@ mod tests {
             min_host_version: None,
             entry: "index.html".into(),
             launcher_provider: None,
+            dynamic_features: None,
             hotkey: None,
             permissions: vec![],
             native: None,

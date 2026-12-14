@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>场景入口</title>
+  </head>
+  <body>
+    <script src="/scene-switcher/__kitova/dynamic-features.js"></script>
+    <script>
+      (async function () {
+        const api = window.__TAURI__ && window.__TAURI__.core;
+        if (!api) return;
+        try {
+          const store = (await api.invoke("storage_load")) || {};
+          const scenes = Array.isArray(store.scenes) ? store.scenes : [];
+          const entries = scenes
+            .filter((scene) => scene && scene.id && scene.name)
+            .map((scene) => ({
+              id: scene.id,
+              name: scene.name,
+              description: scene.description || "",
+              icon: scene.icon || null,
+              featureId: "run-scene",
+            }));
+          await window.KitovaDynamicFeatures.register(entries);
+        } catch (error) {
+          console.error("[scene-switcher] 注册动态入口失败", error);
+        }
+      })();
+    </script>
+  </body>
+</html>

@@ -31,6 +31,7 @@ clipboard_read
 clipboard_write
 quick_input_take
 plugin_action_result
+dynamic_features_register
 launcher_register_provider
 launcher_unregister_provider
 launcher_page_ready
@@ -58,6 +59,9 @@ open_main_page
 webview_cache_stats
 # 清理可再生缓存；只给宿主窗口
 clear_webview_cache
+
+# ---------- 插件运行时 ----------
+plugin_runtime_status
 
 # ---------- 插件市场 ----------
 market_fetch

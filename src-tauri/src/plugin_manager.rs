@@ -186,6 +186,7 @@ pub fn grant_plugin(app: AppHandle, id: String) -> Result<Vec<String>, String> {
     auth_map.insert(id.clone(), meta.permissions.clone());
     auth::save_auth(&app, &auth_map)?;
     registry.set_granted(&id, meta.permissions.clone());
+    crate::dynamic_features::spawn_ensure_window(app.clone(), id.clone());
 
     // 授权后热键可能变化，立即刷新注册
     if let Err(e) = crate::service::hotkey::register_all(&app) {
@@ -212,6 +213,8 @@ pub fn set_plugin_enabled(app: AppHandle, id: String, enabled: bool) -> Result<(
     crate::store::plugin_state::set_disabled(&app, &id, !enabled)?;
     if !enabled {
         close_plugin_runtime(&app, &id);
+    } else {
+        crate::dynamic_features::spawn_ensure_window(app.clone(), id.clone());
     }
     if let Err(e) = crate::service::hotkey::register_all(&app) {
         eprintln!("[Kitova] 插件启用状态变更后热键刷新失败: {e}");
@@ -224,6 +227,7 @@ pub fn set_plugin_enabled(app: AppHandle, id: String, enabled: bool) -> Result<(
 /// 关闭插件窗口并立即回收 sidecar（窗口事件也会回收一次，重复调用是安全的）。
 fn close_plugin_runtime<R: Runtime>(app: &AppHandle<R>, id: &str) {
     crate::plugin_window::close_plugin_window(app, id);
+    crate::dynamic_features::clear_plugin(app, id);
 }
 
 /// 撤销授权（下次打开需重新授权）。
@@ -459,21 +463,22 @@ const ACTION_BRIDGE_JS: &str = r#"/* Kitova 功能通道（宿主动态提供，
     var handlers = [];
     var queue = [];
 
-    function dispatch(id, requestId) {
+    function dispatch(id, requestId, entryId) {
       if (typeof id !== "string" || !id) return;
       requestId = typeof requestId === "string" ? requestId : "";
+      entryId = typeof entryId === "string" ? entryId : "";
       if (requestId) {
         if (seenRequests[requestId]) return;
         seenRequests[requestId] = true;
       }
       if (!handlers.length) {
-        queue.push({ id: id, requestId: requestId });
+        queue.push({ id: id, requestId: requestId, entryId: entryId });
         return;
       }
-      runHandlers(handlers, id, requestId);
+      runHandlers(handlers, id, requestId, entryId);
     }
 
-    function runHandlers(list, id, requestId) {
+    function runHandlers(list, id, requestId, entryId) {
       var values = [];
       var pending = 0;
       var settled = false;
@@ -509,6 +514,7 @@ const ACTION_BRIDGE_JS: &str = r#"/* Kitova 功能通道（宿主动态提供，
         try {
           var returned = list[i](id, {
             requestId: requestId,
+            entryId: entryId,
             respond: function (value) {
               if (requestId) invokeResult(requestId, value);
             },
@@ -539,12 +545,24 @@ const ACTION_BRIDGE_JS: &str = r#"/* Kitova 功能通道（宿主动态提供，
     try {
       var params = new URLSearchParams(location.search);
       var first = params.get(queryKey);
-      if (first) dispatch(first, params.get("kt_request") || "");
+      if (first) {
+        dispatch(
+          first,
+          params.get("kt_request") || "",
+          params.get("kt_entry") || "",
+        );
+      }
     } catch (e) {
       /* 老浏览器没有 URLSearchParams 就算了，事件入口仍然可用 */
     }
     window.addEventListener(eventName, function (e) {
-      if (e && e.detail) dispatch(e.detail.id, e.detail.requestId || "");
+      if (e && e.detail) {
+        dispatch(
+          e.detail.id,
+          e.detail.requestId || "",
+          e.detail.entryId || "",
+        );
+      }
     });
 
     return {
@@ -553,7 +571,7 @@ const ACTION_BRIDGE_JS: &str = r#"/* Kitova 功能通道（宿主动态提供，
         handlers.push(cb);
         while (queue.length) {
           var pending = queue.shift();
-          runHandlers(handlers, pending.id, pending.requestId);
+          runHandlers(handlers, pending.id, pending.requestId, pending.entryId);
         }
       },
       respond: function (requestId, value) {
@@ -575,6 +593,35 @@ const ACTION_BRIDGE_JS: &str = r#"/* Kitova 功能通道（宿主动态提供，
   window.KitovaFeature = {
     /** 注册 module feature 切换处理函数；注册之前的打开请求会补发 */
     onOpen: feature.onOpen,
+  };
+})();
+"#;
+
+/// 动态功能入口桥：后台页调用 `KitovaDynamicFeatures.register([...])` 上报条目。
+///
+/// 条目结构：`{ id, name, description?, icon?, featureId }`，`featureId` 必须指向
+/// 本插件静态 features 中可执行的功能。
+const DYNAMIC_FEATURES_BRIDGE_JS: &str = r#"/* Kitova 动态功能入口（宿主动态提供，勿自行缓存版本） */
+(function () {
+  "use strict";
+  function invokeHost(command, payload) {
+    var api = window.__TAURI__;
+    if (!api || !api.core || typeof api.core.invoke !== "function") {
+      return Promise.reject(new Error("Kitova 宿主能力不可用"));
+    }
+    return api.core.invoke(command, payload || {});
+  }
+  window.KitovaDynamicFeatures = {
+    /** 用本次列表整体替换本插件的动态入口；传空数组即清空。 */
+    register: function (entries) {
+      return invokeHost("dynamic_features_register", {
+        entries: Array.isArray(entries) ? entries : [],
+      });
+    },
+    /** 清空本插件已注册的动态入口。 */
+    clear: function () {
+      return invokeHost("dynamic_features_register", { entries: [] });
+    },
   };
 })();
 "#;
@@ -1229,6 +1276,7 @@ fn inject_runtime_bridges(mut html: String, plugin_id: &str) -> String {
 fn builtin_bridge_asset(path: &str) -> Option<&'static str> {
     match path {
         "__kitova/actions.js" => Some(ACTION_BRIDGE_JS),
+        "__kitova/dynamic-features.js" => Some(DYNAMIC_FEATURES_BRIDGE_JS),
         "__kitova/chrome.js" => Some(CHROME_BRIDGE_JS),
         "__kitova/quick-input.js" => Some(QUICK_INPUT_BRIDGE_JS),
         "__kitova/context-menu.js" => Some(CONTEXT_MENU_BRIDGE_JS),
@@ -1334,11 +1382,9 @@ fn request_allowed_for_window(webview_label: &str, plugin_id: &str) -> bool {
     if webview_label == format!("plugin-{plugin_id}") {
         return true;
     }
-    crate::core::plugin::is_headless_action_label(webview_label)
-        && crate::core::plugin::plugin_id_from_label(webview_label)
-            .ok()
-            .as_deref()
-            == Some(plugin_id)
+    // 无头动作 / 动态入口后台页等子窗口使用 `plugin-<id>:<kind>` 形式；
+    // 插件 ID 不允许 ':'，因此前缀匹配不会跨插件。
+    webview_label.starts_with(&format!("plugin-{plugin_id}:"))
 }
 
 /// 在**指定插件目录**内解析资源路径。

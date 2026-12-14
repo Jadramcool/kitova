@@ -35,6 +35,11 @@
   `core:window:allow-start-dragging / minimize / toggle-maximize / close / destroy / is-maximized`。
 - 关闭窗口即销毁 WebView；插件窗口使用独立数据目录，可以安全使用自己的 `localStorage`，敏感数据仍推荐走 `storage_*` 能力桥。
 
+## 运行时状态与动态入口
+
+- 宿主命令 `plugin_runtime_status` 返回每个插件的可见窗口、后台窗口（provider / 动态入口 / 无头动作）、sidecar PID、进程数、内存与 CPU 占用；插件页每 3 秒轮询并在行内展示「运行中 / 后台运行 / 未运行」和资源指标。
+- 插件声明 `dynamicFeatures.entry` 后，宿主自动启动隐藏后台页；页面通过 `KitovaDynamicFeatures.register` 注册的动态条目会进入 `toolbox_catalog`，与静态 feature 一样可搜索、可执行。
+
 ## 权限与 ACL
 
 - 自定义命令全部经 `src-tauri/commands.txt` + `build.rs` 生成
@@ -69,7 +74,7 @@
 - 安装流程：下载 → SHA-256 校验 → 防穿越解压 → 包内 `plugin.json` 一致性校验 →
   覆盖安装 → 刷新插件列表。
 - 市场索引：`plugin-sdk/market/index.json`。
-- 当前上架 `json-formatter@1.0.0`、`image-toolkit@1.0.0`、`file-toolkit@1.0.1`、`network-toolbox@1.4.0`、`api-workbench@1.0.0`、`local-search@0.5.0`、`flutter-packager@2.3.1` 与 `sys-ai-monitor@1.4.0`；维护与后续规划见
+- 当前上架 `json-formatter@1.0.0`、`image-toolkit@1.0.0`、`file-toolkit@1.0.1`、`network-toolbox@1.4.0`、`api-workbench@1.0.0`、`local-search@0.5.0`、`flutter-packager@2.3.1`、`sys-ai-monitor@1.4.0` 与 `scene-switcher@1.0.0`；维护与后续规划见
   [`plugin-market.md`](plugin-market.md)。
 
 ## 代码位置

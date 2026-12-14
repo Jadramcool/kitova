@@ -59,6 +59,38 @@ impl LauncherProviderConfig {
     }
 }
 
+/// 后台动态功能入口页（可选；需声明 dynamic-features:register 权限）。
+#[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct DynamicFeaturesConfig {
+    /// 后台页面入口（相对插件目录），由宿主在隐藏 WebView 中自动启动。
+    pub entry: String,
+}
+
+impl DynamicFeaturesConfig {
+    pub fn validate(&self) -> Result<(), String> {
+        let entry = self.entry.trim();
+        if entry.is_empty() {
+            return Err("dynamicFeatures.entry 不能为空".to_string());
+        }
+        if entry != self.entry {
+            return Err("dynamicFeatures.entry 不能包含首尾空白".to_string());
+        }
+        if entry.len() > 2048 {
+            return Err("dynamicFeatures.entry 不能超过 2048 字节".to_string());
+        }
+        let path = Path::new(entry);
+        if path.is_absolute()
+            || path
+                .components()
+                .any(|part| !matches!(part, Component::Normal(_)))
+        {
+            return Err("dynamicFeatures.entry 必须是插件目录内的相对路径".to_string());
+        }
+        Ok(())
+    }
+}
+
 /// 插件窗口配置（可选）。
 ///
 /// 插件窗口默认 520×460；像二维码这样的完整工作台需要更大的无边框窗口，
@@ -161,6 +193,9 @@ pub struct PluginManifest {
     /// 后台快捷面板 provider 页面（可选；需同时声明 launcher:provide 权限）。
     #[serde(default)]
     pub launcher_provider: Option<LauncherProviderConfig>,
+    /// 后台动态功能注册页面（可选；需声明 dynamic-features:register 权限）。
+    #[serde(default)]
+    pub dynamic_features: Option<DynamicFeaturesConfig>,
     #[serde(default)]
     pub hotkey: Option<String>,
     /// 声明的权限（缺省 = 仅 storage）
@@ -200,6 +235,9 @@ pub struct PluginMeta {
     /// 后台快捷面板 provider 页面（可选）。
     #[serde(default)]
     pub launcher_provider: Option<LauncherProviderConfig>,
+    /// 后台动态功能注册页面（可选）。
+    #[serde(default)]
+    pub dynamic_features: Option<DynamicFeaturesConfig>,
     pub hotkey: Option<String>,
     pub dir: PathBuf,
     /// 清单声明的权限
@@ -305,6 +343,18 @@ pub fn is_headless_action_label(label: &str) -> bool {
     label
         .strip_prefix("plugin-")
         .is_some_and(|rest| rest.contains(":action-"))
+}
+
+/// 动态功能后台页窗口的 label。
+pub fn dynamic_window_label(plugin_id: &str) -> String {
+    format!("plugin-{plugin_id}:dynamic")
+}
+
+/// 是否动态功能后台页窗口。
+pub fn is_dynamic_window_label(label: &str) -> bool {
+    label
+        .strip_prefix("plugin-")
+        .is_some_and(|rest| rest.ends_with(":dynamic"))
 }
 
 /// 是否已授权（granted ⊇ permissions，两侧都做旧权限名兼容展开）。
@@ -521,6 +571,7 @@ mod tests {
             min_host_version: None,
             entry: "index.html".into(),
             launcher_provider: None,
+            dynamic_features: None,
             hotkey: None,
             dir: PathBuf::new(),
             permissions: perms.iter().map(|s| s.to_string()).collect(),

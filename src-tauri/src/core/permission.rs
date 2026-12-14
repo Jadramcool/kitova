@@ -36,6 +36,9 @@ pub enum Permission {
     /// 向快捷面板提供当前插件页面的实时搜索结果
     #[serde(rename = "launcher:provide")]
     LauncherProvide,
+    /// 向工具箱 / 快捷入口注册运行时动态功能（如场景切换的模式）
+    #[serde(rename = "dynamic-features:register")]
+    DynamicFeaturesRegister,
 
     // ---------- 尚未实现（不在 ALL 中，不可用于新清单） ----------
     //
@@ -67,7 +70,7 @@ impl Permission {
     ///
     /// 只收录宿主真正会强制执行的能力 —— 一个权限如果没人 `require` 它，
     /// 就不该出现在这里，否则会变成「用户以为授权了、实际什么也没发生」的幽灵权限。
-    pub const ALL: [Permission; 8] = [
+    pub const ALL: [Permission; 9] = [
         Permission::Storage,
         Permission::ClipboardRead,
         Permission::ClipboardWrite,
@@ -76,6 +79,7 @@ impl Permission {
         Permission::Native,
         Permission::QuickInputRead,
         Permission::LauncherProvide,
+        Permission::DynamicFeaturesRegister,
     ];
 
     /// 规范名 —— 写入清单与授权记录的唯一形式
@@ -90,6 +94,7 @@ impl Permission {
             Permission::Native => "native",
             Permission::QuickInputRead => "quick-input:read",
             Permission::LauncherProvide => "launcher:provide",
+            Permission::DynamicFeaturesRegister => "dynamic-features:register",
             Permission::Process => "process",
             Permission::Window => "window",
         }
@@ -330,7 +335,8 @@ mod tests {
                 p.as_str()
             );
         }
-        assert_eq!(Permission::ALL.len(), 8);
+        assert_eq!(Permission::ALL.len(), 9);
+        assert!(Permission::ALL.contains(&Permission::DynamicFeaturesRegister));
         // 每个可用权限的名字必须唯一，避免抄错
         let mut names: Vec<&str> = Permission::ALL.iter().map(|p| p.as_str()).collect();
         names.sort_unstable();

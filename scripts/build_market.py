@@ -39,6 +39,7 @@ BUILDERS = {
     "local-search": "build_local_search_plugin.py",
     "flutter-packager": "build_flutter_packager_plugin.py",
     "sys-ai-monitor": "build_sys_ai_plugin.py",
+    "scene-switcher": "build_scene_switcher_plugin.py",
 }
 
 

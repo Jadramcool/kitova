@@ -72,6 +72,15 @@
       "author": "Kitova",
       "download": "packages/sys-ai-monitor-1.4.0.zip",
       "sha256": "e20531b86d860697de39f17edaecd312a110362b926265cd941e2a65e6616bfb"
+    },
+    {
+      "id": "scene-switcher",
+      "name": "场景切换",
+      "version": "1.0.0",
+      "description": "一键切换工作、游戏等场景：启动应用、关闭多余进程，并支持撤回恢复",
+      "author": "Kitova",
+      "download": "packages/scene-switcher-1.0.0.zip",
+      "sha256": "fe71eb304f425736f8722ffc1292484c756c2168bf8acf987ab720d6a1feba54"
     }
   ]
 }
