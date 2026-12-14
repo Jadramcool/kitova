@@ -55,7 +55,9 @@ def main() -> int:
     manifest = json.loads((dist / "plugin.json").read_text(encoding="utf-8"))
     manifest.pop("$schema", None)
     (dist / "plugin.json").write_text(
-        json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+        newline="\n",
     )
     native_dir = dist / "native"
     native_dir.mkdir(exist_ok=True)
@@ -83,7 +85,7 @@ def main() -> int:
     plugins = [p for p in index.get("plugins", []) if p.get("id") != "qrcode"]
     plugins.append(entry)
     index["plugins"] = plugins
-    INDEX.write_text(json.dumps(index, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    INDEX.write_text(json.dumps(index, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
 
     print(f"built {archive} ({archive.stat().st_size} bytes)")
     print(f"sha256 {digest}")

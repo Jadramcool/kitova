@@ -72,19 +72,22 @@ market_install
 
 ## 2. 当前文件与代码
 
-| 位置                                | 职责                                        |
-| ----------------------------------- | ------------------------------------------- |
-| `plugin-sdk/market/index.json`      | 当前上架白名单、版本、下载路径与 SHA-256    |
-| `plugin-sdk/market/packages/*-src/` | 插件源码；存在不代表已上架                  |
-| `plugin-sdk/market/packages/*.zip`  | 当前索引引用的发布包                        |
-| `src/MarketView.vue`                | 多源管理、来源筛选、安装状态与安装入口      |
-| `src-tauri/src/market.rs`           | 多源聚合、清单读取、下载、校验、解压与安装  |
-| `src-tauri/src/store/config.rs`     | `marketSources` 持久化、清洗与旧配置迁移    |
-| `src-tauri/tauri.conf.json`         | 将市场索引与 ZIP 声明为安装资源             |
-| `src-tauri/src/market.rs`           | 启动时原子播种并刷新默认市场                |
-| `scripts/build_market.py`           | 插件 / 市场发布入口：构建全部在架插件并校验 |
-| `scripts/make_demo_market.py`       | 开发态按索引构建当前包并同步本地默认市场    |
-| `scripts/check_versions.py`         | 校验索引、版本、ZIP、SHA-256 与宿主兼容性   |
+| 位置                                  | 职责                                        |
+| ------------------------------------- | ------------------------------------------- |
+| `plugin-sdk/market/index.json`        | 当前上架白名单、版本、下载路径与 SHA-256    |
+| `plugin-sdk/market/artifact.json`     | 市场产物锁：宿主版本、index 哈希、源码摘要  |
+| `plugin-sdk/market/packages/*-src/`   | 插件源码；存在不代表已上架                  |
+| `plugin-sdk/market/packages/*.zip`    | 当前索引引用的发布包                        |
+| `src/MarketView.vue`                  | 多源管理、来源筛选、安装状态与安装入口      |
+| `src-tauri/src/market.rs`             | 多源聚合、清单读取、下载、校验、解压与安装  |
+| `src-tauri/src/store/config.rs`       | `marketSources` 持久化、清洗与旧配置迁移    |
+| `src-tauri/tauri.conf.json`           | 打包市场资源；构建前校验 artifact 锁        |
+| `scripts/build_market.py`             | 插件 / 市场发布入口：构建全部在架插件并校验 |
+| `scripts/market_artifact.py`          | 确定性 ZIP、源码摘要与 artifact.json 读写   |
+| `scripts/check_market_source_lock.py` | 构建前后源码锁比较，检测市场产物过期        |
+| `scripts/make_demo_market.py`         | 开发态按索引构建当前包并同步本地默认市场    |
+| `scripts/check_versions.py`           | 校验索引、版本、ZIP、SHA-256、兼容性与锁    |
+| `.github/workflows/market.yml`        | 独立 Market Build：构建并上传市场 artifact  |
 
 当前索引条目格式：
 
@@ -113,13 +116,19 @@ market_install
 
 - `plugin-sdk/schema` 与 `plugin-sdk/types` 是宿主—插件契约，留在主程序仓库，
   不随市场单独发布。
-- `index.json` 与 `packages/*.zip` 由插件侧构建脚本生成；发布前运行
-  `pnpm run build:market`，不要手工同时修改 ZIP 与哈希。
+- `index.json`、`artifact.json` 与 `packages/*.zip` 由插件侧构建脚本生成；发布前
+  运行 `pnpm run build:market`，不要手工同时修改 ZIP 与哈希。
+- `build:market` 会先规范化 ZIP（固定时间戳与文件顺序），再重建索引并写入
+  `artifact.json`。`artifact.json` 只在真实构建后生成，不能用它给未重建的源码盖章。
 - `check:host` 不运行插件单测、插件构建或插件原生测试；`check:plugins` 不运行
   宿主 Rust 测试。插件回归与宿主回归可以独立定位。
 - `pnpm run check` 仍是提交前的聚合门禁，等价于 `check:host && check:plugins`。
-- 未来拆仓时，主程序固定消费某个市场产物版本；当前先以仓库内
-  `plugin-sdk/market/` 为准。
+- 主程序构建通过 `src-tauri/tauri.conf.json` 的 `beforeBuildCommand` 执行
+  `check_versions.py --scope host`；`artifact.json` 与源码 / 索引不一致时构建失败。
+  这就是当前单仓阶段的“固定消费市场产物”。
+- `.github/workflows/market.yml` 是插件侧独立工作流：在 `plugin-sdk` 变更时运行
+  `build:market` 并上传 `plugin-sdk/market` artifact，不与宿主 CI 共用门禁。
+  它在构建前保存已提交的 `artifact.json`，构建后比较源码锁；锁过期会直接失败。
 
 ## 3. 当前安装流程
 
@@ -211,6 +220,11 @@ pnpm run tauri dev
 - 包内 `id`、索引 `id`、安装目录名必须一致。
 - 索引版本、ZIP 文件名版本、包内清单版本必须一致。
 - 官方本地市场必须提供 SHA-256。
+- 插件源码（排除测试 / README / 构建产物）一旦变化，必须运行
+  `pnpm run build:market`，让 ZIP、index 和 `artifact.json` 一起更新；
+  `check_versions.py` 的 ⑤ 会比对源码摘要，未重建会直接失败。
+- ZIP 的时间戳和条目顺序由 `scripts/market_artifact.py` 统一规范化；不要手工
+  重打 ZIP 后只改哈希。
 - 未上架源码可以保留，但不得自动扫描进市场。
 - 已下架插件的本地安装不自动删除。
 - 发布包不得包含 `node_modules`、`target`、测试目录和临时文件。

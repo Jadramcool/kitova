@@ -29,6 +29,10 @@ import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from market_artifact import check_artifact, version_triplet  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
 MARKET = ROOT / "plugin-sdk" / "market"
 PACKAGES = MARKET / "packages"
@@ -157,17 +161,7 @@ def check_market() -> tuple[bool, str]:
     return True, f"{len(entries)} 个插件包齐备且哈希相符"
 
 
-TRIPLET_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 HOST_API_RE = re.compile(r"pub const PLUGIN_API_VERSION:\s*u32\s*=\s*(\d+)\s*;")
-
-
-def version_triplet(value: str) -> tuple[int, int, int] | None:
-    """与宿主 `core::plugin::version_triplet` 一致：先去掉 -/+ 后缀，再要求恰好三段。"""
-    core = re.split(r"[-+]", value.strip(), maxsplit=1)[0]
-    match = TRIPLET_RE.match(core)
-    if not match:
-        return None
-    return tuple(int(part) for part in match.groups())  # type: ignore[return-value]
 
 
 def host_api_version() -> int:
@@ -216,6 +210,15 @@ def check_plugin_compat() -> tuple[bool, str]:
     return True, f"{len(entries)} 个插件兼容宿主 {host_version} / API v{api_version}"
 
 
+def check_market_artifact() -> tuple[bool, str]:
+    """⑤ 市场产物锁定：index、宿主版本与插件源码摘要必须与 artifact.json 一致。"""
+    version = str(read_json(ROOT / "package.json").get("version") or "")
+    problems = check_artifact(MARKET, version)
+    if problems:
+        return False, "；".join(problems)
+    return True, f"artifact.json 已锁定 {len(read_json(INDEX).get('plugins') or [])} 个插件（宿主 {version}）"
+
+
 def main() -> int:
     # Windows 控制台默认代码页是 GBK，打印 ✓ / ✗ 会 UnicodeEncodeError：
     # 检查全部通过，却因为最后一行 print 崩掉 ⇒ 门禁假红。
@@ -245,6 +248,7 @@ def main() -> int:
                 ("④ 插件兼容当前宿主", check_plugin_compat()),
             ]
         )
+    results.append(("⑤ 市场产物锁定一致", check_market_artifact()))
     failed = False
     for title, (ok, detail) in results:
         print(f"{'✓' if ok else '✗'} {title}：{detail}")

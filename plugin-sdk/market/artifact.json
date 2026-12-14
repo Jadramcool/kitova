@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "hostVersion": "0.2.0-beta.3",
+  "indexSha256": "d302eefedc84b536ccfe2c29465b37cbebc0048c5de51e91795966874cf53dcf",
+  "plugins": [
+    {
+      "id": "json-formatter",
+      "version": "1.0.0",
+      "sourceSha256": "894563b5fd170e136b526a96dc4b8b38da4b9ba26ce451f4427a3c141e18f25c"
+    },
+    {
+      "id": "image-toolkit",
+      "version": "1.0.0",
+      "sourceSha256": "4c9b1da348a74499b3516906da52a2a83781a741e47d260dfd6b702cc98e37be"
+    },
+    {
+      "id": "api-workbench",
+      "version": "1.0.0",
+      "sourceSha256": "84c3d60ebb21ae1ed24ae5c42ebf7dda22aee4e1b4c794c6da1e07a6860601cc"
+    },
+    {
+      "id": "network-toolbox",
+      "version": "1.4.0",
+      "sourceSha256": "14f30891f62dfc53a95e911eba72a0b5b7351284bb0a0bf824ae8c57fcd1be40"
+    },
+    {
+      "id": "file-toolkit",
+      "version": "1.0.1",
+      "sourceSha256": "abe85837454680c327d870c8aa993c6013430f4256e17983e3542ea24353e8e5"
+    },
+    {
+      "id": "local-search",
+      "version": "0.5.0",
+      "sourceSha256": "40ce09add5f5bb163000ce9e711a986c6ffd53d846f2689e19337233016067bf"
+    },
+    {
+      "id": "flutter-packager",
+      "version": "2.3.1",
+      "sourceSha256": "03b22493134c3bb6f3e3a71edc156d7cd19ed469b0e4c5127980b3aae6b0334d"
+    },
+    {
+      "id": "sys-ai-monitor",
+      "version": "1.4.0",
+      "sourceSha256": "0e70fe2fbba665174e76bd2129b4f4ad76aba9eec20c5318bd083eec640586fa"
+    }
+  ]
+}

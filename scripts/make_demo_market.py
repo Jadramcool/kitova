@@ -13,8 +13,13 @@ import argparse
 import hashlib
 import json
 import shutil
+import sys
 import zipfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from market_artifact import normalize_zip  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 MARKET = ROOT / "plugin-sdk" / "market"
@@ -81,6 +86,7 @@ def main() -> None:
         else:
             action = "复用预构建包"
         validate_prebuilt(zip_path, pid, version)
+        normalize_zip(zip_path)
 
         sha = hashlib.sha256(zip_path.read_bytes()).hexdigest()
         size_kb = zip_path.stat().st_size / 1024
@@ -99,7 +105,9 @@ def main() -> None:
 
     index["plugins"] = entries
     index_path.write_text(
-        json.dumps(index, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        json.dumps(index, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+        newline="\n",
     )
     print(f"index.json：共 {len(entries)} 个插件")
 

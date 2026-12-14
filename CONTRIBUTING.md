@@ -182,6 +182,10 @@ pnpm run check:rust     # cargo fmt --check + clippy -D warnings + cargo test
 pnpm run build:market   # 构建全部在架插件 → 同步本地默认市场 → 校验市场
 ```
 
+插件源码（`plugin-sdk/market/packages/*-src`）变化后必须运行
+`pnpm run build:market`，并提交生成的 `index.json`、`artifact.json` 与 ZIP。
+宿主构建前会校验 `artifact.json` 的源码摘要与 index 哈希，未重建会直接失败。
+
 单独运行：
 
 ```bash

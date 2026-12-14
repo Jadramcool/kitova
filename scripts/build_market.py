@@ -19,6 +19,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from market_artifact import host_version, normalize_market_zips, write_artifact  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
 MARKET = ROOT / "plugin-sdk" / "market"
 PACKAGES = MARKET / "packages"
@@ -85,8 +89,13 @@ def main() -> int:
 
     for entry in entries:
         run(BUILDERS[entry["id"]])
+    normalized = normalize_market_zips(MARKET)
+    if normalized:
+        print(f"规范化 {normalized} 个 ZIP（固定时间戳与文件顺序）")
     run("make_demo_market.py")
-    run("check_versions.py", "--scope", "plugins")
+    artifact = write_artifact(MARKET, host_version(ROOT))
+    print(f"市场锁定已写入 {artifact.relative_to(ROOT).as_posix()}")
+    run("check_versions.py", "--scope", "all")
     return 0
 
 

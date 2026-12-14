@@ -1,0 +1,140 @@
+name: Market Build
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - master
+    paths:
+      - "plugin-sdk/market/**"
+      - "plugin-sdk/schema/**"
+      - "plugin-sdk/types/**"
+      - "scripts/build_*_plugin.py"
+      - "scripts/build_market.py"
+      - "scripts/make_demo_market.py"
+      - "scripts/market_artifact.py"
+      - "scripts/check_versions.py"
+      - ".github/workflows/market.yml"
+  pull_request:
+    paths:
+      - "plugin-sdk/market/**"
+      - "plugin-sdk/schema/**"
+      - "plugin-sdk/types/**"
+      - "scripts/build_*_plugin.py"
+      - "scripts/build_market.py"
+      - "scripts/make_demo_market.py"
+      - "scripts/market_artifact.py"
+      - "scripts/check_versions.py"
+      - ".github/workflows/market.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kitova-market-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Market / build artifact
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_TERM_COLOR: always
+      RUST_BACKTRACE: "1"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 11.17.0
+          run_install: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24.18.0
+          cache: pnpm
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: 3.13.2
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.96.1
+          components: rustfmt, clippy
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            plugin-sdk/market/packages/api-workbench-src/native/api-sidecar -> target
+            plugin-sdk/market/packages/file-toolkit-src/native/file-sidecar -> target
+            plugin-sdk/market/packages/flutter-packager-src/native/flutter-sidecar -> target
+            plugin-sdk/market/packages/local-search-src/native/local-search-sidecar -> target
+            plugin-sdk/market/packages/network-toolbox-src/native/network-sidecar -> target
+            plugin-sdk/market/packages/qrcode-src/native/qr-core -> target
+            plugin-sdk/market/packages/qrcode-src/native/qr-sidecar -> target
+            plugin-sdk/market/packages/sys-ai-monitor-src/native/sys-ai-sidecar -> target
+            plugin-sdk/market/packages/sysinfo-src/native/sysinfo-sidecar -> target
+          cache-on-failure: true
+
+      - name: Install JavaScript dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Warm Cargo dependencies for offline plugin builds
+        shell: pwsh
+        run: |
+          $manifests = @(
+            "plugin-sdk/market/packages/api-workbench-src/native/api-sidecar/Cargo.toml",
+            "plugin-sdk/market/packages/file-toolkit-src/native/file-sidecar/Cargo.toml",
+            "plugin-sdk/market/packages/flutter-packager-src/native/flutter-sidecar/Cargo.toml",
+            "plugin-sdk/market/packages/local-search-src/native/local-search-sidecar/Cargo.toml",
+            "plugin-sdk/market/packages/network-toolbox-src/native/network-sidecar/Cargo.toml",
+            "plugin-sdk/market/packages/qrcode-src/native/qr-core/Cargo.toml",
+            "plugin-sdk/market/packages/qrcode-src/native/qr-sidecar/Cargo.toml",
+            "plugin-sdk/market/packages/sys-ai-monitor-src/native/sys-ai-sidecar/Cargo.toml",
+            "plugin-sdk/market/packages/sysinfo-src/native/sysinfo-sidecar/Cargo.toml"
+          )
+
+          foreach ($manifest in $manifests) {
+            Write-Host "::group::cargo fetch $manifest"
+            cargo fetch --locked --manifest-path $manifest
+            if ($LASTEXITCODE -ne 0) {
+              exit $LASTEXITCODE
+            }
+            Write-Host "::endgroup::"
+          }
+
+      - name: Save committed artifact lock
+        shell: pwsh
+        run: |
+          if (Test-Path plugin-sdk/market/artifact.json) {
+            Copy-Item plugin-sdk/market/artifact.json $env:RUNNER_TEMP/artifact-before.json
+          }
+
+      - name: Build market artifact
+        run: pnpm run build:market
+
+      - name: Verify source digests are fresh
+        shell: pwsh
+        run: python scripts/check_market_source_lock.py "$env:RUNNER_TEMP/artifact-before.json" "plugin-sdk/market/artifact.json"
+
+      - name: Show artifact lock
+        shell: pwsh
+        run: Get-Content plugin-sdk/market/artifact.json
+
+      - name: Upload market artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kitova-market-${{ github.sha }}
+          path: plugin-sdk/market
+          if-no-files-found: error
+          retention-days: 14

@@ -47,7 +47,7 @@ def main() -> int:
     plugins = [item for item in index.get("plugins", []) if item.get("id") != manifest["id"]]
     plugins.append(entry)
     index["plugins"] = plugins
-    INDEX.write_text(json.dumps(index, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    INDEX.write_text(json.dumps(index, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
 
     print(f"built {archive} ({archive.stat().st_size} bytes)")
     print(f"sha256 {digest}")

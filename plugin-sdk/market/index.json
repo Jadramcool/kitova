@@ -8,7 +8,7 @@
       "description": "JSON 解析、格式化、树形折叠、比对与导出（CSV/XML/YAML），带右键复制菜单与长时存储",
       "author": "Kitova",
       "download": "packages/json-formatter-1.0.0.zip",
-      "sha256": "7b129da10f172c64343ab4fbe701412adb414e0553445805c1bd81f09444e731"
+      "sha256": "a966102b1e1748baf8172df8b4e3aa2e6c8a5eae8e297c9fd90f72cb311558e5"
     },
     {
       "id": "image-toolkit",
@@ -17,7 +17,7 @@
       "description": "本地批量压缩、格式转换、缩放、裁剪、旋转与水印，支持前后预览和 ZIP 导出",
       "author": "Kitova",
       "download": "packages/image-toolkit-1.0.0.zip",
-      "sha256": "37848e977c0e481c1e0423467e5b2eac3f154682754b9665edc571edf4806a9b"
+      "sha256": "4b637ab1767ebf801b04654599458df6633ef998d67f86c9eba72f18bd8e77df"
     },
     {
       "id": "api-workbench",
@@ -26,7 +26,7 @@
       "description": "本地 HTTP 客户端，支持环境变量、请求历史、响应格式化与 cURL 导入导出",
       "author": "Kitova",
       "download": "packages/api-workbench-1.0.0.zip",
-      "sha256": "5b719c8912a01321c9be4399863a8af2be5b892b0b101a0fe1d83a79dcabe54c"
+      "sha256": "41185cc3a5df9722ccb8d2b07f946c7ecbdca5b9c317ec6da4dfb9be2ea65231"
     },
     {
       "id": "network-toolbox",
@@ -35,7 +35,7 @@
       "description": "一键断网、全机上行带宽限速、下载与上传测速、适配器信息与网络体检，所有系统变更均需管理员授权",
       "author": "Kitova",
       "download": "packages/network-toolbox-1.4.0.zip",
-      "sha256": "051c222c031c2583da9a844636d357cb4924ef6aee2925b4db3d3ffad68695c7"
+      "sha256": "61d4797dd2c8c3188b76c0955f9ecb84e456a43ddd6725cb9d87e1b8623149ac"
     },
     {
       "id": "file-toolkit",
@@ -44,7 +44,7 @@
       "description": "本地批量重命名、SHA-256/512 哈希校验与重复文件查找，支持规则预览和重命名撤销",
       "author": "Kitova",
       "download": "packages/file-toolkit-1.0.1.zip",
-      "sha256": "d138192c3ff13935f877207871df9aad262893c5550ddf496e67df35224a2479"
+      "sha256": "ad86cb8874b275ad19b3ebfb0842faa308d69baaadb7ad3e205cc100e497f8f2"
     },
     {
       "id": "local-search",
@@ -53,7 +53,7 @@
       "description": "Everything 驱动的本地文件搜索工作台，支持分类、预览、打开定位与快捷面板实时结果 provider",
       "author": "Kitova",
       "download": "packages/local-search-0.5.0.zip",
-      "sha256": "08246b18c36764416873e378134b343dc4e95a3b304826565b2ca98c13b68162"
+      "sha256": "74ea45c4c7510412dc65d14b71c6f66b90db22bbe5b4ade93e47ca05b2155686"
     },
     {
       "id": "flutter-packager",
@@ -62,7 +62,7 @@
       "description": "聚焦 Flutter 调试、ADB 扫码 / 配对码无线连接、Android / iOS / Windows 打包和 Git 的桌面工作台",
       "author": "Kitova",
       "download": "packages/flutter-packager-2.3.1.zip",
-      "sha256": "07655083961aee25cf5d0bec3c433a2910195e46ad9d78b7ccfc32f8cc1da1e6"
+      "sha256": "ce69cb775dd5de23c74b826cd8a4f16c87ebc11a714c66742aaa981cfc058c1c"
     },
     {
       "id": "sys-ai-monitor",
@@ -71,7 +71,7 @@
       "description": "实时监控 CPU、GPU、内存、网络与磁盘，聚合 DeepSeek、OpenCode Go、Antigravity 配额，并提供安全的手机局域网视图",
       "author": "Kitova",
       "download": "packages/sys-ai-monitor-1.4.0.zip",
-      "sha256": "8d5efdf6043aab5d91358edafa03d2eedc0c4f18b03d05e2e8248bf1f472bdfd"
+      "sha256": "e20531b86d860697de39f17edaecd312a110362b926265cd941e2a65e6616bfb"
     }
   ]
 }

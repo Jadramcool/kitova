@@ -28,6 +28,15 @@ x.y.z-beta.N
 pnpm run check:versions
 ```
 
+## 市场产物锁
+
+`plugin-sdk/market/artifact.json` 固定宿主版本、`index.json` 的 SHA-256 和每个
+在架插件的源码摘要。插件源码变化后必须运行 `pnpm run build:market`，并提交
+ZIP、`index.json` 与 `artifact.json`；宿主构建前会自动执行
+`check_versions.py --scope host`，锁不一致时构建失败。
+
+只提升宿主版本、没有改插件源码时不需要重建市场；锁只要求不是由更新宿主生成。
+
 ## 更新签名密钥
 
 公钥存放在 `src-tauri/tauri.conf.json` 的 `plugins.updater.pubkey`。

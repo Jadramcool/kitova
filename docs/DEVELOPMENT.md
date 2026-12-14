@@ -109,6 +109,11 @@
 - [x] 拆分宿主与插件 / 市场的检查入口（`check:host` / `check:plugins` /
       `build:market`），并在插件范围内校验 `apiVersion` / `minHostVersion`
       兼容性。
+- [x] 增加插件侧独立 `Market Build` 工作流，构建并上传 `plugin-sdk/market`
+      artifact。
+- [x] 增加 `artifact.json` 锁：记录宿主版本、index 哈希与插件源码摘要；宿主
+      构建前校验，源码改了未重建会失败。
+- [x] ZIP 固定时间戳与条目顺序，配合源码摘要做生成物新鲜度校验。
 - [ ] 实现 SemVer 更新判断、下载进度 / 取消、市场缓存。
 - [ ] 实现事务化安装、失败回滚和损坏包隔离。当前覆盖前会先删除旧目录；验收应包含替换失败后旧版仍能启动。
 - [ ] 安装器显式比对索引版本与 ZIP 根清单版本；现有校验 ID、API 和可选哈希不能代替这一检查。

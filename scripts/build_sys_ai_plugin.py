@@ -52,7 +52,7 @@ def main() -> int:
     (DIST / "plugin.json").write_text(
         json.dumps(published, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
-        newline=chr(10),
+        newline="\n",
     )
 
     mobile_source = SRC / "mobile"
@@ -101,7 +101,7 @@ def main() -> int:
     INDEX.write_text(
         json.dumps(index, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
-        newline=chr(10),
+        newline="\n",
     )
 
     print(f"built {archive} ({archive.stat().st_size} bytes)")
