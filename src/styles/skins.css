@@ -1,0 +1,204 @@
+/**
+ * 皮肤：亚克力（Acrylic）与液态玻璃（Liquid Glass）。
+ *
+ * 只覆盖语义令牌与外壳几处容器，不改组件结构。默认皮肤完全不受影响。
+ * 性能约束：backdrop-filter 只挂在标题栏、侧栏、工作区纸面与卡片上，
+ * 不给每一行列表项单独开合成层。
+ */
+
+/* ---------------- 亚克力 ---------------- */
+
+html[data-skin="acrylic"][data-theme="light"] {
+  --kt-bg: #eaf0f7;
+  --kt-surface: rgba(255, 255, 255, 0.72);
+  --kt-surface-2: rgba(244, 248, 252, 0.68);
+  --kt-surface-hover: rgba(233, 241, 249, 0.82);
+  --kt-border: rgba(255, 255, 255, 0.78);
+  --kt-border-strong: rgba(150, 170, 190, 0.55);
+  --kt-chrome-bg: rgba(242, 247, 252, 0.62);
+  --kt-chrome-border: rgba(255, 255, 255, 0.72);
+  --kt-chrome-hover-bg: rgba(225, 236, 248, 0.65);
+  --kt-chrome-active-bg: rgba(255, 255, 255, 0.86);
+  --kt-side-bg: rgba(248, 251, 254, 0.55);
+  --kt-side-border: rgba(255, 255, 255, 0.58);
+  --kt-side-hover-bg: rgba(225, 236, 248, 0.62);
+  --kt-side-active-bg: rgba(255, 255, 255, 0.86);
+  --kt-accent: #2673c9;
+  --kt-accent-hover: #1f63b0;
+  --kt-accent-soft: rgba(38, 115, 201, 0.14);
+  --kt-shadow-card: 0 6px 22px rgba(40, 70, 110, 0.08);
+  --kt-shadow-card-hover: 0 12px 30px rgba(40, 70, 110, 0.14);
+  --kt-shadow-pop: 0 16px 40px rgba(40, 70, 110, 0.18);
+}
+
+html[data-skin="acrylic"][data-theme="dark"] {
+  --kt-bg: #0c131c;
+  --kt-surface: rgba(28, 37, 49, 0.68);
+  --kt-surface-2: rgba(34, 45, 59, 0.62);
+  --kt-surface-hover: rgba(45, 59, 77, 0.78);
+  --kt-border: rgba(255, 255, 255, 0.1);
+  --kt-border-strong: rgba(255, 255, 255, 0.2);
+  --kt-chrome-bg: rgba(18, 25, 35, 0.62);
+  --kt-chrome-border: rgba(255, 255, 255, 0.08);
+  --kt-chrome-hover-bg: rgba(47, 62, 82, 0.55);
+  --kt-chrome-active-bg: rgba(66, 88, 114, 0.55);
+  --kt-side-bg: rgba(22, 30, 41, 0.5);
+  --kt-side-border: rgba(255, 255, 255, 0.07);
+  --kt-side-hover-bg: rgba(50, 66, 86, 0.55);
+  --kt-side-active-bg: rgba(73, 96, 122, 0.55);
+  --kt-accent: #7cc4ff;
+  --kt-accent-hover: #a2d6ff;
+  --kt-accent-soft: rgba(124, 196, 255, 0.18);
+  --kt-shadow-card: 0 8px 24px rgba(0, 0, 0, 0.28);
+  --kt-shadow-card-hover: 0 14px 34px rgba(0, 0, 0, 0.4);
+  --kt-shadow-pop: 0 18px 44px rgba(0, 0, 0, 0.5);
+}
+
+html[data-skin="acrylic"] body {
+  background:
+    radial-gradient(1100px 680px at 10% -10%, rgba(90, 170, 255, 0.2), transparent 60%),
+    radial-gradient(900px 600px at 100% 15%, rgba(110, 220, 214, 0.16), transparent 55%),
+    var(--kt-bg);
+}
+
+html[data-skin="acrylic"] .app {
+  background: transparent;
+}
+
+html[data-skin="acrylic"] .titlebar,
+html[data-skin="acrylic"] .sidebar,
+html[data-skin="acrylic"] .workspace-sheet,
+html[data-skin="acrylic"] .card,
+html[data-skin="acrylic"] .panel,
+html[data-skin="acrylic"] .modal-card {
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+}
+
+html[data-skin="acrylic"] .workspace-sheet {
+  border: 1px solid var(--kt-border);
+  box-shadow: var(--kt-shadow-pop);
+}
+
+/* ---------------- 液态玻璃 ---------------- */
+
+html[data-skin="liquid-glass"][data-theme="light"] {
+  --kt-bg: #e9eefb;
+  --kt-surface: rgba(255, 255, 255, 0.54);
+  --kt-surface-2: rgba(245, 248, 255, 0.44);
+  --kt-surface-hover: rgba(255, 255, 255, 0.72);
+  --kt-border: rgba(255, 255, 255, 0.7);
+  --kt-border-strong: rgba(150, 160, 220, 0.55);
+  --kt-chrome-bg: rgba(246, 249, 255, 0.42);
+  --kt-chrome-border: rgba(255, 255, 255, 0.6);
+  --kt-chrome-hover-bg: rgba(255, 255, 255, 0.55);
+  --kt-chrome-active-bg: rgba(255, 255, 255, 0.8);
+  --kt-side-bg: rgba(248, 250, 255, 0.34);
+  --kt-side-border: rgba(255, 255, 255, 0.45);
+  --kt-side-hover-bg: rgba(255, 255, 255, 0.5);
+  --kt-side-active-bg: rgba(255, 255, 255, 0.78);
+  --kt-accent: #5b6cff;
+  --kt-accent-hover: #4757ee;
+  --kt-accent-soft: rgba(91, 108, 255, 0.16);
+  --kt-text: #171b35;
+  --kt-text-dim: #4d5478;
+  --kt-text-muted: #6c7394;
+  --kt-shadow-card: 0 10px 30px rgba(64, 76, 160, 0.12);
+  --kt-shadow-card-hover: 0 16px 38px rgba(64, 76, 160, 0.18);
+  --kt-shadow-pop: 0 22px 56px rgba(64, 76, 160, 0.22);
+}
+
+html[data-skin="liquid-glass"][data-theme="dark"] {
+  --kt-bg: #0a0e1c;
+  --kt-surface: rgba(28, 34, 62, 0.52);
+  --kt-surface-2: rgba(36, 44, 78, 0.44);
+  --kt-surface-hover: rgba(52, 62, 104, 0.62);
+  --kt-border: rgba(190, 204, 255, 0.16);
+  --kt-border-strong: rgba(190, 204, 255, 0.28);
+  --kt-chrome-bg: rgba(15, 20, 40, 0.46);
+  --kt-chrome-border: rgba(190, 204, 255, 0.13);
+  --kt-chrome-hover-bg: rgba(70, 84, 140, 0.42);
+  --kt-chrome-active-bg: rgba(96, 112, 180, 0.42);
+  --kt-side-bg: rgba(18, 24, 48, 0.36);
+  --kt-side-border: rgba(190, 204, 255, 0.1);
+  --kt-side-hover-bg: rgba(70, 84, 140, 0.42);
+  --kt-side-active-bg: rgba(96, 112, 180, 0.45);
+  --kt-accent: #9fb0ff;
+  --kt-accent-hover: #bcc8ff;
+  --kt-accent-soft: rgba(159, 176, 255, 0.2);
+  --kt-shadow-card: 0 12px 32px rgba(0, 0, 0, 0.32);
+  --kt-shadow-card-hover: 0 18px 42px rgba(0, 0, 0, 0.44);
+  --kt-shadow-pop: 0 24px 60px rgba(0, 0, 0, 0.55);
+}
+
+html[data-skin="liquid-glass"] body {
+  background:
+    radial-gradient(900px 620px at 8% -5%, rgba(120, 140, 255, 0.32), transparent 60%),
+    radial-gradient(800px 560px at 95% 8%, rgba(255, 130, 200, 0.24), transparent 58%),
+    radial-gradient(900px 700px at 55% 110%, rgba(90, 220, 255, 0.24), transparent 60%),
+    var(--kt-bg);
+}
+
+html[data-skin="liquid-glass"] .app {
+  background: transparent;
+}
+
+html[data-skin="liquid-glass"] .titlebar,
+html[data-skin="liquid-glass"] .sidebar,
+html[data-skin="liquid-glass"] .workspace-sheet,
+html[data-skin="liquid-glass"] .card,
+html[data-skin="liquid-glass"] .panel,
+html[data-skin="liquid-glass"] .modal-card {
+  backdrop-filter: blur(26px) saturate(180%);
+  -webkit-backdrop-filter: blur(26px) saturate(180%);
+}
+
+html[data-skin="liquid-glass"] .titlebar,
+html[data-skin="liquid-glass"] .sidebar,
+html[data-skin="liquid-glass"] .workspace-sheet,
+html[data-skin="liquid-glass"] .card,
+html[data-skin="liquid-glass"] .panel {
+  background-image: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.32),
+    rgba(255, 255, 255, 0.04) 42%,
+    rgba(255, 255, 255, 0) 70%
+  );
+}
+
+html[data-skin="liquid-glass"][data-theme="dark"] .titlebar,
+html[data-skin="liquid-glass"][data-theme="dark"] .sidebar,
+html[data-skin="liquid-glass"][data-theme="dark"] .workspace-sheet,
+html[data-skin="liquid-glass"][data-theme="dark"] .card,
+html[data-skin="liquid-glass"][data-theme="dark"] .panel {
+  background-image: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.12),
+    rgba(255, 255, 255, 0.02) 42%,
+    rgba(255, 255, 255, 0) 70%
+  );
+}
+
+html[data-skin="liquid-glass"] .workspace-sheet,
+html[data-skin="liquid-glass"] .card {
+  border: 1px solid var(--kt-border);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.45),
+    var(--kt-shadow-card);
+}
+
+html[data-skin="liquid-glass"][data-theme="dark"] .workspace-sheet,
+html[data-skin="liquid-glass"][data-theme="dark"] .card {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    var(--kt-shadow-card);
+}
+
+html[data-skin="liquid-glass"] .btn.primary {
+  background-image: linear-gradient(
+    135deg,
+    var(--kt-accent),
+    color-mix(in srgb, var(--kt-accent) 65%, #8f7dff)
+  );
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--kt-accent) 34%, transparent);
+}

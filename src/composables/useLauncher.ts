@@ -11,23 +11,83 @@ export interface LauncherActionResult {
   message: string;
 }
 
+const CACHE_KEY = "kitova.launcher.cache.v1";
+
+interface LauncherCache {
+  version: 1;
+  apps: LauncherApp[];
+  features: CatalogEntry[];
+  pinnedIds: string[];
+  revision: number | null;
+  scannedAt: number;
+  warning: string;
+}
+
+function readLauncherCache(): LauncherCache | null {
+  try {
+    const raw = window.localStorage.getItem(CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<LauncherCache>;
+    if (
+      !parsed ||
+      parsed.version !== 1 ||
+      !Array.isArray(parsed.apps) ||
+      !Array.isArray(parsed.features)
+    ) {
+      return null;
+    }
+    return {
+      version: 1,
+      apps: parsed.apps as LauncherApp[],
+      features: parsed.features as CatalogEntry[],
+      pinnedIds: Array.isArray(parsed.pinnedIds) ? parsed.pinnedIds.map(String) : [],
+      revision: typeof parsed.revision === "number" ? parsed.revision : null,
+      scannedAt: typeof parsed.scannedAt === "number" ? parsed.scannedAt : 0,
+      warning: typeof parsed.warning === "string" ? parsed.warning : "",
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeLauncherCache(cache: LauncherCache): void {
+  try {
+    window.localStorage.setItem(CACHE_KEY, JSON.stringify(cache));
+  } catch {
+    /* 隐私模式或配额不足时忽略：缓存只是首帧优化 */
+  }
+}
+
 export function useLauncher() {
-  const apps = shallowRef<LauncherApp[]>([]);
-  const features = shallowRef<CatalogEntry[]>([]);
+  const cached = readLauncherCache();
+  const apps = shallowRef<LauncherApp[]>(cached?.apps ?? []);
+  const features = shallowRef<CatalogEntry[]>(cached?.features ?? []);
   const loading = shallowRef(false);
   const scanning = shallowRef(false);
-  const warning = shallowRef("");
+  const warning = shallowRef(cached?.warning ?? "");
   const appError = shallowRef("");
   const featureError = shallowRef("");
   const error = computed(() => appError.value || featureError.value);
   const runningKey = shallowRef("");
-  const scannedAt = shallowRef(0);
-  const pinnedIds = shallowRef<string[]>([]);
+  const scannedAt = shallowRef(cached?.scannedAt ?? 0);
+  const pinnedIds = shallowRef<string[]>(cached?.pinnedIds ?? []);
   const { recentTools, rememberTool } = useRecentTools();
   let requestSequence = 0;
   let featureRequest = 0;
-  let revision: number | null = null;
+  let revision: number | null = cached?.revision ?? null;
   let featuresLoaded = false;
+
+  function persistCache() {
+    writeLauncherCache({
+      version: 1,
+      apps: apps.value,
+      features: features.value,
+      pinnedIds: pinnedIds.value,
+      revision,
+      scannedAt: scannedAt.value,
+      warning: warning.value,
+    });
+  }
 
   const items = computed(() =>
     buildLauncherItems(apps.value, features.value, recentTools.value, pinnedIds.value),
@@ -43,6 +103,7 @@ export function useLauncher() {
       features.value = catalog;
       featuresLoaded = true;
       featureError.value = "";
+      persistCache();
     } catch (cause) {
       if (sequence !== featureRequest) return;
       featuresLoaded = false;
@@ -66,6 +127,10 @@ export function useLauncher() {
         revision = result.revision;
         scannedAt.value = result.scannedAt;
         warning.value = result.warning ?? "";
+        persistCache();
+      } else if (catalog) {
+        await catalog;
+        if (sequence === requestSequence) persistCache();
       }
     } catch (cause) {
       if (sequence === requestSequence) appError.value = String(cause);
@@ -105,6 +170,7 @@ export function useLauncher() {
         apps.value = apps.value.map((app) =>
           app.id === item.app.id ? { ...app, lastUsedAt: now, useCount: app.useCount + 1 } : app,
         );
+        persistCache();
       } else {
         rememberTool(item.key);
       }
@@ -126,6 +192,7 @@ export function useLauncher() {
       if (item.kind === "app") {
         apps.value = apps.value.map((app) => (app.id === item.app.id ? { ...app, pinned } : app));
       }
+      persistCache();
       return { ok: true, message: pinned ? `已固定：${item.name}` : `已取消固定：${item.name}` };
     } catch (cause) {
       return { ok: false, message: String(cause) };

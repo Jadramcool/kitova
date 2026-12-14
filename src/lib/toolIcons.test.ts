@@ -24,7 +24,14 @@ describe("tool pictograms", () => {
     expect(resolveToolPictogram({ pluginId: "note" })).toBe("note");
     expect(resolveToolPictogram({ pluginId: "hello" })).toBe("hello");
     expect(resolveToolPictogram({ pluginId: "text-kit" })).toBe("textkit");
-    expect(resolveToolPictogram({ pluginId: "image-toolkit" })).toBe("imageworkspace");
+    expect(resolveToolPictogram({ pluginId: "image-toolkit" })).toBe("image");
+    expect(resolveToolPictogram({ pluginId: "file-toolkit" })).toBe("file");
+    expect(resolveToolPictogram({ pluginId: "network-toolbox" })).toBe("network");
+    expect(resolveToolPictogram({ pluginId: "api-workbench" })).toBe("api");
+    expect(resolveToolPictogram({ pluginId: "local-search" })).toBe("search");
+    expect(resolveToolPictogram({ pluginId: "flutter-packager" })).toBe("flutter");
+    expect(resolveToolPictogram({ pluginId: "sys-ai-monitor" })).toBe("monitor");
+    expect(resolveToolPictogram({ pluginId: "scene-switcher" })).toBe("scene");
   });
 
   it("为图片工具箱的每个功能使用独立图标", () => {
@@ -32,7 +39,22 @@ describe("tool pictograms", () => {
       ["workspace", "convert-images", "resize-images", "crop-images", "watermark-images"].map(
         (featureId) => resolveToolPictogram({ pluginId: "image-toolkit", featureId }),
       ),
-    ).toEqual(["imageworkspace", "imageconvert", "imageresize", "imagecrop", "imagewatermark"]);
+    ).toEqual(["image", "image-convert", "image-resize", "image-crop", "image-watermark"]);
+  });
+
+  it("为文件 / 网络 / API / 场景切换功能提供独立图标", () => {
+    expect(resolveToolPictogram({ pluginId: "file-toolkit", featureId: "batch-rename" })).toBe(
+      "file-rename",
+    );
+    expect(resolveToolPictogram({ pluginId: "network-toolbox", featureId: "block-network" })).toBe(
+      "network-block",
+    );
+    expect(resolveToolPictogram({ pluginId: "api-workbench", featureId: "import-curl" })).toBe(
+      "api-curl",
+    );
+    expect(resolveToolPictogram({ pluginId: "scene-switcher", featureId: "run-scene" })).toBe(
+      "scene-run",
+    );
   });
 
   it("具体功能映射优先于插件默认图标", () => {
@@ -45,10 +67,13 @@ describe("tool pictograms", () => {
     expect(resolveToolPictogram({ pluginId: "third-party", name: "未知工具" })).toBeNull();
   });
 
-  it("每个图标都有 SVG，若同时提供 PNG 则必须是另一份资源", () => {
-    for (const asset of Object.values(TOOL_ICON_ASSETS)) {
-      expect(asset.svg).toBeTruthy();
-      if (asset.png) expect(asset.png).not.toBe(asset.svg);
+  it("每个图标都有独立的浅色与深色 SVG", () => {
+    const assets = Object.values(TOOL_ICON_ASSETS);
+    expect(assets.length).toBeGreaterThan(30);
+    for (const asset of assets) {
+      expect(asset.light).toBeTruthy();
+      expect(asset.dark).toBeTruthy();
+      expect(asset.dark).not.toBe(asset.light);
     }
   });
 });

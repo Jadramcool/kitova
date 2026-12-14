@@ -6,9 +6,16 @@ import ToolIcon from "./components/ToolIcon.vue";
 import { useHostEvents } from "./composables/useHostEvents";
 import { api } from "./api";
 import { useToast } from "./composables/useToast";
+import {
+  MAX_ICON_BYTES,
+  clearPluginIconOverride,
+  pluginIconOverrides,
+  setPluginIconOverride,
+} from "./composables/usePluginIconOverrides";
 import { useListReflow } from "./composables/useListReflow";
 import { KIND_LABEL } from "./lib/catalog";
 import { formatHotkey } from "./lib/hotkey";
+import { formatBytes } from "./lib/systemInfo";
 import {
   countPlugins,
   enabledFeatureCount,
@@ -20,7 +27,7 @@ import {
   permLabel,
   sortPlugins,
 } from "./lib/plugins";
-import type { PluginMeta } from "./types";
+import type { PluginMeta, PluginRuntimeStatus } from "./types";
 import type { PluginPageFocus } from "./types/navigation";
 import { EVENTS } from "./types/events";
 
@@ -29,6 +36,9 @@ const props = defineProps<{ focusTarget?: PluginPageFocus | null }>();
 const emit = defineEmits<{ "focus-handled": [] }>();
 
 const plugins = shallowRef<PluginMeta[]>([]);
+const runtimeById = shallowRef<Record<string, PluginRuntimeStatus>>({});
+const iconInput = ref<HTMLInputElement | null>(null);
+const iconTarget = ref<PluginMeta | null>(null);
 const busy = ref("");
 const keyword = ref("");
 const cat = ref("all");
@@ -43,6 +53,8 @@ const locatedFeature = ref("");
 const confirmAction = ref<{ kind: "uninstall" | "disable"; plugin: PluginMeta } | null>(null);
 const keepPluginData = ref(true);
 let locateTimer: number | undefined;
+let runtimeTimer: number | undefined;
+let runtimeRequest = 0;
 
 const confirmContent = computed(() => {
   const action = confirmAction.value;
@@ -63,6 +75,15 @@ const confirmContent = computed(() => {
         tone: "warning" as const,
         details: `${plugin.id} · v${plugin.version}`,
       };
+});
+
+const runningSummary = computed(() => {
+  const list = Object.values(runtimeById.value).filter((item) => item.running);
+  return {
+    count: list.length,
+    memory: list.reduce((sum, item) => sum + item.memoryBytes, 0),
+    cpu: list.reduce((sum, item) => sum + item.cpuPercent, 0),
+  };
 });
 
 const confirmBusy = computed(
@@ -283,16 +304,66 @@ async function copyError(p: PluginMeta) {
   }
 }
 
+function pickPluginIcon(plugin: PluginMeta) {
+  iconTarget.value = plugin;
+  iconInput.value?.click();
+}
+
+function onIconFileChange(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  const plugin = iconTarget.value;
+  iconTarget.value = null;
+  if (!file || !plugin) return;
+  if (file.size > MAX_ICON_BYTES) {
+    showToast("图标文件不能超过 256 KB", "err");
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      setPluginIconOverride(plugin.id, String(reader.result || ""));
+      showToast(`已更新「${plugin.name}」的图标`);
+    } catch (error) {
+      showToast(String(error), "err");
+    }
+  };
+  reader.onerror = () => showToast("读取图标文件失败", "err");
+  reader.readAsDataURL(file);
+}
+
+function resetPluginIcon(plugin: PluginMeta) {
+  clearPluginIconOverride(plugin.id);
+  showToast(`已恢复「${plugin.name}」的默认图标`);
+}
+
+async function refreshRuntime() {
+  const request = ++runtimeRequest;
+  try {
+    const list = await api.pluginRuntimeStatus();
+    if (disposed || request !== runtimeRequest) return;
+    const map: Record<string, PluginRuntimeStatus> = {};
+    for (const item of list) map[item.id] = item;
+    runtimeById.value = map;
+  } catch {
+    /* 运行状态是辅助信息，失败时不打断插件管理 */
+  }
+}
+
 /** 宿主事件监听：切页会销毁组件，必须随组件注销（见 composables/useHostEvents） */
 const track = useHostEvents();
 
 onMounted(async () => {
   await refresh();
   await applyFocusTarget();
+  await refreshRuntime();
+  runtimeTimer = window.setInterval(() => void refreshRuntime(), 3000);
   // 插件目录热重载：宿主检测到变更后广播事件，自动刷新列表
   track(
     await listen(EVENTS.PLUGINS_CHANGED, () => {
       refresh();
+      void refreshRuntime();
     }),
   );
 });
@@ -306,7 +377,12 @@ watch(
 onBeforeUnmount(() => {
   disposed = true;
   refreshRequest += 1;
+  runtimeRequest += 1;
   window.clearTimeout(locateTimer);
+  if (runtimeTimer !== undefined) {
+    window.clearInterval(runtimeTimer);
+    runtimeTimer = undefined;
+  }
 });
 </script>
 
@@ -316,6 +392,11 @@ onBeforeUnmount(() => {
       <div class="view-heading">
         <h1 class="view-title">插件</h1>
         <p class="view-sub">管理插件授权、功能入口与运行状态。双击行可快速打开。</p>
+        <p v-if="runningSummary.count" class="runtime-summary">
+          运行中 {{ runningSummary.count }} 个插件 · 内存
+          {{ formatBytes(runningSummary.memory, { compact: false }) }} · CPU
+          {{ runningSummary.cpu.toFixed(1) }}%
+        </p>
       </div>
       <div class="view-actions">
         <div class="search keyword">
@@ -440,6 +521,31 @@ onBeforeUnmount(() => {
                       <!-- 只留版本号：插件 ID 移到「权限」浮层里（行长，且日常并不需要） -->
                       <span class="ver" :title="`插件 ID：${p.id}`">v{{ p.version }}</span>
                     </div>
+                    <div v-if="runtimeById[p.id]" class="plugin-runtime">
+                      <span
+                        class="tag"
+                        :class="
+                          runtimeById[p.id].visible
+                            ? 'ok'
+                            : runtimeById[p.id].background
+                              ? 'on'
+                              : ''
+                        "
+                      >
+                        {{
+                          runtimeById[p.id].visible
+                            ? "运行中"
+                            : runtimeById[p.id].background
+                              ? "后台运行"
+                              : "未运行"
+                        }}
+                      </span>
+                      <span v-if="runtimeById[p.id].processCount" class="runtime-metrics">
+                        {{ formatBytes(runtimeById[p.id].memoryBytes, { compact: false }) }} · CPU
+                        {{ runtimeById[p.id].cpuPercent.toFixed(1) }}% ·
+                        {{ runtimeById[p.id].processCount }} 进程
+                      </span>
+                    </div>
                   </template>
                 </div>
 
@@ -467,6 +573,21 @@ onBeforeUnmount(() => {
                       @click="expanded = expanded === p.id ? '' : p.id"
                     >
                       {{ expanded === p.id ? "收起" : "权限" }}
+                    </button>
+                    <button
+                      class="btn sm ghost"
+                      title="上传自定义插件图标（PNG / JPEG / WebP / SVG，≤256 KB）"
+                      @click="pickPluginIcon(p)"
+                    >
+                      图标
+                    </button>
+                    <button
+                      v-if="pluginIconOverrides[p.id]"
+                      class="btn sm ghost"
+                      title="恢复默认插件图标"
+                      @click="resetPluginIcon(p)"
+                    >
+                      默认图标
                     </button>
                     <button
                       v-if="!p.system && isAuthorized(p) && !p.disabled"
@@ -523,6 +644,14 @@ onBeforeUnmount(() => {
         </div>
       </section>
     </div>
+
+    <input
+      ref="iconInput"
+      type="file"
+      accept="image/png,image/jpeg,image/webp,image/svg+xml"
+      hidden
+      @change="onIconFileChange"
+    />
 
     <!-- 权限详情：独立浮层，避免把密列表撑高 -->
     <transition name="fade">
@@ -746,6 +875,23 @@ onBeforeUnmount(() => {
   align-items: center;
   flex-wrap: wrap;
   gap: var(--kt-space-1) var(--kt-space-2);
+}
+.runtime-summary {
+  margin: 4px 0 0;
+  font-size: var(--kt-fs-xs);
+  color: var(--kt-text-muted);
+}
+.plugin-runtime {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--kt-space-1) var(--kt-space-2);
+  margin-top: 4px;
+}
+.runtime-metrics {
+  font-size: var(--kt-fs-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--kt-text-muted);
 }
 .plugin-facts .kbd {
   min-width: 0;

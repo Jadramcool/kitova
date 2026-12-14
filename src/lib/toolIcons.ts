@@ -1,85 +1,34 @@
-import activityPng from "../assets/tool-icons/activity.png";
-import activitySvg from "../assets/tool-icons/activity.svg";
-import clipboardPng from "../assets/tool-icons/clipboard.png";
-import clipboardSvg from "../assets/tool-icons/clipboard.svg";
-import helloPng from "../assets/tool-icons/hello.png";
-import helloSvg from "../assets/tool-icons/hello.svg";
-import hidePng from "../assets/tool-icons/hide.png";
-import hideSvg from "../assets/tool-icons/hide.svg";
-import imageConvertSvg from "../assets/tool-icons/image-convert.svg";
-import imageCropSvg from "../assets/tool-icons/image-crop.svg";
-import imageResizeSvg from "../assets/tool-icons/image-resize.svg";
-import imageWatermarkSvg from "../assets/tool-icons/image-watermark.svg";
-import imageWorkspaceSvg from "../assets/tool-icons/image-workspace.svg";
-import jsonPng from "../assets/tool-icons/json.png";
-import jsonSvg from "../assets/tool-icons/json.svg";
-import notePng from "../assets/tool-icons/note.png";
-import noteSvg from "../assets/tool-icons/note.svg";
-import passwordPng from "../assets/tool-icons/password.png";
-import passwordSvg from "../assets/tool-icons/password.svg";
-import pinPng from "../assets/tool-icons/pin.png";
-import pinSvg from "../assets/tool-icons/pin.svg";
-import qrPng from "../assets/tool-icons/qr.png";
-import qrSvg from "../assets/tool-icons/qr.svg";
-import restorePng from "../assets/tool-icons/restore.png";
-import restoreSvg from "../assets/tool-icons/restore.svg";
-import systemPng from "../assets/tool-icons/system.png";
-import systemSvg from "../assets/tool-icons/system.svg";
-import terminalPng from "../assets/tool-icons/terminal.png";
-import terminalSvg from "../assets/tool-icons/terminal.svg";
-import textKitPng from "../assets/tool-icons/text-kit.png";
-import textKitSvg from "../assets/tool-icons/text-kit.svg";
-import timerPng from "../assets/tool-icons/timer.png";
-import timerSvg from "../assets/tool-icons/timer.svg";
-
-export type ToolPictogramKey =
-  | "activity"
-  | "clipboard"
-  | "hello"
-  | "hide"
-  | "imageconvert"
-  | "imagecrop"
-  | "imageresize"
-  | "imagewatermark"
-  | "imageworkspace"
-  | "json"
-  | "layers"
-  | "note"
-  | "password"
-  | "pin"
-  | "qr"
-  | "restore"
-  | "terminal"
-  | "textkit"
-  | "timer";
+/**
+ * 插件 / 功能图标。
+ *
+ * 图标由 `scripts/generate_plugin_icons.py` 生成在 `src/assets/plugin-icons/`，
+ * 每个 key 都有 `-light.svg` 与 `-dark.svg` 两套配色；ToolIcon 按当前深浅主题选择。
+ * 同时支持用户在插件页上传自定义图标（见 `usePluginIconOverrides`）。
+ */
+const ICON_FILES = import.meta.glob("../assets/plugin-icons/*.svg", {
+  eager: true,
+  query: "?url",
+  import: "default",
+}) as Record<string, string>;
 
 export interface ToolIconAssets {
-  /** 可选的透明 PNG；缺省时直接使用 SVG。 */
-  png?: string;
-  svg: string;
+  light: string;
+  dark: string;
 }
 
-export const TOOL_ICON_ASSETS: Record<ToolPictogramKey, ToolIconAssets> = {
-  activity: { png: activityPng, svg: activitySvg },
-  clipboard: { png: clipboardPng, svg: clipboardSvg },
-  hello: { png: helloPng, svg: helloSvg },
-  hide: { png: hidePng, svg: hideSvg },
-  imageconvert: { svg: imageConvertSvg },
-  imagecrop: { svg: imageCropSvg },
-  imageresize: { svg: imageResizeSvg },
-  imagewatermark: { svg: imageWatermarkSvg },
-  imageworkspace: { svg: imageWorkspaceSvg },
-  json: { png: jsonPng, svg: jsonSvg },
-  layers: { png: systemPng, svg: systemSvg },
-  note: { png: notePng, svg: noteSvg },
-  password: { png: passwordPng, svg: passwordSvg },
-  pin: { png: pinPng, svg: pinSvg },
-  qr: { png: qrPng, svg: qrSvg },
-  restore: { png: restorePng, svg: restoreSvg },
-  terminal: { png: terminalPng, svg: terminalSvg },
-  textkit: { png: textKitPng, svg: textKitSvg },
-  timer: { png: timerPng, svg: timerSvg },
-};
+export const TOOL_ICON_ASSETS: Record<string, ToolIconAssets> = Object.fromEntries(
+  Object.keys(ICON_FILES)
+    .filter((path) => path.endsWith("-light.svg"))
+    .flatMap((path) => {
+      const name = path.split("/").pop() ?? "";
+      const key = name.replace("-light.svg", "");
+      const light = ICON_FILES[path];
+      const dark = ICON_FILES[path.replace("-light.svg", "-dark.svg")];
+      return light && dark ? [[key, { light, dark }]] : [];
+    }),
+);
+
+export type ToolPictogramKey = string;
 
 interface ToolIconIdentity {
   pluginId?: string | null;
@@ -94,15 +43,22 @@ const PLUGIN_PICTOGRAMS: Record<string, ToolPictogramKey> = {
   "dev-plugin": "hello",
   "dev-demo": "hello",
   "json-formatter": "json",
-  "image-toolkit": "imageworkspace",
+  "image-toolkit": "image",
+  "file-toolkit": "file",
+  "network-toolbox": "network",
+  "api-workbench": "api",
+  "local-search": "search",
+  "flutter-packager": "flutter",
+  "sys-ai-monitor": "monitor",
+  "scene-switcher": "scene",
+  system: "system",
+  "system-info": "activity",
+  sysinfo: "activity",
+  "clipboard-history": "clipboard",
+  "text-kit": "textkit",
   qrcode: "qr",
   "password-gen": "password",
   note: "note",
-  sysinfo: "activity",
-  "system-info": "activity",
-  "clipboard-history": "clipboard",
-  "text-kit": "textkit",
-  system: "layers",
 };
 
 const FEATURE_PICTOGRAMS: Record<string, ToolPictogramKey> = {
@@ -114,11 +70,39 @@ const FEATURE_PICTOGRAMS: Record<string, ToolPictogramKey> = {
   "system:quick-note": "note",
   "system:timer": "timer",
   "system:sysinfo": "activity",
-  "image-toolkit:workspace": "imageworkspace",
-  "image-toolkit:convert-images": "imageconvert",
-  "image-toolkit:resize-images": "imageresize",
-  "image-toolkit:crop-images": "imagecrop",
-  "image-toolkit:watermark-images": "imagewatermark",
+  "image-toolkit:workspace": "image",
+  "image-toolkit:convert-images": "image-convert",
+  "image-toolkit:resize-images": "image-resize",
+  "image-toolkit:crop-images": "image-crop",
+  "image-toolkit:watermark-images": "image-watermark",
+  "file-toolkit:workspace": "file",
+  "file-toolkit:batch-rename": "file-rename",
+  "file-toolkit:hash-files": "file-hash",
+  "file-toolkit:duplicate-files": "file-duplicate",
+  "network-toolbox:workspace": "network",
+  "network-toolbox:block-network": "network-block",
+  "network-toolbox:throttle-network": "network-throttle",
+  "network-toolbox:network-diagnostics": "network-diagnostics",
+  "network-toolbox:network-speed-test": "network-speed",
+  "api-workbench:workspace": "api",
+  "api-workbench:new-request": "api-new",
+  "api-workbench:import-curl": "api-curl",
+  "local-search:search": "search",
+  "flutter-packager:workspace": "flutter",
+  "sys-ai-monitor:monitor": "monitor",
+  "scene-switcher:manager": "scene",
+  "scene-switcher:run-scene": "scene-run",
+  "json-formatter:format-json": "json",
+  "text-kit:workspace": "textkit",
+  "text-kit:base64-decode": "text-base64",
+  "text-kit:url-decode": "text-url",
+  "text-kit:jwt-decode": "text-jwt",
+  "text-kit:timestamp-to-date": "text-date",
+  "text-kit:generate-uuid": "text-uuid",
+  "text-kit:sha256": "text-sha",
+  "hello:inspect-quick-input": "hello-quick",
+  "hello:headless-demo": "hello-headless",
+  "qrcode:qrcode": "qr",
 };
 
 /**
@@ -150,6 +134,14 @@ export function resolveToolPictogram({
   if (label.includes("速记")) return "note";
   if (label.includes("计时") || label.includes("番茄") || label.includes("秒表")) return "timer";
   if (label.includes("系统信息")) return "activity";
+  if (label.includes("场景")) return "scene";
+  if (label.includes("图片")) return "image";
+  if (label.includes("文件")) return "file";
+  if (label.includes("网络")) return "network";
+  if (label.includes("api")) return "api";
+  if (label.includes("搜索")) return "search";
+  if (label.includes("flutter")) return "flutter";
+  if (label.includes("监控")) return "monitor";
   if (label.includes("置顶")) return "pin";
   if (label.includes("隐藏窗口")) return "hide";
   if (label.includes("唤回")) return "restore";

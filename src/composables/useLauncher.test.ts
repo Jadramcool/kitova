@@ -14,6 +14,7 @@ const snapshot: LauncherAppsResponse = {
 };
 
 beforeEach(() => {
+  window.localStorage.clear();
   vi.resetAllMocks();
   vi.mocked(api.toolboxCatalog).mockResolvedValue([]);
 });
@@ -35,6 +36,44 @@ describe("快速启动索引", () => {
     expect(api.launcherApps).toHaveBeenLastCalledWith(true, 1);
     expect(api.toolboxCatalog).toHaveBeenCalledTimes(2);
     expect(panel.scannedAt.value).toBe(200);
+  });
+
+  it("首帧从缓存恢复应用索引并保持非加载态", async () => {
+    window.localStorage.setItem(
+      "kitova.launcher.cache.v1",
+      JSON.stringify({
+        version: 1,
+        apps: [
+          {
+            id: "app-1",
+            name: "示例应用",
+            path: "C:/demo/app.exe",
+            source: "start-menu",
+            keywords: [],
+            icon: null,
+            pinned: false,
+            lastUsedAt: null,
+            useCount: 0,
+          },
+        ],
+        features: [],
+        pinnedIds: [],
+        revision: 7,
+        scannedAt: 100,
+        warning: "",
+      }),
+    );
+    vi.mocked(api.launcherApps).mockResolvedValueOnce(null);
+    const panel = useLauncher();
+
+    expect(panel.apps.value).toHaveLength(1);
+    expect(panel.loading.value).toBe(false);
+
+    await panel.refresh();
+
+    expect(api.launcherApps).toHaveBeenCalledWith(false, 7);
+    expect(panel.loading.value).toBe(false);
+    expect(panel.apps.value.map((app) => app.name)).toEqual(["示例应用"]);
   });
 
   it("工具目录变更只更新工具，失败后在下次唤起重试", async () => {

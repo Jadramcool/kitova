@@ -9,6 +9,7 @@ import type {
   MarketInstallStatus,
   MarketSource,
   PluginMeta,
+  PluginRuntimeStatus,
   WebViewCacheClearResult,
   WebViewCacheStats,
 } from "../types";
@@ -86,6 +87,7 @@ export const api = {
 
   /** 列出已安装插件 */
   listPlugins: () => invoke<PluginMeta[]>("list_plugins"),
+  pluginRuntimeStatus: () => invoke<PluginRuntimeStatus[]>("plugin_runtime_status"),
 
   /** 打开插件窗口，返回宿主提示信息 */
   openPlugin: (id: string) => invoke<string>("open_plugin", { id }),

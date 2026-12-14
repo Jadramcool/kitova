@@ -138,6 +138,27 @@ export interface MarketInstallStatus {
   error: string | null;
 }
 
+/** 插件运行时窗口（↔ `src-tauri/src/runtime_stats.rs::RuntimeWindow`）。 */
+export interface PluginRuntimeWindow {
+  label: string;
+  kind: "visible" | "provider" | "dynamic" | "action" | "background";
+  visible: boolean;
+}
+
+/** 插件运行状态与资源占用（↔ `runtime_stats.rs::PluginRuntimeStatus`）。 */
+export interface PluginRuntimeStatus {
+  id: string;
+  name: string;
+  visible: boolean;
+  background: boolean;
+  running: boolean;
+  windows: PluginRuntimeWindow[];
+  sidecarPid: number | null;
+  memoryBytes: number;
+  cpuPercent: number;
+  processCount: number;
+}
+
 /** 全局热键注册状态 */
 export interface HotkeyStatus {
   /** 动作名，如「主窗口显隐」 */

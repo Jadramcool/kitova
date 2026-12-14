@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { initTheme, onThemeChange, useTheme } from "./useTheme";
+import { importCustomTheme, initTheme, onThemeChange, useTheme } from "./useTheme";
 
 const STORAGE_KEY = "kitova.theme";
 
@@ -21,6 +21,9 @@ describe("useTheme", () => {
   beforeEach(() => {
     localStorage.clear();
     delete document.documentElement.dataset.theme;
+    delete document.documentElement.dataset.skin;
+    delete document.documentElement.dataset.skinId;
+    document.documentElement.removeAttribute("style");
     prefersDark = false;
     // 系统偏好由测试决定 —— 否则结果跟着跑测试那台机器的设置走
     vi.stubGlobal("matchMedia", (query: string) => ({
@@ -89,6 +92,56 @@ describe("useTheme", () => {
     fireStorage(STORAGE_KEY, "dark");
     expect(rootTheme()).toBe("dark");
     expect(useTheme().mode.value).toBe("dark");
+  });
+
+  it("切换皮肤立即写入 data-skin 并持久化", () => {
+    initTheme();
+    expect(document.documentElement.dataset.skin).toBe("default");
+    useTheme().setSkin("acrylic");
+    expect(document.documentElement.dataset.skin).toBe("acrylic");
+    expect(localStorage.getItem("kitova.skin")).toBe("acrylic");
+    useTheme().setSkin("liquid-glass");
+    expect(document.documentElement.dataset.skin).toBe("liquid-glass");
+  });
+
+  it("导入自定义主题会应用安全的 --kt-* 令牌并持久化", () => {
+    initTheme();
+    const theme = importCustomTheme(
+      JSON.stringify({
+        schemaVersion: 1,
+        id: "ocean",
+        name: "海洋",
+        tokens: { "--kt-accent": "#123456", "--kt-bg": "rgba(1, 2, 3, 0.5)" },
+        dark: { "--kt-accent": "#abcdef" },
+      }),
+    );
+    expect(theme.id).toBe("ocean");
+    expect(document.documentElement.dataset.skin).toBe("custom");
+    expect(document.documentElement.style.getPropertyValue("--kt-accent")).toBe("#123456");
+    expect(localStorage.getItem("kitova.skin")).toBe("ocean");
+    useTheme().setMode("dark");
+    expect(document.documentElement.style.getPropertyValue("--kt-accent")).toBe("#abcdef");
+  });
+
+  it("拒绝非法主题 JSON 并过滤危险令牌", () => {
+    initTheme();
+    expect(() => importCustomTheme("{")).toThrow();
+    expect(() =>
+      importCustomTheme(JSON.stringify({ schemaVersion: 1, id: "default", name: "bad" })),
+    ).toThrow();
+    const theme = importCustomTheme(
+      JSON.stringify({
+        schemaVersion: 1,
+        id: "safe",
+        name: "Safe",
+        tokens: {
+          "--kt-accent": "#fff; background:url(x)",
+          background: "red",
+          "--kt-ok": "#ffffff",
+        },
+      }),
+    );
+    expect(theme.tokens).toEqual({ "--kt-ok": "#ffffff" });
   });
 
   it("主题应用后通知宿主同步插件窗口", () => {

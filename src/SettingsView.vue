@@ -17,7 +17,8 @@ import UpdateSettings from "./components/settings/UpdateSettings.vue";
 
 const { message: toast, type: toastType, show: showToast } = useToast();
 const trackHostEvent = useHostEvents();
-const { mode, setMode } = useTheme();
+const { mode, skin, customThemes, setMode, setSkin, importCustomTheme, removeCustomTheme } =
+  useTheme();
 const { scale, setScale } = useFontScale();
 const { density, setDensity } = useDensity();
 
@@ -126,6 +127,12 @@ const THEMES: { key: ThemeMode; label: string; icon: string; hint: string }[] = 
   { key: "dark", label: "深色", icon: "\ue708", hint: "始终使用深色主题" },
 ];
 
+const SKINS: { key: string; label: string; icon: string; hint: string }[] = [
+  { key: "default", label: "默认", icon: "\ue790", hint: "当前中性简洁风格" },
+  { key: "acrylic", label: "亚克力", icon: "\ue7f4", hint: "半透明层叠 · 背景模糊" },
+  { key: "liquid-glass", label: "液态玻璃", icon: "\ue945", hint: "高光玻璃 · 流动渐变" },
+];
+
 /** 界面字号三档；`size` 只用于选项里那个 A 的预览大小 */
 const FONT_SCALES: { key: FontScale; label: string; preview: string; hint: string }[] = [
   { key: "small", label: "小", preview: "var(--kt-fs-sm)", hint: "90% · 一屏看更多" },
@@ -142,6 +149,11 @@ const DENSITIES: { key: Density; label: string; lines: number; hint: string }[] 
 const themeLabel = computed(
   () => THEMES.find((item) => item.key === mode.value)?.label ?? "跟随系统",
 );
+const skinLabel = computed(() => {
+  const custom = customThemes.value.find((item) => item.id === skin.value);
+  if (custom) return custom.name;
+  return SKINS.find((item) => item.key === skin.value)?.label ?? "默认";
+});
 const fontLabel = computed(
   () => FONT_SCALES.find((item) => item.key === scale.value)?.label ?? "中",
 );
@@ -151,9 +163,29 @@ const densityLabel = computed(
 
 function resetAppearance() {
   setMode("system");
+  setSkin("default");
   setScale("normal");
   setDensity("comfortable");
-  showToast("外观已恢复为跟随系统、中号字和舒适密度");
+  showToast("外观已恢复为跟随系统、默认皮肤、中号字和舒适密度");
+}
+
+async function onImportTheme(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  if (!file) return;
+  try {
+    const text = await file.text();
+    const theme = importCustomTheme(text);
+    showToast(`已导入并应用主题「${theme.name}」`);
+  } catch (error) {
+    showToast(error instanceof Error ? error.message : String(error), "err");
+  }
+}
+
+function deleteCustomSkin(id: string) {
+  removeCustomTheme(id);
+  showToast("已删除自定义主题");
 }
 
 function moveSection(event: KeyboardEvent, index: number) {
@@ -708,7 +740,9 @@ onMounted(() => {
               <!-- ---------- 外观主题 ---------- -->
               <template v-else-if="section === 'appearance'">
                 <p class="sr-only" aria-live="polite">
-                  当前外观：{{ themeLabel }}，{{ fontLabel }}号字，{{ densityLabel }}密度
+                  当前外观：{{ themeLabel }}，{{ skinLabel }}，{{ fontLabel }}号字，{{
+                    densityLabel
+                  }}密度
                 </p>
 
                 <div class="appearance-layout">
@@ -757,6 +791,80 @@ onMounted(() => {
                           </span>
                           <span class="theme-hint">{{ t.hint }}</span>
                         </button>
+                      </div>
+                    </div>
+
+                    <div class="setting-section">
+                      <div class="setting-copy">
+                        <h3>皮肤</h3>
+                        <p>在当前深浅主题上叠加材质；自定义 JSON 主题导入后立即生效。</p>
+                      </div>
+                      <div class="skin-options" role="group" aria-label="界面皮肤">
+                        <button
+                          v-for="s in SKINS"
+                          :key="s.key"
+                          class="skin-option"
+                          :class="{ active: skin === s.key }"
+                          type="button"
+                          :aria-pressed="skin === s.key"
+                          @click="setSkin(s.key)"
+                        >
+                          <span
+                            class="skin-swatch"
+                            :class="`skin-swatch-${s.key}`"
+                            aria-hidden="true"
+                          >
+                            <span class="skin-swatch-ico">{{ s.icon }}</span>
+                          </span>
+                          <span class="skin-option-line">
+                            <strong>{{ s.label }}</strong>
+                            <span v-if="skin === s.key" class="selected-mark">已选</span>
+                          </span>
+                          <small>{{ s.hint }}</small>
+                        </button>
+                        <div
+                          v-for="t in customThemes"
+                          :key="t.id"
+                          class="skin-option"
+                          :class="{ active: skin === t.id }"
+                          role="button"
+                          tabindex="0"
+                          :aria-pressed="skin === t.id"
+                          @click="setSkin(t.id)"
+                          @keydown.enter.prevent="setSkin(t.id)"
+                          @keydown.space.prevent="setSkin(t.id)"
+                        >
+                          <span class="skin-swatch skin-swatch-custom" aria-hidden="true">
+                            <span class="skin-swatch-ico">&#xe790;</span>
+                          </span>
+                          <span class="skin-option-line">
+                            <strong>{{ t.name }}</strong>
+                            <span v-if="skin === t.id" class="selected-mark">已选</span>
+                          </span>
+                          <small>自定义 · {{ t.id }}</small>
+                          <button
+                            class="skin-delete"
+                            type="button"
+                            title="删除这个自定义主题"
+                            @click.stop="deleteCustomSkin(t.id)"
+                          >
+                            ×
+                          </button>
+                        </div>
+                      </div>
+                      <div class="skin-import">
+                        <label class="btn ghost sm">
+                          导入主题 JSON
+                          <input
+                            type="file"
+                            accept=".json,application/json"
+                            hidden
+                            @change="onImportTheme"
+                          />
+                        </label>
+                        <span class="skin-import-tip">
+                          格式：schemaVersion=1、id、name、tokens / light / dark（--kt-* 变量）
+                        </span>
                       </div>
                     </div>
 
@@ -826,7 +934,10 @@ onMounted(() => {
                     <header class="preview-heading">
                       <div>
                         <h2 class="preview-title" id="appearance-preview-title">实时预览</h2>
-                        <p>{{ themeLabel }} · {{ fontLabel }}号字 · {{ densityLabel }}</p>
+                        <p>
+                          {{ themeLabel }} · {{ skinLabel }} · {{ fontLabel }}号字 ·
+                          {{ densityLabel }}
+                        </p>
                       </div>
                       <span class="preview-live">即时</span>
                     </header>
@@ -1406,6 +1517,112 @@ onMounted(() => {
   line-height: 1.55;
 }
 
+.skin-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+}
+.skin-option {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  text-align: left;
+  color: var(--kt-text);
+  background: var(--kt-surface-2);
+  border: 1px solid var(--kt-border);
+  border-radius: var(--kt-radius-md);
+  cursor: pointer;
+  transition:
+    border-color var(--kt-dur-fast) linear,
+    box-shadow var(--kt-dur-fast) linear;
+}
+.skin-option:hover {
+  border-color: var(--kt-border-strong);
+}
+.skin-option.active {
+  border-color: var(--kt-accent);
+  box-shadow: 0 0 0 1px var(--kt-accent);
+}
+.skin-option:focus-visible {
+  outline: 2px solid var(--kt-accent);
+  outline-offset: 2px;
+}
+.skin-swatch {
+  height: 52px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--kt-radius-sm);
+  border: 1px solid var(--kt-border);
+  overflow: hidden;
+}
+.skin-swatch-ico {
+  font-family: var(--kt-font-icon);
+  font-size: 1.5rem;
+  line-height: 1;
+}
+.skin-swatch-default {
+  color: #1b6c80;
+  background: linear-gradient(135deg, #f4f7f9, #dce5e9);
+}
+.skin-swatch-acrylic {
+  color: #2673c9;
+  background:
+    radial-gradient(circle at 20% 20%, rgba(255, 255, 255, 0.9), transparent 55%),
+    linear-gradient(135deg, rgba(136, 190, 255, 0.65), rgba(160, 230, 228, 0.55));
+}
+.skin-swatch-liquid-glass {
+  color: #ffffff;
+  background: linear-gradient(135deg, #8ea2ff, #e39bf5 48%, #6fe3f2);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.75);
+}
+.skin-swatch-custom {
+  color: var(--kt-accent);
+  background: linear-gradient(135deg, var(--kt-accent-soft), var(--kt-surface-2));
+}
+.skin-option-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: var(--kt-fs-sm);
+}
+.skin-option small {
+  color: var(--kt-text-muted);
+  font-size: var(--kt-fs-xs);
+  line-height: 1.5;
+}
+.skin-delete {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  color: var(--kt-text-dim);
+  background: var(--kt-surface);
+  cursor: pointer;
+  line-height: 1;
+}
+.skin-delete:hover {
+  color: var(--kt-danger);
+}
+.skin-import {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 10px;
+}
+.skin-import-tip {
+  color: var(--kt-text-muted);
+  font-size: var(--kt-fs-xs);
+  line-height: 1.6;
+}
+
 .theme-options {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1889,6 +2106,112 @@ onMounted(() => {
   .appearance-actions {
     padding-right: var(--kt-space-4);
     padding-left: var(--kt-space-4);
+  }
+
+  .skin-options {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 10px;
+  }
+  .skin-option {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px;
+    text-align: left;
+    color: var(--kt-text);
+    background: var(--kt-surface-2);
+    border: 1px solid var(--kt-border);
+    border-radius: var(--kt-radius-md);
+    cursor: pointer;
+    transition:
+      border-color var(--kt-dur-fast) linear,
+      box-shadow var(--kt-dur-fast) linear;
+  }
+  .skin-option:hover {
+    border-color: var(--kt-border-strong);
+  }
+  .skin-option.active {
+    border-color: var(--kt-accent);
+    box-shadow: 0 0 0 1px var(--kt-accent);
+  }
+  .skin-option:focus-visible {
+    outline: 2px solid var(--kt-accent);
+    outline-offset: 2px;
+  }
+  .skin-swatch {
+    height: 52px;
+    display: grid;
+    place-items: center;
+    border-radius: var(--kt-radius-sm);
+    border: 1px solid var(--kt-border);
+    overflow: hidden;
+  }
+  .skin-swatch-ico {
+    font-family: var(--kt-font-icon);
+    font-size: 1.5rem;
+    line-height: 1;
+  }
+  .skin-swatch-default {
+    color: #1b6c80;
+    background: linear-gradient(135deg, #f4f7f9, #dce5e9);
+  }
+  .skin-swatch-acrylic {
+    color: #2673c9;
+    background:
+      radial-gradient(circle at 20% 20%, rgba(255, 255, 255, 0.9), transparent 55%),
+      linear-gradient(135deg, rgba(136, 190, 255, 0.65), rgba(160, 230, 228, 0.55));
+  }
+  .skin-swatch-liquid-glass {
+    color: #ffffff;
+    background: linear-gradient(135deg, #8ea2ff, #e39bf5 48%, #6fe3f2);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.75);
+  }
+  .skin-swatch-custom {
+    color: var(--kt-accent);
+    background: linear-gradient(135deg, var(--kt-accent-soft), var(--kt-surface-2));
+  }
+  .skin-option-line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: var(--kt-fs-sm);
+  }
+  .skin-option small {
+    color: var(--kt-text-muted);
+    font-size: var(--kt-fs-xs);
+    line-height: 1.5;
+  }
+  .skin-delete {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    color: var(--kt-text-dim);
+    background: var(--kt-surface);
+    cursor: pointer;
+    line-height: 1;
+  }
+  .skin-delete:hover {
+    color: var(--kt-danger);
+  }
+  .skin-import {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 10px;
+  }
+  .skin-import-tip {
+    color: var(--kt-text-muted);
+    font-size: var(--kt-fs-xs);
+    line-height: 1.6;
   }
 
   .theme-options {

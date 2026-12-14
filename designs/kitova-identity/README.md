@@ -16,7 +16,7 @@
 - `src-tauri/icons/icon.ico`：Windows 图标。
 - `src-tauri/icons/icon.icns`：macOS 图标。
 - `src-tauri/icons/icon.png`、`32x32.png`、`128x128.png`：通用图标。
-- `src/assets/tool-icons/*.svg`：同一视觉体系的工具图标。
+- `src/assets/plugin-icons/*.svg`：插件与功能的深浅两套 SVG 图标（由 `scripts/generate_plugin_icons.py` 生成）。
 
 重新生成：
 

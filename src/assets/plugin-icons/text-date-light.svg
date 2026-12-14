@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#8f7bff"/>
+      <stop offset="1" stop-color="#5a4bd6"/>
+    </linearGradient>
+    <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity="0.5"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0.04"/>
+    </linearGradient>
+    <clipPath id="tile"><rect x="4" y="4" width="56" height="56" rx="15"/></clipPath>
+  </defs>
+  <rect x="4" y="5.5" width="56" height="56" rx="15" fill="#000" opacity="0.10"/>
+  <rect x="4" y="4" width="56" height="56" rx="15" fill="url(#bg)"/>
+  
+  <g fill="none" stroke="#ffffff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
+    
+      <rect x="13" y="17" width="38" height="34" rx="6"/>
+      <path d="M13 27h38M24 11v11M40 11v11"/>
+      <rect x="24" y="35" width="7" height="7" rx="1.5" fill="#ffffff" stroke="none"/>
+    
+  </g>
+</svg>

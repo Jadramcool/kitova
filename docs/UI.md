@@ -250,28 +250,20 @@
 
 ### 图标来源
 
-**工具身份图标使用宿主内置的彩色 PNG，SVG 作为可缩放母版与加载回退；界面 chrome（导航、搜索、状态、窗控等）继续使用系统图标字体，不用 emoji。**
+**插件与功能身份图标使用宿主内置的浅色 / 深色两套 SVG（`src/assets/plugin-icons/`），由 `ToolIcon.vue` 按当前主题自动选择；界面 chrome（导航、搜索、状态、窗控等）继续使用系统图标字体，不用 emoji。**
 
-例外：工具卡片右上角的 ⋯ 与菜单项图标是内联线性 SVG（20×20 viewBox）。
-它们是 16px 级的交互控件；内联 SVG 能保证 Win10 / Win11 两套图标字体下形状一致，
-也不占用码位。
+例外：工具卡片右上角的 ⋯ 与菜单项图标是内联线性 SVG（20×20 viewBox），
+保证 Win10 / Win11 两套图标字体下形状一致。
 
-工具图标统一由 `src/components/ToolIcon.vue` 渲染，稳定身份到图形的映射在
-`src/lib/toolIcons.ts`。目前覆盖全部宿主系统工具和第一方插件；新增已知工具时在映射表补一项，
-业务组件只传 `pluginId` / `featureId`，不要在页面里重复画图。未知第三方插件回退到清单里的
-`features[].icon` 码位，因此不会因宿主升级丢图标。
+图标统一由 `src/components/ToolIcon.vue` 渲染，稳定身份到图形的映射在
+`src/lib/toolIcons.ts`：先匹配 `plugin:feature`，再匹配插件 ID；未知第三方插件回退到
+清单里的 `features[].icon` 码位。每套图标包含扁平、拟物与液态玻璃风格，按 key 提供
+`-light.svg` / `-dark.svg` 两份资源；新增或调整图标后运行
+`python scripts/generate_plugin_icons.py` 重新生成。
 
-工具图标源文件与透明 PNG 位于 `src/assets/tool-icons/`。运行时优先加载 256×256 PNG；PNG
-加载失败时自动切到同源 SVG。两套资源共用同名 key，在 15–48px 范围内保持相同的圆角底板、
-图形留白与视觉重量。下面的字体规则只适用于界面 chrome 和第三方回退图标。
-
-当前图标采用 Kitova 自有的「锻造钢板」语言：深钢灰渐变底板、细描边、白色线稿，
-以及一条低饱和分类色标。底板提供统一品牌识别，色标只辅助区分工具类别，不承担状态语义。
-应用图标、标题栏字标和全部工具图标都由同一套几何语言生成。
-
-图标源文件与归属说明在 `src/assets/tool-icons/THIRD_PARTY_NOTICES.md`；改图后运行
-`python -m pip install -r scripts/requirements-icons.txt` 与
-`pnpm run generate:icons`，同步重建应用 SVG / PNG / ICO 和全部工具图标。
+用户可在「插件」页为任意插件上传自定义图标（PNG / JPEG / WebP / SVG，≤256 KB），
+覆盖图标保存在本机并可一键恢复默认。应用图标与品牌字标仍由
+`pnpm run generate:icons` 维护。
 
 三条理由：
 
@@ -366,3 +358,22 @@ base.css 里可直接用的类：
 
 工具箱卡片把低频动作收进 `.tc-actions`（⋯ 菜单，见 §2）。插件行与工具卡片共用
 「状态清楚、主操作唯一、破坏性动作需要确认」的原则，但不要求相同的动作收纳方式。
+
+### 皮肤与主题导入
+
+- `html[data-skin]` 控制皮肤：`default`（默认）、`acrylic`（亚克力）、`liquid-glass`（液态玻璃）或 `custom`（用户导入）。皮肤只覆盖语义令牌与外壳几处容器，性能上只对标题栏、侧栏、工作区与卡片启用 `backdrop-filter`。
+- 设置页「外观主题 → 皮肤」可即时切换；`localStorage` 持久化并同步到其他宿主窗口。
+- 导入 JSON 主题格式（只接受 `--kt-*` 令牌；危险字符会被过滤）：
+
+```json
+{
+  "schemaVersion": 1,
+  "id": "ocean",
+  "name": "海洋",
+  "tokens": { "--kt-accent": "#2673c9", "--kt-bg": "#e8f0f8" },
+  "light": {},
+  "dark": { "--kt-accent": "#8bd0df" }
+}
+```
+
+- 自定义主题与 `kitova.skin` 保存在本机；删除当前自定义主题会回退到默认皮肤。

@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed } from "vue";
 import { TOOL_ICON_ASSETS, resolveToolPictogram, type ToolPictogramKey } from "../lib/toolIcons";
+import { useTheme } from "../composables/useTheme";
+import { getPluginIconOverride } from "../composables/usePluginIconOverrides";
 
 const props = withDefaults(
   defineProps<{
@@ -17,6 +19,7 @@ const props = withDefaults(
   },
 );
 
+const { isDark } = useTheme();
 const pictogram = computed<ToolPictogramKey | null>(() =>
   resolveToolPictogram({
     pluginId: props.pluginId,
@@ -24,33 +27,26 @@ const pictogram = computed<ToolPictogramKey | null>(() =>
     name: props.name,
   }),
 );
-const assets = computed(() => (pictogram.value ? TOOL_ICON_ASSETS[pictogram.value] : null));
-const pngFailed = ref(false);
-const src = computed(() =>
-  assets.value ? (pngFailed.value || !assets.value.png ? assets.value.svg : assets.value.png) : "",
+const override = computed(() => (props.pluginId ? getPluginIconOverride(props.pluginId) : null));
+const assets = computed(() =>
+  pictogram.value ? (TOOL_ICON_ASSETS[pictogram.value] ?? null) : null,
 );
-
-watch(pictogram, () => {
-  pngFailed.value = false;
-});
+const src = computed(
+  () =>
+    override.value ?? (assets.value ? (isDark.value ? assets.value.dark : assets.value.light) : ""),
+);
 </script>
 
 <template>
   <span
     class="tool-pictogram"
-    :class="{ 'is-glyph': !assets }"
+    :class="{ 'is-glyph': !src }"
     :data-icon-key="pictogram || undefined"
+    :data-icon-override="override ? 'true' : undefined"
     aria-hidden="true"
   >
-    <img
-      v-if="assets"
-      :src="src"
-      :data-svg-src="assets.svg"
-      alt=""
-      draggable="false"
-      @error="pngFailed = true"
-    />
-    <span v-else class="tool-pictogram-glyph">{{ glyph || "\ue7c4" }}</span>
+    <img v-if="src" :src="src" alt="" draggable="false" />
+    <span v-else class="tool-pictogram-glyph">{{ glyph || "" }}</span>
   </span>
 </template>
 
@@ -69,6 +65,7 @@ watch(pictogram, () => {
   height: 100%;
   display: block;
   object-fit: contain;
+  border-radius: 22%;
 }
 
 .tool-pictogram-glyph {

@@ -4,6 +4,7 @@ import { api } from "./api";
 import { hostToolRoute, hostToolViewForHash } from "./lib/hostTools";
 import {
   applyResolvedTheme,
+  initSkin,
   initTheme,
   onThemeChange,
   type ResolvedTheme,
@@ -13,6 +14,7 @@ import { initDensity } from "./composables/useDensity";
 import { installContextMenu } from "./composables/useContextMenu";
 import "./styles/tokens.css";
 import "./styles/base.css";
+import "./styles/skins.css";
 
 // 主题 / 界面字号 / 界面密度都是前端偏好，挂载前先应用，避免首帧闪一下。
 const hash = window.location.hash;
@@ -36,8 +38,10 @@ if (!isPluginHostWindow && !isQuickPanel && !hostToolView) {
 }
 
 const pluginTheme = isPluginHostWindow ? pluginThemeFromHash() : null;
-if (pluginTheme) applyResolvedTheme(pluginTheme);
-else initTheme();
+if (pluginTheme) {
+  initSkin();
+  applyResolvedTheme(pluginTheme);
+} else initTheme();
 initFontScale();
 initDensity();
 installContextMenu();
