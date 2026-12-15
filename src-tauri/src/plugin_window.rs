@@ -699,6 +699,36 @@ pub fn close_plugin_window<R: Runtime>(app: &AppHandle<R>, id: &str) {
     crate::dynamic_features::clear_plugin(app, id);
 }
 
+/// 关闭插件的全部运行时窗口（可见窗口 / provider / 动态入口后台页 / 无头动作），
+/// 并回收 sidecar。与 `close_plugin_window` 不同：不改变授权与启用状态，
+/// provider 会在下一次快捷面板查询时按需重建。
+pub fn close_plugin_all_windows<R: Runtime>(app: &AppHandle<R>, id: &str) -> usize {
+    let exact = format!("plugin-{id}");
+    let prefix = format!("plugin-{id}:");
+    let labels: Vec<String> = app
+        .webview_windows()
+        .keys()
+        .filter(|label| *label == &exact || label.starts_with(&prefix))
+        .cloned()
+        .collect();
+    let mut closed = 0;
+    for label in &labels {
+        crate::launcher_provider::clear_window_provider_lifecycle(app, label);
+        app.state::<crate::feature_scope::FeatureScopeRegistry>()
+            .clear(label);
+        forget_host_entry(label);
+        if let Some(win) = app.get_webview_window(label) {
+            if win.close().is_ok() {
+                closed += 1;
+            }
+        }
+    }
+    // 窗口遍历已覆盖动态后台页；显式清理条目在窗口不存在时也能保持状态一致。
+    crate::dynamic_features::clear_plugin(app, id);
+    app.state::<crate::native::NativeManager>().kill_plugin(id);
+    closed
+}
+
 /// 插件目录更新后重载已打开的插件窗口，让新资源立即生效。
 pub fn reload_plugin_window<R: Runtime>(app: &AppHandle<R>, id: &str) {
     let label = format!("plugin-{id}");

@@ -101,6 +101,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             plugin_manager::list_plugins,
             runtime_stats::plugin_runtime_status,
+            plugin_manager::plugin_runtime_close,
             plugin_window::open_plugin,
             plugin_window::set_host_theme,
             plugin_manager::open_plugins_dir,

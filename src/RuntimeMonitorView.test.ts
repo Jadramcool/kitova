@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp, h, nextTick } from "vue";
 import type { App } from "vue";
 
-const apiMocks = vi.hoisted(() => ({ pluginRuntimeStatus: vi.fn() }));
+const apiMocks = vi.hoisted(() => ({ pluginRuntimeStatus: vi.fn(), pluginRuntimeClose: vi.fn() }));
 vi.mock("./api", () => ({ api: apiMocks }));
 
 import RuntimeMonitorView from "./RuntimeMonitorView.vue";
@@ -75,6 +75,7 @@ function findFilter(host: HTMLElement, label: string): HTMLButtonElement {
 
 beforeEach(() => {
   vi.mocked(apiMocks.pluginRuntimeStatus).mockResolvedValue(snapshot);
+  vi.mocked(apiMocks.pluginRuntimeClose).mockResolvedValue(1);
 });
 
 afterEach(() => {
@@ -109,6 +110,22 @@ describe("RuntimeMonitorView", () => {
     const idleRows = host.querySelectorAll(".monitor-row");
     expect(idleRows).toHaveLength(1);
     expect(idleRows[0].textContent).toContain("空闲插件");
+  });
+
+  it("可以快捷关闭运行中的插件并刷新资源", async () => {
+    const host = mount();
+    await settle();
+    await nextTick();
+
+    const closeButtons = host.querySelectorAll<HTMLButtonElement>(".monitor-close");
+    expect(closeButtons).toHaveLength(2);
+    closeButtons[0].click();
+    await settle();
+    await nextTick();
+
+    expect(apiMocks.pluginRuntimeClose).toHaveBeenCalledWith("background");
+    expect(apiMocks.pluginRuntimeStatus).toHaveBeenCalledTimes(2);
+    expect(host.querySelector(".toast")?.textContent).toContain("已关闭");
   });
 
   it("采样失败时显示错误并保留可重试入口", async () => {

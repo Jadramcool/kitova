@@ -224,6 +224,25 @@ pub fn set_plugin_enabled(app: AppHandle, id: String, enabled: bool) -> Result<(
     Ok(())
 }
 
+/// 资源监控页的快捷关闭：关闭插件全部运行时窗口与 sidecar，但保留授权和启用状态。
+#[tauri::command]
+pub fn plugin_runtime_close(app: AppHandle, id: String) -> Result<usize, String> {
+    if !valid_plugin_id(&id) {
+        return Err(format!("非法插件 ID '{id}'"));
+    }
+    let registry = app.state::<PluginRegistry>();
+    let meta = registry
+        .get(&id)
+        .ok_or_else(|| format!("未找到插件 '{id}'"))?;
+    if meta.system {
+        return Err("系统插件随宿主运行，不能单独关闭".into());
+    }
+    let closed = crate::plugin_window::close_plugin_all_windows(&app, &id);
+    eprintln!("[Kitova] 快捷关闭插件 '{id}'：关闭 {closed} 个运行时窗口");
+    crate::bus::toolbox_changed(&app, crate::store::toolbox::load(&app).total_disabled());
+    Ok(closed)
+}
+
 /// 关闭插件窗口并立即回收 sidecar（窗口事件也会回收一次，重复调用是安全的）。
 fn close_plugin_runtime<R: Runtime>(app: &AppHandle<R>, id: &str) {
     crate::plugin_window::close_plugin_window(app, id);

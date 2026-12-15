@@ -62,6 +62,7 @@ clear_webview_cache
 
 # ---------- 插件运行时 ----------
 plugin_runtime_status
+plugin_runtime_close
 
 # ---------- 插件市场 ----------
 market_fetch

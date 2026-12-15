@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
 import { api } from "./api";
 import ToolIcon from "./components/ToolIcon.vue";
+import { useToast } from "./composables/useToast";
 import {
   filterRuntimeStatuses,
   runtimeFilterCounts,
@@ -25,12 +26,15 @@ const FILTER_DEFS: { key: RuntimeFilter; label: string }[] = [
   { key: "idle", label: "未运行" },
 ];
 
+const { message: toast, type: toastType, show: showToast } = useToast();
+
 const statuses = shallowRef<PluginRuntimeStatus[]>([]);
 const loading = ref(true);
 const refreshing = ref(false);
 const error = ref("");
 const filter = ref<RuntimeFilter>("all");
 const updatedAt = ref<number | null>(null);
+const closing = ref("");
 let timer: number | undefined;
 let request = 0;
 let inFlight = false;
@@ -80,6 +84,20 @@ function onVisibilityChange() {
 
 function memoryShare(item: PluginRuntimeStatus): number {
   return runtimeMemoryShare(item, maxMemory.value);
+}
+
+async function closeRuntime(item: PluginRuntimeStatus) {
+  if (closing.value) return;
+  closing.value = item.id;
+  try {
+    const closed = await api.pluginRuntimeClose(item.id);
+    showToast(closed > 0 ? `已关闭「${item.name}」的 ${closed} 个窗口` : `已关闭「${item.name}」`);
+    await refresh(true);
+  } catch (reason) {
+    showToast(reason instanceof Error ? reason.message : String(reason), "err");
+  } finally {
+    closing.value = "";
+  }
 }
 
 onMounted(async () => {
@@ -248,10 +266,22 @@ onBeforeUnmount(() => {
                 <span :style="{ width: `${memoryShare(item)}%` }" />
               </div>
             </div>
+
+            <button
+              v-if="item.running"
+              class="btn sm ghost monitor-close"
+              type="button"
+              :disabled="closing === item.id"
+              :title="`关闭「${item.name}」的所有窗口与原生进程`"
+              @click="closeRuntime(item)"
+            >
+              <span class="btn-ico">&#xe711;</span>{{ closing === item.id ? "关闭中" : "关闭" }}
+            </button>
           </article>
         </div>
       </div>
     </div>
+    <div v-if="toast" class="toast" :class="toastType">{{ toast }}</div>
   </div>
 </template>
 
@@ -470,6 +500,9 @@ onBeforeUnmount(() => {
   background: var(--kt-accent);
   border-radius: inherit;
   transition: width var(--kt-dur) var(--kt-ease);
+}
+.monitor-close {
+  flex: 0 0 auto;
 }
 
 @media (max-width: 900px) {

@@ -89,6 +89,9 @@ export const api = {
   listPlugins: () => invoke<PluginMeta[]>("list_plugins"),
   pluginRuntimeStatus: () => invoke<PluginRuntimeStatus[]>("plugin_runtime_status"),
 
+  /** 关闭插件当前所有窗口与原生进程；保留授权与启用状态，provider 下次查询时按需重建 */
+  pluginRuntimeClose: (id: string) => invoke<number>("plugin_runtime_close", { id }),
+
   /** 打开插件窗口，返回宿主提示信息 */
   openPlugin: (id: string) => invoke<string>("open_plugin", { id }),
 

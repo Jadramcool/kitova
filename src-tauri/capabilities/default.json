@@ -46,6 +46,7 @@
     "allow-reload-hotkeys",
     "allow-set-feature-hotkey",
     "allow-plugin-runtime-status",
+    "allow-plugin-runtime-close",
     "allow-market-fetch",
     "allow-market-install",
     "allow-plugin-action-result",
