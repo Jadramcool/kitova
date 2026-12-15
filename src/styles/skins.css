@@ -13,14 +13,14 @@ html[data-skin="acrylic"][data-theme="light"] {
   --kt-surface: rgba(255, 255, 255, 0.72);
   --kt-surface-2: rgba(244, 248, 252, 0.68);
   --kt-surface-hover: rgba(233, 241, 249, 0.82);
-  --kt-border: rgba(255, 255, 255, 0.78);
-  --kt-border-strong: rgba(150, 170, 190, 0.55);
+  --kt-border: rgba(105, 130, 165, 0.26);
+  --kt-border-strong: rgba(72, 100, 140, 0.44);
   --kt-chrome-bg: rgba(242, 247, 252, 0.62);
-  --kt-chrome-border: rgba(255, 255, 255, 0.72);
+  --kt-chrome-border: rgba(105, 130, 165, 0.24);
+  --kt-side-border: rgba(105, 130, 165, 0.2);
   --kt-chrome-hover-bg: rgba(225, 236, 248, 0.65);
   --kt-chrome-active-bg: rgba(255, 255, 255, 0.86);
   --kt-side-bg: rgba(248, 251, 254, 0.55);
-  --kt-side-border: rgba(255, 255, 255, 0.58);
   --kt-side-hover-bg: rgba(225, 236, 248, 0.62);
   --kt-side-active-bg: rgba(255, 255, 255, 0.86);
   --kt-accent: #2673c9;
@@ -36,14 +36,14 @@ html[data-skin="acrylic"][data-theme="dark"] {
   --kt-surface: rgba(28, 37, 49, 0.68);
   --kt-surface-2: rgba(34, 45, 59, 0.62);
   --kt-surface-hover: rgba(45, 59, 77, 0.78);
-  --kt-border: rgba(255, 255, 255, 0.1);
-  --kt-border-strong: rgba(255, 255, 255, 0.2);
+  --kt-border: rgba(255, 255, 255, 0.16);
+  --kt-border-strong: rgba(255, 255, 255, 0.28);
   --kt-chrome-bg: rgba(18, 25, 35, 0.62);
-  --kt-chrome-border: rgba(255, 255, 255, 0.08);
+  --kt-chrome-border: rgba(255, 255, 255, 0.12);
   --kt-chrome-hover-bg: rgba(47, 62, 82, 0.55);
   --kt-chrome-active-bg: rgba(66, 88, 114, 0.55);
   --kt-side-bg: rgba(22, 30, 41, 0.5);
-  --kt-side-border: rgba(255, 255, 255, 0.07);
+  --kt-side-border: rgba(255, 255, 255, 0.1);
   --kt-side-hover-bg: rgba(50, 66, 86, 0.55);
   --kt-side-active-bg: rgba(73, 96, 122, 0.55);
   --kt-accent: #7cc4ff;
@@ -87,14 +87,14 @@ html[data-skin="liquid-glass"][data-theme="light"] {
   --kt-surface: rgba(255, 255, 255, 0.54);
   --kt-surface-2: rgba(245, 248, 255, 0.44);
   --kt-surface-hover: rgba(255, 255, 255, 0.72);
-  --kt-border: rgba(255, 255, 255, 0.7);
-  --kt-border-strong: rgba(150, 160, 220, 0.55);
+  --kt-border: rgba(100, 115, 185, 0.26);
+  --kt-border-strong: rgba(74, 90, 165, 0.44);
   --kt-chrome-bg: rgba(246, 249, 255, 0.42);
-  --kt-chrome-border: rgba(255, 255, 255, 0.6);
+  --kt-chrome-border: rgba(100, 115, 185, 0.24);
   --kt-chrome-hover-bg: rgba(255, 255, 255, 0.55);
   --kt-chrome-active-bg: rgba(255, 255, 255, 0.8);
   --kt-side-bg: rgba(248, 250, 255, 0.34);
-  --kt-side-border: rgba(255, 255, 255, 0.45);
+  --kt-side-border: rgba(100, 115, 185, 0.2);
   --kt-side-hover-bg: rgba(255, 255, 255, 0.5);
   --kt-side-active-bg: rgba(255, 255, 255, 0.78);
   --kt-accent: #5b6cff;
@@ -113,14 +113,14 @@ html[data-skin="liquid-glass"][data-theme="dark"] {
   --kt-surface: rgba(28, 34, 62, 0.52);
   --kt-surface-2: rgba(36, 44, 78, 0.44);
   --kt-surface-hover: rgba(52, 62, 104, 0.62);
-  --kt-border: rgba(190, 204, 255, 0.16);
-  --kt-border-strong: rgba(190, 204, 255, 0.28);
+  --kt-border: rgba(190, 204, 255, 0.24);
+  --kt-border-strong: rgba(190, 204, 255, 0.38);
   --kt-chrome-bg: rgba(15, 20, 40, 0.46);
-  --kt-chrome-border: rgba(190, 204, 255, 0.13);
+  --kt-chrome-border: rgba(190, 204, 255, 0.18);
   --kt-chrome-hover-bg: rgba(70, 84, 140, 0.42);
   --kt-chrome-active-bg: rgba(96, 112, 180, 0.42);
   --kt-side-bg: rgba(18, 24, 48, 0.36);
-  --kt-side-border: rgba(190, 204, 255, 0.1);
+  --kt-side-border: rgba(190, 204, 255, 0.14);
   --kt-side-hover-bg: rgba(70, 84, 140, 0.42);
   --kt-side-active-bg: rgba(96, 112, 180, 0.45);
   --kt-accent: #9fb0ff;
@@ -180,17 +180,26 @@ html[data-skin="liquid-glass"][data-theme="dark"] .panel {
 }
 
 html[data-skin="liquid-glass"] .workspace-sheet,
-html[data-skin="liquid-glass"] .card {
+html[data-skin="liquid-glass"] .card,
+html[data-skin="liquid-glass"] .tcard {
   border: 1px solid var(--kt-border);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    0 0 0 1px color-mix(in srgb, var(--kt-border) 55%, transparent),
     var(--kt-shadow-card);
 }
 
+html[data-skin="liquid-glass"] .trow {
+  border: 1px solid var(--kt-border);
+  background-color: var(--kt-surface);
+}
+
 html[data-skin="liquid-glass"][data-theme="dark"] .workspace-sheet,
-html[data-skin="liquid-glass"][data-theme="dark"] .card {
+html[data-skin="liquid-glass"][data-theme="dark"] .card,
+html[data-skin="liquid-glass"][data-theme="dark"] .tcard {
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 0 0 1px color-mix(in srgb, var(--kt-border) 55%, transparent),
     var(--kt-shadow-card);
 }
 
