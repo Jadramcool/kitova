@@ -130,13 +130,18 @@ onBeforeUnmount(() => {
       <div class="view-actions">
         <span class="monitor-updated">{{ updatedLabel }}</span>
         <button
-          class="btn ghost"
+          class="btn ghost icon monitor-icon-btn"
+          :class="{ spinning: refreshing }"
           type="button"
           :disabled="refreshing"
           title="立即刷新"
+          aria-label="立即刷新"
           @click="refresh()"
         >
-          <span class="btn-ico">&#xe72c;</span>刷新
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <polyline points="21 4 21 10 15 10" />
+            <path d="M19.6 15a8 8 0 1 1-1.9-8.3L21 10" />
+          </svg>
         </button>
       </div>
     </header>
@@ -269,13 +274,17 @@ onBeforeUnmount(() => {
 
             <button
               v-if="item.running"
-              class="btn sm ghost monitor-close"
+              class="btn ghost icon monitor-close"
               type="button"
               :disabled="closing === item.id"
               :title="`关闭「${item.name}」的所有窗口与原生进程`"
+              :aria-label="`关闭「${item.name}」`"
               @click="closeRuntime(item)"
             >
-              <span class="btn-ico">&#xe711;</span>{{ closing === item.id ? "关闭中" : "关闭" }}
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M18.36 6.64a9 9 0 1 1-12.73 0" />
+                <path d="M12 2v10" />
+              </svg>
             </button>
           </article>
         </div>
@@ -501,8 +510,43 @@ onBeforeUnmount(() => {
   border-radius: inherit;
   transition: width var(--kt-dur) var(--kt-ease);
 }
-.monitor-close {
+.btn.monitor-icon-btn,
+.btn.monitor-close {
+  width: 32px;
+  height: 32px;
   flex: 0 0 auto;
+  color: var(--kt-text-dim);
+}
+.btn.monitor-icon-btn:hover:not(:disabled),
+.btn.monitor-close:hover:not(:disabled) {
+  color: var(--kt-text);
+}
+.btn.monitor-close:hover:not(:disabled) {
+  color: var(--kt-danger);
+  border-color: var(--kt-danger);
+}
+.monitor-icon-btn svg,
+.monitor-close svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.monitor-icon-btn.spinning svg {
+  animation: monitor-spin 0.8s linear infinite;
+}
+@keyframes monitor-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .monitor-icon-btn.spinning svg {
+    animation: none;
+  }
 }
 
 @media (max-width: 900px) {
