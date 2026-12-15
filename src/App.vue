@@ -19,6 +19,7 @@ const PluginsView = defineAsyncComponent(() => import("./PluginsView.vue"));
 const ToolboxView = defineAsyncComponent(() => import("./ToolboxView.vue"));
 const MarketView = defineAsyncComponent(() => import("./MarketView.vue"));
 const SettingsView = defineAsyncComponent(() => import("./SettingsView.vue"));
+const RuntimeMonitorView = defineAsyncComponent(() => import("./RuntimeMonitorView.vue"));
 
 // KeepAlive 的 include 匹配组件自身的 name；异步包装器默认都叫 AsyncComponentWrapper。
 WorkbenchView.name = "WorkbenchView";
@@ -40,11 +41,17 @@ const APP_VERSION = __APP_VERSION__;
 
 type ViewKey = HostPage;
 
-const NAV: { key: ViewKey; icon: string; label: string }[] = [
+const NAV: { key: ViewKey; icon: string; label: string; svg?: string }[] = [
   { key: "workbench", icon: "\ue7c4", label: "工作台" },
   { key: "plugins", icon: "\ue7b8", label: "插件" },
   { key: "toolbox", icon: "\ue8fd", label: "工具库" },
   { key: "market", icon: "\ue719", label: "插件市场" },
+  {
+    key: "monitor",
+    icon: "",
+    label: "资源监控",
+    svg: "M1.5 8h2.6l1.5-4 3 8 1.5-4h4.4",
+  },
   { key: "settings", icon: "\ue713", label: "设置" },
 ];
 
@@ -246,7 +253,10 @@ onUnmounted(() => {
             :aria-current="view === n.key ? 'page' : undefined"
             @click="navigate(n.key)"
           >
-            <span class="nav-ico" aria-hidden="true">{{ n.icon }}</span>
+            <span class="nav-ico" aria-hidden="true">
+              <svg v-if="n.svg" viewBox="0 0 16 16"><path :d="n.svg" /></svg>
+              <template v-else>{{ n.icon }}</template>
+            </span>
             <span class="nav-text">{{ n.label }}</span>
           </button>
         </nav>
@@ -290,6 +300,7 @@ onUnmounted(() => {
                 @manage-plugin="managePlugin"
               />
               <MarketView v-else-if="view === 'market'" key="market" />
+              <RuntimeMonitorView v-else-if="view === 'monitor'" key="monitor" />
               <SettingsView v-else key="settings" />
             </KeepAlive>
           </Transition>
@@ -564,6 +575,17 @@ onUnmounted(() => {
   font-size: var(--kt-icon-sm);
   line-height: 1;
   text-align: center;
+}
+.nav-ico svg {
+  display: block;
+  width: 16px;
+  height: 16px;
+  margin: 0 auto;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 .nav-text {
   max-width: 100%;

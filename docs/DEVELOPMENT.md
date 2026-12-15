@@ -73,7 +73,7 @@
 
 ### 质量与兼容性
 
-- 2026-12-15 最近一次完整门禁通过：前端 112 个测试文件 / 873 项测试、主宿主 Rust
+- 2026-12-15 最近一次完整门禁通过：前端 114 个测试文件 / 878 项测试、主宿主 Rust
   346 项测试通过，2 项按设计忽略；Clippy、格式检查和全部插件构建 / 测试通过。
 - Windows 11 26200 已完成主要功能和窗口冒烟；Windows 10 尚未实机验证。
 - 150% 显示缩放已通过；100% / 125% 尚未回归。
@@ -116,7 +116,12 @@
 
 - [x] 无头插件动作（Headless Action）与结果回传：`headless: true` + 隐藏 WebView，
       `plugin_action_result` 回传 `{ ok, message }`，15 秒超时。
-- [ ] 动态 Feature / 快捷入口协议。
+- [x] 动态 Feature / 快捷入口协议（`dynamicFeatures` + `KitovaDynamicFeatures`）。
+- [x] 首个动态入口落地插件 `scene-switcher` 1.0.0。
+- [x] 插件运行状态与资源占用（`plugin_runtime_status` + 独立「资源监控」页，2 秒自动刷新）。
+- [x] 快捷面板首帧缓存（应用与工具索引本地缓存）。
+- [x] 插件 / 功能 SVG 深浅图标重构与自定义图标上传。
+- [x] 亚克力 / 液态玻璃皮肤与 JSON 自定义主题热插拔。
 - [ ] Sidecar 可配置超时 + 共享 Rust 工具 crate。
 - [ ] Scoped File Token。
 

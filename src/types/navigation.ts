@@ -1,5 +1,5 @@
 /** 主窗口的一级页面；跨窗口导航事件复用这一契约。 */
-export type HostPage = "workbench" | "plugins" | "toolbox" | "market" | "settings";
+export type HostPage = "workbench" | "plugins" | "toolbox" | "market" | "monitor" | "settings";
 
 /** 工具箱 → 插件页的定向管理目标。 */
 export interface PluginPageTarget {

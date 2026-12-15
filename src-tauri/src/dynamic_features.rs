@@ -160,7 +160,7 @@ pub fn dynamic_features_register(
     crate::bus::toolbox_changed(&app, disabled);
     // 动态后台页的职责只是把条目交给宿主：注册完成后关闭隐藏 WebView2，
     // 避免常驻数百 MB 内存；条目保留在宿主内存中，执行时再按需启动无头动作。
-    if is_dynamic_window_label(window.label()) && count > 0 {
+    if is_dynamic_window_label(window.label()) {
         let app_close = app.clone();
         let label = window.label().to_string();
         let _ = std::thread::Builder::new()

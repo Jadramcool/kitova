@@ -37,7 +37,8 @@
 
 ## 运行时状态与动态入口
 
-- 宿主命令 `plugin_runtime_status` 返回每个插件的可见窗口、后台窗口（provider / 动态入口 / 无头动作）、sidecar PID、进程数、内存与 CPU 占用；插件页每 3 秒轮询并在行内展示「运行中 / 后台运行 / 未运行」和资源指标。
+- 宿主命令 `plugin_runtime_status` 返回每个插件的可见窗口、后台窗口（provider / 动态入口 / 无头动作）、sidecar PID、进程数、内存与 CPU 占用。
+- 主程序左侧导航提供独立「资源监控」页（`src/RuntimeMonitorView.vue`）：汇总运行中 / 后台运行插件与内存 / CPU / 进程，支持「全部 / 运行中 / 后台运行 / 未运行」筛选，每 2 秒自动刷新（页面不可见或离开页面时暂停/停止）。
 - 插件声明 `dynamicFeatures.entry` 后，宿主自动启动隐藏后台页；页面通过 `KitovaDynamicFeatures.register` 注册的动态条目会进入 `toolbox_catalog`，与静态 feature 一样可搜索、可执行。
 
 ## 权限与 ACL

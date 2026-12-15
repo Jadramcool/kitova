@@ -15,7 +15,6 @@ import {
 import { useListReflow } from "./composables/useListReflow";
 import { KIND_LABEL } from "./lib/catalog";
 import { formatHotkey } from "./lib/hotkey";
-import { formatBytes } from "./lib/systemInfo";
 import {
   countPlugins,
   enabledFeatureCount,
@@ -27,7 +26,7 @@ import {
   permLabel,
   sortPlugins,
 } from "./lib/plugins";
-import type { PluginMeta, PluginRuntimeStatus } from "./types";
+import type { PluginMeta } from "./types";
 import type { PluginPageFocus } from "./types/navigation";
 import { EVENTS } from "./types/events";
 
@@ -36,7 +35,6 @@ const props = defineProps<{ focusTarget?: PluginPageFocus | null }>();
 const emit = defineEmits<{ "focus-handled": [] }>();
 
 const plugins = shallowRef<PluginMeta[]>([]);
-const runtimeById = shallowRef<Record<string, PluginRuntimeStatus>>({});
 const iconInput = ref<HTMLInputElement | null>(null);
 const iconTarget = ref<PluginMeta | null>(null);
 const busy = ref("");
@@ -53,8 +51,6 @@ const locatedFeature = ref("");
 const confirmAction = ref<{ kind: "uninstall" | "disable"; plugin: PluginMeta } | null>(null);
 const keepPluginData = ref(true);
 let locateTimer: number | undefined;
-let runtimeTimer: number | undefined;
-let runtimeRequest = 0;
 
 const confirmContent = computed(() => {
   const action = confirmAction.value;
@@ -75,15 +71,6 @@ const confirmContent = computed(() => {
         tone: "warning" as const,
         details: `${plugin.id} · v${plugin.version}`,
       };
-});
-
-const runningSummary = computed(() => {
-  const list = Object.values(runtimeById.value).filter((item) => item.running);
-  return {
-    count: list.length,
-    memory: list.reduce((sum, item) => sum + item.memoryBytes, 0),
-    cpu: list.reduce((sum, item) => sum + item.cpuPercent, 0),
-  };
 });
 
 const confirmBusy = computed(
@@ -338,32 +325,16 @@ function resetPluginIcon(plugin: PluginMeta) {
   showToast(`已恢复「${plugin.name}」的默认图标`);
 }
 
-async function refreshRuntime() {
-  const request = ++runtimeRequest;
-  try {
-    const list = await api.pluginRuntimeStatus();
-    if (disposed || request !== runtimeRequest) return;
-    const map: Record<string, PluginRuntimeStatus> = {};
-    for (const item of list) map[item.id] = item;
-    runtimeById.value = map;
-  } catch {
-    /* 运行状态是辅助信息，失败时不打断插件管理 */
-  }
-}
-
 /** 宿主事件监听：切页会销毁组件，必须随组件注销（见 composables/useHostEvents） */
 const track = useHostEvents();
 
 onMounted(async () => {
   await refresh();
   await applyFocusTarget();
-  await refreshRuntime();
-  runtimeTimer = window.setInterval(() => void refreshRuntime(), 3000);
   // 插件目录热重载：宿主检测到变更后广播事件，自动刷新列表
   track(
     await listen(EVENTS.PLUGINS_CHANGED, () => {
       refresh();
-      void refreshRuntime();
     }),
   );
 });
@@ -377,12 +348,7 @@ watch(
 onBeforeUnmount(() => {
   disposed = true;
   refreshRequest += 1;
-  runtimeRequest += 1;
   window.clearTimeout(locateTimer);
-  if (runtimeTimer !== undefined) {
-    window.clearInterval(runtimeTimer);
-    runtimeTimer = undefined;
-  }
 });
 </script>
 
@@ -391,12 +357,7 @@ onBeforeUnmount(() => {
     <header class="view-head">
       <div class="view-heading">
         <h1 class="view-title">插件</h1>
-        <p class="view-sub">管理插件授权、功能入口与运行状态。双击行可快速打开。</p>
-        <p v-if="runningSummary.count" class="runtime-summary">
-          运行中 {{ runningSummary.count }} 个插件 · 内存
-          {{ formatBytes(runningSummary.memory, { compact: false }) }} · CPU
-          {{ runningSummary.cpu.toFixed(1) }}%
-        </p>
+        <p class="view-sub">管理插件授权与功能入口。双击行可快速打开。</p>
       </div>
       <div class="view-actions">
         <div class="search keyword">
@@ -520,31 +481,6 @@ onBeforeUnmount(() => {
                       </span>
                       <!-- 只留版本号：插件 ID 移到「权限」浮层里（行长，且日常并不需要） -->
                       <span class="ver" :title="`插件 ID：${p.id}`">v{{ p.version }}</span>
-                    </div>
-                    <div v-if="runtimeById[p.id]" class="plugin-runtime">
-                      <span
-                        class="tag"
-                        :class="
-                          runtimeById[p.id].visible
-                            ? 'ok'
-                            : runtimeById[p.id].background
-                              ? 'on'
-                              : ''
-                        "
-                      >
-                        {{
-                          runtimeById[p.id].visible
-                            ? "运行中"
-                            : runtimeById[p.id].background
-                              ? "后台运行"
-                              : "未运行"
-                        }}
-                      </span>
-                      <span v-if="runtimeById[p.id].processCount" class="runtime-metrics">
-                        {{ formatBytes(runtimeById[p.id].memoryBytes, { compact: false }) }} · CPU
-                        {{ runtimeById[p.id].cpuPercent.toFixed(1) }}% ·
-                        {{ runtimeById[p.id].processCount }} 进程
-                      </span>
                     </div>
                   </template>
                 </div>
@@ -875,23 +811,6 @@ onBeforeUnmount(() => {
   align-items: center;
   flex-wrap: wrap;
   gap: var(--kt-space-1) var(--kt-space-2);
-}
-.runtime-summary {
-  margin: 4px 0 0;
-  font-size: var(--kt-fs-xs);
-  color: var(--kt-text-muted);
-}
-.plugin-runtime {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--kt-space-1) var(--kt-space-2);
-  margin-top: 4px;
-}
-.runtime-metrics {
-  font-size: var(--kt-fs-xs);
-  font-variant-numeric: tabular-nums;
-  color: var(--kt-text-muted);
 }
 .plugin-facts .kbd {
   min-width: 0;
