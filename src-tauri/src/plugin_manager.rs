@@ -1333,7 +1333,6 @@ fn response_with_csp(
     tauri::http::Response::builder()
         .status(status)
         .header("Content-Type", mime)
-        .header("Access-Control-Allow-Origin", "*")
         .header("Content-Security-Policy", csp)
         .body(Cow::Owned(body))
         .unwrap_or_else(|_| tauri::http::Response::new(Cow::<[u8]>::Borrowed(b"")))
@@ -1431,8 +1430,65 @@ fn canonical_plugin_dir(plugin_dir: &Path) -> Result<PathBuf, u16> {
     Ok(canon)
 }
 
+fn is_windows_reserved_device_name(seg: &str) -> bool {
+    let trimmed = seg.trim_end_matches(['.', ' ']);
+    let stem = trimmed.split('.').next().unwrap_or("");
+    matches!(
+        stem.to_ascii_uppercase().as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
+fn validate_relative_asset_path(rel: &str) -> Result<PathBuf, u16> {
+    if rel.is_empty() || rel.contains('\0') || rel.contains('\\') || rel.contains(':') {
+        return Err(404);
+    }
+    let mut safe_rel = PathBuf::new();
+    for component in Path::new(rel).components() {
+        match component {
+            std::path::Component::Normal(seg) => {
+                let s = seg.to_str().ok_or(404u16)?;
+                if is_windows_reserved_device_name(s) {
+                    return Err(404);
+                }
+                safe_rel.push(seg);
+            }
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir
+            | std::path::Component::RootDir
+            | std::path::Component::Prefix(_) => return Err(404),
+        }
+    }
+    if safe_rel.as_os_str().is_empty() {
+        return Err(404);
+    }
+    Ok(safe_rel)
+}
+
 fn resolve_plugin_asset(plugin_dir: &Path, rel: &str) -> Result<PathBuf, u16> {
-    let target = plugin_dir.join(rel);
+    let safe_rel = validate_relative_asset_path(rel)?;
+    let target = plugin_dir.join(&safe_rel);
     let canon_target = target.canonicalize().map_err(|_| 404u16)?;
     let canon_dir = canonical_plugin_dir(plugin_dir)?;
     if !canon_target.starts_with(&canon_dir) || !canon_target.is_file() {
@@ -1693,6 +1749,17 @@ mod tests {
             resolve_plugin_asset(&dir, "%2E%2E/secret/key.txt"),
             Err(404)
         );
+        // Windows UNC / 设备路径 / 驱动器路径 / 保留设备名必须在 canonicalize 前直接 404
+        assert_eq!(
+            resolve_plugin_asset(&dir, r"\\attacker.com\share\a"),
+            Err(404)
+        );
+        assert_eq!(resolve_plugin_asset(&dir, r"\\.\pipe\test"), Err(404));
+        assert_eq!(resolve_plugin_asset(&dir, r"C:\Windows\win.ini"), Err(404));
+        assert_eq!(resolve_plugin_asset(&dir, "CON"), Err(404));
+        assert_eq!(resolve_plugin_asset(&dir, "sub/NUL.txt"), Err(404));
+        let (_, decoded_rel) = split_request_path("/hello/%5C%5Cattacker.com%5Cs%5Cx").unwrap();
+        assert_eq!(resolve_plugin_asset(&dir, &decoded_rel), Err(404));
 
         let _ = fs::remove_dir_all(&tmp);
     }

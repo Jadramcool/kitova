@@ -97,11 +97,18 @@ export function useListReflow(
           const current = root.value;
           if (!current || disposed || request !== changeRequest) return;
 
-          for (const item of current.querySelectorAll<HTMLElement>(selector)) {
+          const items = current.querySelectorAll<HTMLElement>(selector);
+          const measurements: { item: HTMLElement; before: Point | undefined; after: DOMRect }[] =
+            [];
+          for (const item of items) {
             const key = item.dataset.reflowKey;
             if (!key) continue;
-            const before = oldPositions.get(key);
+            const after = item.getBoundingClientRect();
+            if (after.width === 0 && after.height === 0) continue;
+            measurements.push({ item, before: oldPositions.get(key), after });
+          }
 
+          for (const { item, before, after } of measurements) {
             if (!before) {
               track(
                 item.animate([{ opacity: 0 }, { opacity: 1 }], {
@@ -112,8 +119,6 @@ export function useListReflow(
               continue;
             }
 
-            const after = item.getBoundingClientRect();
-            if (after.width === 0 && after.height === 0) continue;
             const dx = before.x - after.x;
             const dy = before.y - after.y;
             if (Math.abs(dx) < 1 && Math.abs(dy) < 1) continue;

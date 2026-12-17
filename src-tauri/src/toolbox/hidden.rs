@@ -104,11 +104,11 @@ fn current() -> Vec<HiddenWindow> {
 }
 
 fn commit(list: Vec<HiddenWindow>) -> Result<(), String> {
-    if let Ok(mut guard) = memory().lock() {
-        *guard = list.clone();
-    }
     if let Some(path) = FILE.get() {
         save_to(path, &list)?;
+    }
+    if let Ok(mut guard) = memory().lock() {
+        *guard = list;
     }
     Ok(())
 }
@@ -128,19 +128,23 @@ pub fn remember(id: WindowId, title: String) -> Result<(), String> {
     commit(prune_with(list, is_alive))
 }
 
-/// 当前还活着的记录（新的在前）；顺手把死窗口清掉
+/// 当前还活着的记录（新的在前）；仅在有失效条目被裁剪时才写盘
 pub fn list() -> Vec<HiddenWindow> {
     let Ok(_guard) = lock().lock() else {
         return Vec::new();
     };
-    let kept = prune_with(current(), is_alive);
-    // 清理失败不影响「列出还活着的窗口」这件事本身
-    let _ = commit(kept.clone());
+    let before = current();
+    let kept = prune_with(before.clone(), is_alive);
+    if kept != before {
+        // 清理失败不影响「列出还活着的窗口」这件事本身
+        let _ = commit(kept.clone());
+    }
     kept
 }
 
 /// 按句柄取一条记录（不判断存活，交给调用方）
 pub fn find(hwnd: i64) -> Option<HiddenWindow> {
+    let _guard = lock().lock().ok()?;
     current().into_iter().find(|w| w.hwnd == hwnd)
 }
 

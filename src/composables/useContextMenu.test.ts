@@ -81,4 +81,33 @@ describe("host context menu", () => {
     if (originalExecCommand) Object.defineProperty(document, "execCommand", originalExecCommand);
     else Reflect.deleteProperty(document, "execCommand");
   });
+
+  it("restores focus on close and ignores scroll events inside the menu", async () => {
+    installContextMenu();
+    const menu = useContextMenu();
+    const trigger = document.createElement("button");
+    document.body.appendChild(trigger);
+    trigger.focus();
+    trigger.dispatchEvent(
+      new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        clientX: 10,
+        clientY: 10,
+      }),
+    );
+    expect(menu.isOpen.value).toBe(true);
+
+    const menuEl = document.createElement("div");
+    menuEl.className = "kt-context-menu";
+    document.body.appendChild(menuEl);
+    menuEl.dispatchEvent(new Event("scroll", { bubbles: false }));
+    expect(menu.isOpen.value).toBe(true);
+
+    trigger.blur();
+    closeContextMenu(true);
+    const { nextTick } = await import("vue");
+    await nextTick();
+    expect(document.activeElement).toBe(trigger);
+  });
 });

@@ -119,9 +119,13 @@ impl QuickInputStore {
             .unwrap_or_else(|error| error.into_inner())
     }
 
-    fn prune(entries: &mut HashMap<String, StoredInput>) {
+    fn prune_expired(entries: &mut HashMap<String, StoredInput>) {
         let now = Instant::now();
         entries.retain(|_, entry| now.duration_since(entry.created_at) < INPUT_TTL);
+    }
+
+    fn prune_for_insert(entries: &mut HashMap<String, StoredInput>) {
+        Self::prune_expired(entries);
         while entries.len() >= MAX_ENTRIES {
             let Some(oldest) = entries
                 .iter()
@@ -215,7 +219,7 @@ impl QuickInputStore {
         };
 
         let mut entries = self.lock();
-        Self::prune(&mut entries);
+        Self::prune_for_insert(&mut entries);
         entries.insert(id, entry);
         Ok(descriptor)
     }
@@ -228,7 +232,7 @@ impl QuickInputStore {
         accepted_types: &[QuickInputType],
     ) -> Result<(), String> {
         let mut entries = self.lock();
-        Self::prune(&mut entries);
+        Self::prune_expired(&mut entries);
         let entry = entries
             .get_mut(id)
             .ok_or_else(|| "快捷面板输入已过期或已被使用，请重新粘贴".to_string())?;
@@ -257,7 +261,7 @@ impl QuickInputStore {
     /// 只清掉仍指向本次插件的绑定，避免竞态下误伤后来成功打开的另一个目标。
     pub fn unbind(&self, id: &str, plugin_id: &str, feature_id: &str) {
         let mut entries = self.lock();
-        Self::prune(&mut entries);
+        Self::prune_expired(&mut entries);
         let Some(entry) = entries.get_mut(id) else {
             return;
         };
@@ -277,7 +281,7 @@ impl QuickInputStore {
         feature_id: &str,
     ) -> Result<QuickInputPayload, String> {
         let mut entries = self.lock();
-        Self::prune(&mut entries);
+        Self::prune_expired(&mut entries);
         let entry = entries
             .get(id)
             .ok_or_else(|| "快捷面板输入已过期或已被使用，请重新粘贴".to_string())?;
@@ -535,5 +539,25 @@ mod tests {
                 .as_deref(),
             Some("hello")
         );
+    }
+
+    #[test]
+    fn bind_and_take_oldest_entry_when_store_is_at_capacity() {
+        let store = QuickInputStore::default();
+        let mut ids = Vec::new();
+        for i in 0..MAX_ENTRIES {
+            let desc = store
+                .stage(QuickInputStageInput {
+                    text: format!("item-{i}"),
+                    files: Vec::new(),
+                })
+                .unwrap();
+            ids.push(desc.id);
+        }
+        store
+            .bind(&ids[0], "json", "format", &[QuickInputType::Text])
+            .unwrap();
+        let taken = store.take(&ids[0], "json", "format").unwrap();
+        assert_eq!(taken.text.as_deref(), Some("item-0"));
     }
 }

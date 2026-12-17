@@ -41,7 +41,11 @@ describe("tiptap markdown", () => {
   it("rejects dangerous editor links", () => {
     const validate = (url: string) => !/^javascript:/i.test(url);
     expect(safeTiptapUrl("javascript:alert(1)", validate)).toBe(false);
+    expect(safeTiptapUrl("ms-msdt:/id", validate)).toBe(false);
+    expect(safeTiptapUrl("data:text/html,hi", validate)).toBe(false);
+    expect(safeTiptapUrl("file:///C:/Windows/win.ini", validate)).toBe(false);
     expect(safeTiptapUrl("https://example.com", validate)).toBe(true);
+    expect(safeTiptapUrl("mailto:user@example.com", validate)).toBe(true);
   });
 
   it("does not turn raw html or dangerous links into executable markup", () => {

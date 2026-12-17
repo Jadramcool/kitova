@@ -74,27 +74,32 @@ const code = computed({
     drafts.value[language.value] = value;
   },
 });
-const currentRuntime = computed(() => runtimes.value.find((item) => item.id === language.value));
+const runtimeById = computed(() => {
+  const map = new Map<string, (typeof runtimes.value)[number]>();
+  for (const item of runtimes.value) {
+    map.set(item.id, item);
+  }
+  return map;
+});
+const currentRuntime = computed(() => runtimeById.value.get(language.value));
 const currentMeta = computed(() => LANGUAGES.find((item) => item.id === language.value)!);
-const editorLineCount = computed(() => {
-  const text = code.value;
-  let count = 1;
+
+function countNewlines(text: string): number {
+  let count = 0;
   for (let index = text.indexOf("\n"); index >= 0; index = text.indexOf("\n", index + 1)) {
     count += 1;
   }
   return count;
-});
+}
+
+const editorLineCount = computed(() => countNewlines(code.value) + 1);
 const editorLineNumbers = computed(() => {
   let numbers = "1";
   for (let line = 2; line <= editorLineCount.value; line += 1) numbers += `\n${line}`;
   return numbers;
 });
-const stdoutLines = computed(() =>
-  result.value?.stdout ? result.value.stdout.split("\n").length - 1 : 0,
-);
-const stderrLines = computed(() =>
-  result.value?.stderr ? result.value.stderr.split("\n").length - 1 : 0,
-);
+const stdoutLines = computed(() => (result.value?.stdout ? countNewlines(result.value.stdout) : 0));
+const stderrLines = computed(() => (result.value?.stderr ? countNewlines(result.value.stderr) : 0));
 const outputText = computed(() => {
   if (!result.value) return "";
   return outputTab.value === "stdout" ? result.value.stdout : result.value.stderr;
@@ -138,7 +143,11 @@ function saveDraftsSoon() {
 function saveDrafts() {
   window.clearTimeout(draftTimer);
   draftTimer = undefined;
-  localStorage.setItem(DRAFTS_KEY, JSON.stringify(drafts.value));
+  try {
+    localStorage.setItem(DRAFTS_KEY, JSON.stringify(drafts.value));
+  } catch (error) {
+    errorMessage.value = `草稿保存失败（本地存储已满）：${String(error)}`;
+  }
 }
 
 function onCodeInput() {
@@ -173,19 +182,42 @@ function clearCode() {
   nextTick(() => editor.value?.focus());
 }
 
-function startElapsedClock(offset = 0) {
-  window.clearInterval(elapsedTimer);
-  runStartedAt = performance.now() - offset;
-  elapsedMs.value = Math.max(0, offset);
-  if (disposed) return;
+function resumeElapsedTicker() {
+  if (disposed || document.hidden || !busy.value || elapsedTimer !== undefined) return;
+  elapsedMs.value = Math.max(0, performance.now() - runStartedAt);
   elapsedTimer = window.setInterval(() => {
-    if (disposed) {
+    if (disposed || document.hidden) {
       window.clearInterval(elapsedTimer);
       elapsedTimer = undefined;
       return;
     }
     elapsedMs.value = performance.now() - runStartedAt;
   }, 120);
+}
+
+function startElapsedClock(offset = 0) {
+  window.clearInterval(elapsedTimer);
+  elapsedTimer = undefined;
+  runStartedAt = performance.now() - offset;
+  elapsedMs.value = Math.max(0, offset);
+  if (disposed || document.hidden) return;
+  elapsedTimer = window.setInterval(() => {
+    if (disposed || document.hidden) {
+      window.clearInterval(elapsedTimer);
+      elapsedTimer = undefined;
+      return;
+    }
+    elapsedMs.value = performance.now() - runStartedAt;
+  }, 120);
+}
+
+function onVisibilityChange() {
+  if (document.hidden) {
+    window.clearInterval(elapsedTimer);
+    elapsedTimer = undefined;
+  } else {
+    resumeElapsedTicker();
+  }
 }
 
 function stopElapsedClock(duration?: number) {
@@ -242,7 +274,8 @@ async function stopScript() {
   if (!busy.value || stopping.value) return;
   stopping.value = true;
   try {
-    await api.scriptStop();
+    const stopped = await api.scriptStop();
+    if (!stopped) stopping.value = false;
   } catch (error) {
     errorMessage.value = String(error);
     stopping.value = false;
@@ -291,7 +324,15 @@ async function restoreRun() {
   busy.value = session.running;
   if (session.running) startElapsedClock(session.elapsedMs);
   else {
+    stopping.value = false;
     stopElapsedClock(session.result?.durationMs);
+    if (
+      session.result?.language === "python" ||
+      session.result?.language === "node" ||
+      session.result?.language === "powershell"
+    ) {
+      language.value = session.result.language;
+    }
     result.value = session.result;
     errorMessage.value = session.error ?? "";
     outputTab.value = session.result?.stderr && session.result.exitCode !== 0 ? "stderr" : "stdout";
@@ -300,16 +341,11 @@ async function restoreRun() {
 
 onMounted(async () => {
   window.addEventListener("keydown", handleShortcut);
-  const stopClose = await win.onCloseRequested((event) => {
+  document.addEventListener("visibilitychange", onVisibilityChange);
+  const stopClose = await win.onCloseRequested(() => {
     if (disposed) return;
     if (draftTimer === undefined) return;
-    try {
-      saveDrafts();
-    } catch (error) {
-      event.preventDefault();
-      errorMessage.value = String(error);
-      saveDraftsSoon();
-    }
+    saveDrafts();
   });
   if (disposed) {
     stopClose();
@@ -345,7 +381,10 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   disposed = true;
   window.removeEventListener("keydown", handleShortcut);
-  window.clearTimeout(draftTimer);
+  document.removeEventListener("visibilitychange", onVisibilityChange);
+  if (draftTimer !== undefined) {
+    saveDrafts();
+  }
   stopElapsedClock();
   unlistenFocus?.();
   unlistenFinished?.();
@@ -386,16 +425,15 @@ onBeforeUnmount(() => {
             <strong>{{ item.label }}</strong>
             <small
               :class="{
-                on: runtimes.find((runtime) => runtime.id === item.id)?.available,
-                off:
-                  !runtimeLoading && !runtimes.find((runtime) => runtime.id === item.id)?.available,
+                on: runtimeById.get(item.id)?.available,
+                off: !runtimeLoading && !runtimeById.get(item.id)?.available,
               }"
             >
               {{
                 runtimeLoading
                   ? "检测中…"
                   : formatRuntimeVersion(
-                      runtimes.find((runtime) => runtime.id === item.id) ?? {
+                      runtimeById.get(item.id) ?? {
                         id: item.id,
                         label: item.label,
                         available: false,

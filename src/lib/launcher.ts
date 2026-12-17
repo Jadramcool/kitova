@@ -1,4 +1,3 @@
-import { pinyin } from "pinyin-pro";
 import { catalogNotice, isCatalogRunnable } from "./featureLauncher";
 import { acceptsQuickInput } from "./quickInput";
 import type { RecentTool } from "../composables/useRecentTools";
@@ -11,31 +10,63 @@ import type {
 import type { CatalogEntry } from "../types/toolbox";
 import type { QuickInputType } from "../types/quickInput";
 
+type PinyinFn = (
+  text: string,
+  options?: {
+    toneType?: "none";
+    nonZh?: "consecutive";
+    v?: boolean;
+    type?: "array";
+  },
+) => string[];
+
+let pinyinFn: PinyinFn | null = null;
+let pinyinLoadPromise: Promise<boolean> | null = null;
+
+export function isPinyinLoaded(): boolean {
+  return pinyinFn !== null;
+}
+
+export function ensurePinyinLoaded(): Promise<boolean> {
+  if (pinyinFn !== null) return Promise.resolve(true);
+  if (pinyinLoadPromise) return pinyinLoadPromise;
+  pinyinLoadPromise = import("pinyin-pro")
+    .then((mod) => {
+      pinyinFn = mod.pinyin as PinyinFn;
+      return true;
+    })
+    .catch(() => {
+      pinyinLoadPromise = null;
+      return false;
+    });
+  return pinyinLoadPromise;
+}
+
 const pinyinCache = new Map<string, { full: string; initials: string }>();
+const zhCollator = new Intl.Collator("zh-CN");
+const CJK_RE = /[\u3400-\u9fff]/;
 
 function compact(value: string) {
   return value.toLocaleLowerCase().replace(/[\s\-_.·]+/g, "");
 }
 
 function searchablePinyin(value: string) {
+  if (!CJK_RE.test(value) || !pinyinFn) {
+    return { full: "", initials: "" };
+  }
   const cached = pinyinCache.get(value);
   if (cached) return cached;
 
-  const full = pinyin(value, {
+  const parts = pinyinFn(value, {
     toneType: "none",
     nonZh: "consecutive",
     v: true,
     type: "array",
-  })
+  });
+  const full = parts.join("").toLocaleLowerCase();
+  const initials = parts
+    .map((part) => part.trim()[0] ?? "")
     .join("")
-    .toLocaleLowerCase();
-  const initials = pinyin(value, {
-    toneType: "none",
-    pattern: "first",
-    nonZh: "consecutive",
-    v: true,
-  })
-    .replace(/\s+/g, "")
     .toLocaleLowerCase();
   const result = { full, initials };
   pinyinCache.set(value, result);
@@ -164,35 +195,34 @@ export function moveLauncherSelection(
   return direction === "down" ? adjacent.start : adjacent.start + adjacent.count - 1;
 }
 
-function relevance(item: LauncherItem, rawQuery: string) {
-  const query = rawQuery.trim().toLocaleLowerCase();
-  const queryCompact = compact(query);
-  if (!queryCompact) return 0;
-
+function relevance(item: LauncherItem, query: string, queryCompact: string) {
   const name = item.name.toLocaleLowerCase();
   const nameCompact = compact(item.name);
+  if (name === query || nameCompact === queryCompact) return 1000;
+  if (name.startsWith(query) || nameCompact.startsWith(queryCompact)) return 900;
+
+  const { full, initials } = searchablePinyin(item.name);
+  if (full === queryCompact || initials === queryCompact) return 880;
+  if (full.startsWith(queryCompact) || initials.startsWith(queryCompact)) return 820;
+  if (name.includes(query) || nameCompact.includes(queryCompact)) return 720;
+  if (full.includes(queryCompact) || initials.includes(queryCompact)) return 650;
+
   const extra = [
     item.description,
     item.origin,
     item.kind === "feature" ? item.feature.origin : "",
     item.kind === "app" ? item.app.keywords.join(" ") : "",
-  ].join(" ");
+  ]
+    .join(" ")
+    .toLocaleLowerCase();
   const extraCompact = compact(extra);
-  const { full, initials } = searchablePinyin(item.name);
-
-  if (name === query || nameCompact === queryCompact) return 1000;
-  if (name.startsWith(query) || nameCompact.startsWith(queryCompact)) return 900;
-  if (full === queryCompact || initials === queryCompact) return 880;
-  if (full.startsWith(queryCompact) || initials.startsWith(queryCompact)) return 820;
-  if (name.includes(query) || nameCompact.includes(queryCompact)) return 720;
-  if (full.includes(queryCompact) || initials.includes(queryCompact)) return 650;
   if (extra.includes(query) || extraCompact.includes(queryCompact)) return 480;
   return 0;
 }
 
-function recentWeight(at: number) {
+function recentWeight(at: number, now: number) {
   if (!at) return 0;
-  const ageMinutes = Math.max(0, Date.now() - at) / 60_000;
+  const ageMinutes = Math.max(0, now - at) / 60_000;
   return Math.max(0, 24 - Math.min(24, Math.floor(ageMinutes / 60)));
 }
 
@@ -201,26 +231,29 @@ function defaultOrder(a: LauncherItem, b: LauncherItem) {
   if (a.recentAt !== b.recentAt) return b.recentAt - a.recentAt;
   if (a.kind !== b.kind) return a.kind === "app" ? -1 : 1;
   if (a.useCount !== b.useCount) return b.useCount - a.useCount;
-  return a.name.localeCompare(b.name, "zh-CN");
+  return zhCollator.compare(a.name, b.name);
 }
 
-export function rankLauncherItems<T extends LauncherItem>(items: T[], query: string): T[] {
-  if (!query.trim()) {
+export function rankLauncherItems<T extends LauncherItem>(items: T[], rawQuery: string): T[] {
+  const query = rawQuery.trim().toLocaleLowerCase();
+  const queryCompact = compact(query);
+  if (!queryCompact) {
     const ordered = [...items].sort(defaultOrder);
     const preferred = ordered.filter((item) => item.pinned || item.recentAt > 0);
     const preferredKeys = new Set(preferred.map((item) => item.key));
     return [...preferred, ...ordered.filter((item) => !preferredKeys.has(item.key))];
   }
 
+  const now = Date.now();
   return items
-    .map((item) => ({ item, score: relevance(item, query) }))
+    .map((item) => ({ item, score: relevance(item, query, queryCompact) }))
     .filter((entry) => entry.score > 0)
     .sort((a, b) => {
       if (a.score !== b.score) return b.score - a.score;
-      const recent = recentWeight(b.item.recentAt) - recentWeight(a.item.recentAt);
+      const recent = recentWeight(b.item.recentAt, now) - recentWeight(a.item.recentAt, now);
       if (recent !== 0) return recent;
       if (a.item.pinned !== b.item.pinned) return a.item.pinned ? -1 : 1;
-      return a.item.name.localeCompare(b.item.name, "zh-CN");
+      return zhCollator.compare(a.item.name, b.item.name);
     })
     .map((entry) => entry.item);
 }
@@ -241,9 +274,11 @@ function quickInputScore(item: FeatureLauncherItem, types: readonly QuickInputTy
  */
 export function rankLauncherItemsForInput(
   items: LauncherItem[],
-  query: string,
+  rawQuery: string,
   types: readonly QuickInputType[],
 ) {
+  const query = rawQuery.trim().toLocaleLowerCase();
+  const queryCompact = compact(query);
   return items
     .filter(
       (item): item is FeatureLauncherItem =>
@@ -252,9 +287,9 @@ export function rankLauncherItemsForInput(
     .map((item) => ({
       item,
       inputScore: quickInputScore(item, types),
-      textScore: query.trim() ? relevance(item, query) : 0,
+      textScore: queryCompact ? relevance(item, query, queryCompact) : 0,
     }))
-    .filter((entry) => !query.trim() || entry.textScore > 0)
+    .filter((entry) => !queryCompact || entry.textScore > 0)
     .sort((a, b) => {
       if (a.textScore !== b.textScore) return b.textScore - a.textScore;
       if (a.inputScore !== b.inputScore) return b.inputScore - a.inputScore;

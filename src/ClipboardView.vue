@@ -116,6 +116,22 @@ const statusText = computed(() => {
   return filtering.value ? `${base} · 匹配 ${visibleEntries.value.length} 条` : base;
 });
 
+function flushQueryDebounce() {
+  if (queryTimer !== undefined) {
+    window.clearTimeout(queryTimer);
+    queryTimer = undefined;
+    debouncedQuery.value = query.value;
+  }
+}
+
+function clearSearch() {
+  window.clearTimeout(queryTimer);
+  queryTimer = undefined;
+  query.value = "";
+  debouncedQuery.value = "";
+  focusSearch();
+}
+
 watch(query, (value) => {
   window.clearTimeout(queryTimer);
   queryTimer = window.setTimeout(() => {
@@ -298,12 +314,14 @@ async function removeEntry(id: number) {
   if (busy.value) return;
   busy.value = true;
   actionError.value = "";
+  const prevSelected = selectedId.value;
+  const nextId = nextSelectionAfterRemove(visibleIds.value, id);
+  selectedId.value = nextId;
   try {
-    const nextId = nextSelectionAfterRemove(visibleIds.value, id);
     await api.clipboardHistoryRemove(id);
     entries.value = entries.value.filter((entry) => entry.id !== id);
-    selectedId.value = nextId;
   } catch (e) {
+    selectedId.value = prevSelected;
     reportError(e, () => void removeEntry(id));
   } finally {
     busy.value = false;
@@ -412,6 +430,8 @@ function onKeydown(e: KeyboardEvent) {
     target !== null &&
     (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
 
+  flushQueryDebounce();
+
   const action = resolveKey({
     key: e.key,
     ctrl: e.ctrlKey,
@@ -455,8 +475,7 @@ function onKeydown(e: KeyboardEvent) {
       focusSearch();
       break;
     case "clear-search":
-      query.value = "";
-      focusSearch();
+      clearSearch();
       break;
     case "close":
       closeWindow();
@@ -481,6 +500,37 @@ function localDayKey(timestamp: number) {
   return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
 }
 
+function updateClock() {
+  if (disposed) return;
+  const timestamp = Date.now();
+  now.value = timestamp;
+  if (localDayKey(timestamp) !== localDayKey(groupingNow.value)) {
+    groupingNow.value = timestamp;
+  }
+}
+
+function startTicker() {
+  if (disposed || document.hidden || ticker !== undefined) return;
+  // 相对时间每 30 秒重算一次：跨过「1 分钟」「1 小时」的边界时文案才对得上
+  ticker = window.setInterval(updateClock, 30_000);
+}
+
+function stopTicker() {
+  if (ticker !== undefined) {
+    window.clearInterval(ticker);
+    ticker = undefined;
+  }
+}
+
+function onVisibilityChange() {
+  if (document.hidden) {
+    stopTicker();
+  } else {
+    updateClock();
+    startTicker();
+  }
+}
+
 onMounted(async () => {
   window.addEventListener("keydown", onKeydown);
   compactMedia = window.matchMedia("(max-width: 680px)");
@@ -500,15 +550,8 @@ onMounted(async () => {
   }
   unlistenResize = stopResize;
 
-  // 相对时间每 30 秒重算一次：跨过「1 分钟」「1 小时」的边界时文案才对得上
-  ticker = window.setInterval(() => {
-    if (disposed) return;
-    const timestamp = Date.now();
-    now.value = timestamp;
-    if (localDayKey(timestamp) !== localDayKey(groupingNow.value)) {
-      groupingNow.value = timestamp;
-    }
-  }, 30_000);
+  startTicker();
+  document.addEventListener("visibilitychange", onVisibilityChange);
 
   focusSearch();
   await refresh(true);
@@ -528,6 +571,7 @@ onBeforeUnmount(() => {
   disposed = true;
   window.removeEventListener("keydown", onKeydown);
   window.removeEventListener("focus", onWindowFocus);
+  document.removeEventListener("visibilitychange", onVisibilityChange);
   unlistenResize?.();
   if (compactMedia) {
     compactMedia.removeEventListener("change", syncCompactViewport);
@@ -642,10 +686,7 @@ onBeforeUnmount(() => {
             type="button"
             aria-label="清空搜索"
             title="清空搜索"
-            @click="
-              query = '';
-              focusSearch();
-            "
+            @click="clearSearch()"
           >
             <svg viewBox="0 0 16 16" aria-hidden="true">
               <path d="M4.4 4.4l7.2 7.2M11.6 4.4l-7.2 7.2" />

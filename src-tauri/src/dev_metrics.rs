@@ -45,8 +45,10 @@ pub struct DevMetrics {
 
 /// 采集一次（前端每 1.5s 调一次）
 #[tauri::command]
-pub fn dev_metrics() -> Result<DevMetrics, String> {
-    imp::snapshot()
+pub async fn dev_metrics() -> Result<DevMetrics, String> {
+    tauri::async_runtime::spawn_blocking(imp::snapshot)
+        .await
+        .map_err(|e| format!("采集开发指标失败：{e}"))?
 }
 
 // ---------------- 开发构建：真采集 ----------------
@@ -147,20 +149,22 @@ mod imp {
 
     const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
     const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
-    const PROCESS_VM_READ: u32 = 0x0010;
     /// FILETIME 的 100ns 单位换算成秒
     const FT_PER_SEC: f64 = 10_000_000.0;
     /// FILETIME 起点（1601-01-01）到 Unix 纪元（1970-01-01）的秒数
     const FT_UNIX_OFFSET_SECS: u64 = 11_644_473_600;
 
-    /// 上一次采样：pid → (CPU 时间 100ns, 采样时刻)，用于算差值
-    static PREV: Mutex<Option<HashMap<u32, (u64, Instant)>>> = Mutex::new(None);
+    type PrevSampleMap = HashMap<(u32, u64), (u64, Instant)>;
+    /// 上一次采样：(pid, creation_time) → (CPU 时间 100ns, 采样时刻)，用于算差值
+    static PREV: Mutex<Option<PrevSampleMap>> = Mutex::new(None);
+    static SELF_CREATED_100NS: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
 
     /// 打开进程取统计；打不开（权限/已退出）返回 None
-    fn open_and_sample(pid: u32) -> Option<(u64, u64, u32)> {
+    /// 返回 `(working_set_bytes, cpu_100ns_opt, handles, creation_100ns)`
+    fn open_and_sample(pid: u32) -> Option<(u64, Option<u64>, u32, u64)> {
         // SAFETY: 参数是常量与栈上指针；句柄在使用后立即关闭
         unsafe {
-            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, 0, pid);
+            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
             if h.is_null() {
                 return None;
             }
@@ -185,9 +189,14 @@ mod imp {
             if !ok_mem && !ok_times {
                 return None;
             }
-            let cpu_100ns = k.to_u64() + u.to_u64();
-            // 创建时间也拿得到，但只有宿主进程用它算 uptime
-            Some((mem.working_set_size as u64, cpu_100ns, handles))
+            let cpu_100ns = ok_times.then(|| k.to_u64() + u.to_u64());
+            let created_100ns = if ok_times { c.to_u64() } else { 0 };
+            Some((
+                mem.working_set_size as u64,
+                cpu_100ns,
+                handles,
+                created_100ns,
+            ))
         }
     }
 
@@ -252,32 +261,52 @@ mod imp {
             return Err("进程快照失败（CreateToolhelp32Snapshot）".into());
         }
 
-        // 进程树：从自己出发做 BFS（WebView2 的子进程都是我们的后代）
+        // 进程树：从自己出发做 BFS，校验子进程创建时间 >= 父进程（防 PID 复用）
         let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
         let mut meta: HashMap<u32, (String, u32)> = HashMap::new();
         for (pid, ppid, name, threads) in &all {
             children.entry(*ppid).or_default().push(*pid);
             meta.insert(*pid, (name.clone(), *threads));
         }
+
+        let self_created = *SELF_CREATED_100NS.get_or_init(|| creation_time(me));
+        let mut samples: HashMap<u32, (u64, Option<u64>, u32, u64)> = HashMap::new();
         let mut tree = vec![me];
+        if let Some(sample) = open_and_sample(me) {
+            samples.insert(me, sample);
+        }
         let mut i = 0;
         while i < tree.len() {
             let pid = tree[i];
+            let parent_created = samples
+                .get(&pid)
+                .map(|(_, _, _, c)| *c)
+                .or(if pid == me { self_created } else { None })
+                .unwrap_or(0);
             if let Some(kids) = children.get(&pid) {
                 for k in kids {
-                    if !tree.contains(k) {
-                        tree.push(*k);
+                    if tree.contains(k) {
+                        continue;
+                    }
+                    if let Some(sample) = open_and_sample(*k) {
+                        if sample.3 == 0 || parent_created == 0 || sample.3 >= parent_created {
+                            samples.insert(*k, sample);
+                            tree.push(*k);
+                        }
                     }
                 }
             }
             i += 1;
         }
 
-        // CPU 差值：与上一次采样比较
+        // CPU 差值：先克隆上一次采样后立即释放锁，不持锁跑系统调用
         let now = Instant::now();
-        let mut prev = PREV.lock().map_err(|e| e.to_string())?;
-        let prev_map = prev.clone().unwrap_or_default();
-        let mut current: HashMap<u32, (u64, Instant)> = HashMap::new();
+        let prev_map = PREV
+            .lock()
+            .map_err(|e| e.to_string())?
+            .clone()
+            .unwrap_or_default();
+        let mut current: HashMap<(u32, u64), (u64, Instant)> = HashMap::new();
 
         let mut procs: Vec<ProcUsage> = Vec::new();
         let mut total_rss = 0u64;
@@ -285,11 +314,12 @@ mod imp {
         let mut self_handles = 0u32;
 
         for pid in &tree {
-            let Some((rss, cpu_100ns, handles)) = open_and_sample(*pid) else {
+            let Some(&(rss, cpu_opt, handles, created_100ns)) = samples.get(pid) else {
                 continue;
             };
-            let cpu = match prev_map.get(pid) {
-                Some((prev_cpu, prev_at)) => {
+            let key = (*pid, created_100ns);
+            let cpu = match (cpu_opt, prev_map.get(&key)) {
+                (Some(cpu_100ns), Some((prev_cpu, prev_at))) => {
                     let dt = now.duration_since(*prev_at).as_secs_f64();
                     if dt > 0.05 {
                         (((cpu_100ns.saturating_sub(*prev_cpu)) as f64 / FT_PER_SEC) / dt * 100.0)
@@ -298,9 +328,13 @@ mod imp {
                         0.0
                     }
                 }
-                None => 0.0, // 首次采样没有基线
+                _ => 0.0, // 首次采样或读取失败
             };
-            current.insert(*pid, (cpu_100ns, now));
+            if let Some(cpu_100ns) = cpu_opt {
+                current.insert(key, (cpu_100ns, now));
+            } else if let Some(prev_entry) = prev_map.get(&key) {
+                current.insert(key, *prev_entry);
+            }
             let name = meta
                 .get(pid)
                 .map(|(n, _)| n.clone())
@@ -317,14 +351,13 @@ mod imp {
                 cpu,
             });
         }
-        *prev = Some(current);
-        drop(prev);
+        *PREV.lock().map_err(|e| e.to_string())? = Some(current);
 
         // 宿主自己排最前，其余按内存降序
         procs.sort_by(|a, b| (a.pid != me).cmp(&(b.pid != me)).then(b.rss.cmp(&a.rss)));
 
         let threads = meta.get(&me).map(|(_, t)| *t).unwrap_or(0);
-        let uptime_secs = creation_time(me)
+        let uptime_secs = self_created
             .map(|created| {
                 let now_100ns = SystemTime::now()
                     .duration_since(UNIX_EPOCH)

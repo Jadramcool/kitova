@@ -44,7 +44,7 @@ async function settle() {
 beforeEach(() => {
   apiMocks.quickNoteLoad.mockReset();
   apiMocks.quickNoteSave.mockReset();
-  apiMocks.quickNoteSave.mockResolvedValue(Date.now());
+  apiMocks.quickNoteSave.mockResolvedValue({ savedAt: Date.now(), noteImages: {} });
   for (const mock of Object.values(windowMocks)) mock.mockReset();
   windowMocks.onCloseRequested.mockResolvedValue(() => {});
   windowMocks.onFocusChanged.mockResolvedValue(() => {});
@@ -90,5 +90,46 @@ describe("QuickNoteView", () => {
       version: 3,
       notes: [{ title: "", text: "", images: [] }],
     });
+  });
+
+  it("保存后会将内存中的 data URL 贴图替换为宿主返回的外置图片 URL", async () => {
+    const inlinePng = "data:image/png;base64,iVBORw0KGgo=";
+    const externalUrl = "http://quick-note-image.localhost/abc.png";
+    apiMocks.quickNoteLoad.mockResolvedValueOnce({
+      version: 3,
+      selectedId: "note-1",
+      notes: [
+        {
+          id: "note-1",
+          format: "markdown",
+          title: "带图速记",
+          text: "正文",
+          images: [inlinePng],
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ],
+    });
+    apiMocks.quickNoteSave.mockResolvedValueOnce({
+      savedAt: 100,
+      noteImages: { "note-1": [externalUrl] },
+    });
+
+    const host = mountQuickNote();
+    await settle();
+    await settle();
+
+    const titleInput = host.querySelector<HTMLInputElement>("input.title-input");
+    expect(titleInput).not.toBeNull();
+    if (titleInput) {
+      titleInput.value = "带图速记2";
+      titleInput.dispatchEvent(new Event("input"));
+    }
+    await new Promise((resolve) => window.setTimeout(resolve, 400));
+    await settle();
+
+    expect(apiMocks.quickNoteSave).toHaveBeenCalledOnce();
+    const img = host.querySelector<HTMLImageElement>(".attachments img");
+    expect(img?.getAttribute("src")).toBe(externalUrl);
   });
 });

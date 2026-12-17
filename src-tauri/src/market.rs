@@ -121,6 +121,19 @@ struct MarketIndex {
 
 // ---------------- 内置市场播种 ----------------
 
+fn read_full_or_eof(file: &mut fs::File, buf: &mut [u8], path: &Path) -> Result<usize, String> {
+    let mut total = 0;
+    while total < buf.len() {
+        match file.read(&mut buf[total..]) {
+            Ok(0) => break,
+            Ok(n) => total += n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(format!("读取内置市场资源失败 {}: {e}", path.display())),
+        }
+    }
+    Ok(total)
+}
+
 fn same_file_contents(source: &Path, target: &Path) -> Result<bool, String> {
     let mut left = fs::File::open(source)
         .map_err(|e| format!("读取内置市场资源失败 {}: {e}", source.display()))?;
@@ -129,12 +142,8 @@ fn same_file_contents(source: &Path, target: &Path) -> Result<bool, String> {
     let mut left_buf = [0u8; 64 * 1024];
     let mut right_buf = [0u8; 64 * 1024];
     loop {
-        let left_read = left
-            .read(&mut left_buf)
-            .map_err(|e| format!("读取内置市场资源失败 {}: {e}", source.display()))?;
-        let right_read = right
-            .read(&mut right_buf)
-            .map_err(|e| format!("读取内置市场资源失败 {}: {e}", target.display()))?;
+        let left_read = read_full_or_eof(&mut left, &mut left_buf, source)?;
+        let right_read = read_full_or_eof(&mut right, &mut right_buf, target)?;
         if left_read != right_read || left_buf[..left_read] != right_buf[..right_read] {
             return Ok(false);
         }
@@ -187,6 +196,76 @@ fn copy_market_file_if_changed(source: &Path, target: &Path) -> Result<bool, Str
     Ok(true)
 }
 
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct BundledMarketStamp {
+    app_version: String,
+    index_len: u64,
+    index_sha256: String,
+    packages: Vec<(String, u64)>,
+}
+
+fn build_bundled_stamp(source: &Path) -> Result<BundledMarketStamp, String> {
+    let index_path = source.join("index.json");
+    let index_bytes = fs::read(&index_path)
+        .map_err(|e| format!("读取内置市场索引失败 {}: {e}", index_path.display()))?;
+    let index_len = index_bytes.len() as u64;
+    let index_sha256 = format!("{:x}", Sha256::digest(&index_bytes));
+
+    let mut packages = Vec::new();
+    let source_packages = source.join("packages");
+    if source_packages.is_dir() {
+        for entry in fs::read_dir(&source_packages)
+            .map_err(|e| format!("读取内置市场包目录失败 {}: {e}", source_packages.display()))?
+        {
+            let entry = entry.map_err(|e| format!("读取内置市场包失败: {e}"))?;
+            let path = entry.path();
+            let is_zip = path
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"));
+            if path.is_file() && is_zip {
+                let len = fs::metadata(&path)
+                    .map_err(|e| format!("读取内置市场包大小失败 {}: {e}", path.display()))?
+                    .len();
+                packages.push((entry.file_name().to_string_lossy().into_owned(), len));
+            }
+        }
+    }
+    packages.sort();
+    Ok(BundledMarketStamp {
+        app_version: env!("CARGO_PKG_VERSION").to_string(),
+        index_len,
+        index_sha256,
+        packages,
+    })
+}
+
+fn destination_matches_stamp(destination: &Path, stamp: &BundledMarketStamp) -> bool {
+    let stamp_path = destination.join("bundled-stamp.json");
+    let Ok(raw) = fs::read_to_string(&stamp_path) else {
+        return false;
+    };
+    let Ok(existing) = serde_json::from_str::<BundledMarketStamp>(&raw) else {
+        return false;
+    };
+    if &existing != stamp {
+        return false;
+    }
+    let Ok(index_meta) = fs::metadata(destination.join("index.json")) else {
+        return false;
+    };
+    if index_meta.len() != stamp.index_len {
+        return false;
+    }
+    let dest_packages = destination.join("packages");
+    stamp.packages.iter().all(|(name, len)| {
+        fs::metadata(dest_packages.join(name))
+            .map(|m| m.is_file() && m.len() == *len)
+            .unwrap_or(false)
+    })
+}
+
 /// 把随安装包分发的市场索引和 ZIP 同步到应用数据目录。
 ///
 /// 只覆盖内置市场文件，不删除用户在默认目录中额外放置的文件。
@@ -194,6 +273,11 @@ fn sync_bundled_market(source: &Path, destination: &Path) -> Result<usize, Strin
     let index = source.join("index.json");
     if !index.is_file() {
         return Err(format!("内置市场缺少索引: {}", index.display()));
+    }
+
+    let stamp = build_bundled_stamp(source)?;
+    if destination_matches_stamp(destination, &stamp) {
+        return Ok(0);
     }
 
     let mut changed = usize::from(copy_market_file_if_changed(
@@ -226,6 +310,10 @@ fn sync_bundled_market(source: &Path, destination: &Path) -> Result<usize, Strin
                 }
             }
         }
+    }
+
+    if let Ok(text) = serde_json::to_string(&stamp) {
+        let _ = crate::store::atomic::write(&destination.join("bundled-stamp.json"), text);
     }
 
     Ok(changed)
@@ -312,6 +400,17 @@ fn resolve_market_sources<R: Runtime>(
     Ok(enabled)
 }
 
+fn local_market_path(target: &str) -> Result<String, String> {
+    if target.starts_with("file://") {
+        let url = tauri::Url::parse(target).map_err(|e| format!("本地路径 URL 无效: {e}"))?;
+        let path = url
+            .to_file_path()
+            .map_err(|_| format!("本地路径 URL 无效: {target}"))?;
+        return Ok(path.to_string_lossy().to_string());
+    }
+    Ok(target.to_string())
+}
+
 fn read_local_market_bytes(target: String) -> Result<Vec<u8>, String> {
     let meta = fs::metadata(&target).map_err(|e| format!("读取文件失败: {e}"))?;
     if meta.len() > MAX_DOWNLOAD_BYTES {
@@ -336,7 +435,7 @@ async fn fetch_bytes(target: &str) -> Result<Vec<u8>, String> {
         }
         read_limited(resp).await
     } else {
-        let path = target.strip_prefix("file://").unwrap_or(target).to_string();
+        let path = local_market_path(target)?;
         // 本地清单可能是大 ZIP；metadata + read 都放到阻塞池，避免占住
         // async runtime 的工作线程。
         tauri::async_runtime::spawn_blocking(move || read_local_market_bytes(path))
@@ -406,10 +505,8 @@ fn resolve_download_target(source_location: &str, download: &str) -> Result<Stri
     if Path::new(download).is_absolute() {
         return Ok(download.to_string());
     }
-    let source_path = source_location
-        .strip_prefix("file://")
-        .unwrap_or(source_location);
-    let parent = Path::new(source_path)
+    let source_path = local_market_path(source_location)?;
+    let parent = Path::new(&source_path)
         .parent()
         .ok_or_else(|| "本地市场清单缺少父目录".to_string())?;
     Ok(parent.join(download).to_string_lossy().to_string())
@@ -658,6 +755,10 @@ fn safe_join(root: &Path, rel: &str) -> Result<PathBuf, String> {
 }
 
 fn extract_zip(bytes: &[u8], target: &Path) -> Result<(), String> {
+    extract_zip_with_limit(bytes, target, MAX_UNPACKED_BYTES)
+}
+
+fn extract_zip_with_limit(bytes: &[u8], target: &Path, max_unpacked: u64) -> Result<(), String> {
     let reader = std::io::Cursor::new(bytes);
     let mut archive = zip::ZipArchive::new(reader).map_err(|e| format!("打开压缩包失败: {e}"))?;
     if archive.len() > MAX_ENTRIES {
@@ -710,18 +811,19 @@ fn extract_zip(bytes: &[u8], target: &Path) -> Result<(), String> {
             return Err(format!("压缩包路径越界: {rel}"));
         }
 
-        // ③ 体积上限：先挡单条声明值，再按**实际写出量**累计（防声明造假）
-        if file.size() > MAX_UNPACKED_BYTES {
+        // ③ 体积上限：先挡单条声明值，再按**实际写出量**流式限额（防声明造假 / Zip Bomb）
+        if file.size() > max_unpacked {
             return Err(format!("压缩包条目过大，已拒绝: {rel}"));
         }
+        let remaining = max_unpacked.saturating_sub(unpacked);
         let mut out_file = fs::File::create(&out).map_err(|e| e.to_string())?;
-        let written = std::io::copy(&mut file, &mut out_file).map_err(|e| e.to_string())?;
+        let mut limited = std::io::Read::take(&mut file, remaining.saturating_add(1));
+        let written = std::io::copy(&mut limited, &mut out_file).map_err(|e| e.to_string())?;
+        drop(out_file);
         unpacked = unpacked.saturating_add(written);
-        if unpacked > MAX_UNPACKED_BYTES {
+        if unpacked > max_unpacked {
             let _ = fs::remove_file(&out);
-            return Err(format!(
-                "压缩包解压后超过 {MAX_UNPACKED_BYTES} 字节上限，已中止"
-            ));
+            return Err(format!("压缩包解压后超过 {max_unpacked} 字节上限，已中止"));
         }
     }
     Ok(())
@@ -1032,7 +1134,10 @@ impl MarketInstallManager {
             task.abort();
             return Err("安装任务已被新的操作替代".into());
         }
-        if runtime.status.stage != MarketInstallStage::Downloading {
+        if matches!(
+            runtime.status.stage,
+            MarketInstallStage::Done | MarketInstallStage::Error | MarketInstallStage::Cancelled
+        ) {
             // 极快的失败 / 完成可能在句柄挂上之前就结束，不要留下旧句柄。
             task.abort();
             return Ok(());
@@ -1099,7 +1204,7 @@ async fn fetch_bytes_with_progress(
         }
         Ok(buf)
     } else {
-        let path = target.strip_prefix("file://").unwrap_or(target).to_string();
+        let path = local_market_path(target)?;
         let bytes = tauri::async_runtime::spawn_blocking(move || read_local_market_bytes(path))
             .await
             .map_err(|error| format!("任务调度失败: {error}"))??;
@@ -1174,8 +1279,8 @@ async fn perform_market_install(
         return Ok(());
     }
 
-    // 先关掉旧窗口，避免 Windows 文件锁导致目录替换失败。
-    crate::plugin_window::close_plugin_window(&app, &entry.id);
+    // 先关掉旧窗口及全部后台子窗口，避免 Windows 文件锁导致目录替换失败。
+    crate::plugin_window::close_plugin_all_windows(&app, &entry.id);
 
     // backup-then-replace：旧 dest 先移到隐藏备份，staging rename 成功后才
     // 删除备份；rename 失败则把备份恢复回来，已有插件不会因安装失败被清空。
@@ -1706,5 +1811,55 @@ mod tests {
         assert_eq!(status.stage, MarketInstallStage::Error);
         assert_eq!(status.error.as_deref(), Some("网络失败"));
         assert!(manager.begin(&demo).is_ok());
+    }
+
+    #[test]
+    fn attach_task_keeps_live_task_during_verifying_and_installing() {
+        tauri::async_runtime::block_on(async {
+            let manager = MarketInstallManager::default();
+            let demo = entry("demo", "1.0.0", "src");
+            let (generation, _) = manager.begin(&demo).unwrap();
+            assert!(manager.set_stage(generation, MarketInstallStage::Verifying));
+
+            let (tx, mut rx) = tauri::async_runtime::channel::<()>(1);
+            let handle = tauri::async_runtime::spawn(async move {
+                let _ = rx.recv().await;
+            });
+            manager.attach_task(generation, handle).unwrap();
+            assert!(manager.set_stage(generation, MarketInstallStage::Installing));
+            // 如果 attach_task 错误 abort 了任务，try_send 会因为接收端被 drop 而失败
+            assert!(tx.try_send(()).is_ok());
+            manager.finish(generation, MarketInstallStage::Done, None);
+        });
+    }
+
+    #[test]
+    fn extract_zip_aborts_before_writing_unbounded_payload() {
+        let tmp = std::env::temp_dir().join("kitova-test-zip-limit");
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+
+        let mut buf = std::io::Cursor::new(Vec::new());
+        {
+            let mut writer = zip::ZipWriter::new(&mut buf);
+            let options = zip::write::SimpleFileOptions::default();
+            use std::io::Write as _;
+            writer.start_file("a.txt", options).unwrap();
+            writer.write_all(&[b'A'; 100]).unwrap();
+            writer.start_file("b.txt", options).unwrap();
+            writer.write_all(&[b'B'; 100]).unwrap();
+            writer.finish().unwrap();
+        }
+        let err = extract_zip_with_limit(&buf.into_inner(), &tmp, 128).unwrap_err();
+        assert!(err.contains("上限"), "unexpected error: {err}");
+        assert!(!tmp.join("b.txt").exists());
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn local_market_path_decodes_windows_file_uri() {
+        let parsed = local_market_path("file:///C:/foo%20bar/a.zip").unwrap();
+        let expected = PathBuf::from(r"C:\foo bar\a.zip");
+        assert_eq!(PathBuf::from(parsed), expected);
     }
 }

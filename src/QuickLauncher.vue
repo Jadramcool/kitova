@@ -22,17 +22,23 @@ const track = useHostEvents();
 let unlistenFocus: (() => void) | undefined;
 let preparing = false;
 let disposed = false;
+let panelVisible = false;
+let featuresDirty = false;
 let blurTimer: number | undefined;
 
 async function preparePanel(forceApps = false) {
   if (preparing) return;
   preparing = true;
+  panelVisible = true;
   try {
     panel.value?.reset();
+    if (featuresDirty) {
+      featuresDirty = false;
+      void launcher.refreshFeatures();
+    }
     if (launcher.items.value.length === 0) {
       await launcher.refresh(forceApps);
       await nextTick();
-      panel.value?.reset();
     } else {
       void launcher.refresh(forceApps);
     }
@@ -42,10 +48,15 @@ async function preparePanel(forceApps = false) {
 }
 
 async function hidePanel() {
+  panelVisible = false;
   try {
     await launcherResults.clear();
   } finally {
-    await win.hide();
+    try {
+      await win.hide();
+    } catch {
+      /* 窗口已关闭时忽略 */
+    }
   }
 }
 
@@ -95,17 +106,30 @@ function onBlur() {
 }
 
 function onWindowKey(event: KeyboardEvent) {
+  if (event.isComposing) return;
   if (event.key === "Escape") {
     event.preventDefault();
     void hidePanel();
   }
 }
 
+function markFeaturesDirtyOrRefresh() {
+  if (!panelVisible) {
+    featuresDirty = true;
+    return;
+  }
+  void launcher.refreshFeatures();
+}
+
 onMounted(async () => {
-  track(await listen(EVENTS.PLUGINS_CHANGED, () => void launcher.refreshFeatures()));
-  track(await listen(EVENTS.TOOLBOX_CHANGED, () => void launcher.refreshFeatures()));
+  track(await listen(EVENTS.PLUGINS_CHANGED, markFeaturesDirtyOrRefresh));
+  track(await listen(EVENTS.TOOLBOX_CHANGED, markFeaturesDirtyOrRefresh));
   const focusUnlisten = await win.onFocusChanged(({ payload }) => {
-    if (!disposed && payload) void preparePanel();
+    if (!disposed && payload) {
+      window.clearTimeout(blurTimer);
+      blurTimer = undefined;
+      void preparePanel();
+    }
   });
   if (disposed) {
     focusUnlisten();

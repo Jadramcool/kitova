@@ -11,6 +11,7 @@ const emit = defineEmits<{
 }>();
 
 let syncing = false;
+let lastEmittedMarkdown: string | null = null;
 
 const editor = useEditor({
   content: props.modelValue,
@@ -40,19 +41,33 @@ const editor = useEditor({
         file.type.startsWith("image/"),
       );
       if (!files.length) return false;
+      event.stopPropagation();
       emit("image-files", files);
       return true;
     },
   },
+  onCreate: ({ editor: created }) => {
+    if (props.modelValue !== created.getMarkdown()) {
+      syncing = true;
+      created.commands.setContent(props.modelValue, {
+        contentType: "markdown",
+        emitUpdate: false,
+      });
+      syncing = false;
+    }
+  },
   onUpdate: ({ editor: current }) => {
     if (syncing) return;
-    emit("update:modelValue", current.getMarkdown());
+    const md = current.getMarkdown();
+    lastEmittedMarkdown = md;
+    emit("update:modelValue", md);
   },
 });
 
 watch(
   () => props.modelValue,
   (value) => {
+    if (value === lastEmittedMarkdown) return;
     if (!editor.value) return;
     const current = editor.value.getMarkdown();
     if (value === current) return;

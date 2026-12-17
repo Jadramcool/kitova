@@ -80,7 +80,7 @@ export function useLauncher() {
   function persistCache() {
     writeLauncherCache({
       version: 1,
-      apps: apps.value,
+      apps: apps.value.map((app) => (app.icon?.startsWith("data:") ? { ...app, icon: null } : app)),
       features: features.value,
       pinnedIds: pinnedIds.value,
       revision,
@@ -103,7 +103,6 @@ export function useLauncher() {
       features.value = catalog;
       featuresLoaded = true;
       featureError.value = "";
-      persistCache();
     } catch (cause) {
       if (sequence !== featureRequest) return;
       featuresLoaded = false;

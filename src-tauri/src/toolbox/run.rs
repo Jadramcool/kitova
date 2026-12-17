@@ -269,13 +269,11 @@ pub fn hidden_windows() -> Vec<super::hidden::HiddenWindow> {
 #[tauri::command]
 pub fn restore_hidden_window(hwnd: i64) -> Result<String, String> {
     let entry = super::hidden::find(hwnd).ok_or_else(|| "这条记录已经失效".to_string())?;
-    if let Err(e) = crate::platform::win32::show_window(entry.hwnd as isize) {
-        // 窗口已关闭 / 句柄被回收：这条记录再点也不会成功，留着只会让用户反复试
-        if !super::hidden::alive(&entry) {
-            let _ = super::hidden::forget(hwnd);
-        }
-        return Err(e);
+    if !super::hidden::alive(&entry) {
+        let _ = super::hidden::forget(hwnd);
+        return Err("目标窗口已关闭或失效".into());
     }
+    crate::platform::win32::show_window(entry.hwnd as isize)?;
     super::hidden::forget(hwnd)?;
     Ok(super::hidden::restored_message(&entry))
 }

@@ -104,7 +104,10 @@ pub fn toggle_quick<R: Runtime>(app: &AppHandle<R>) {
             Ok(true) => {
                 let _ = window.hide();
             }
-            _ => show_quick_window(&window),
+            _ => {
+                crate::launcher_provider::warm_providers_async(app.clone());
+                show_quick_window(&window);
+            }
         }
         return;
     }
@@ -117,6 +120,7 @@ pub fn toggle_quick<R: Runtime>(app: &AppHandle<R>) {
     }
 
     // 热键回调运行在主线程，窗口创建必须挪到独立线程，否则会与事件循环互相等待。
+    crate::launcher_provider::warm_providers_async(app.clone());
     let app2 = app.clone();
     std::thread::spawn(move || {
         let _guard = QuickCreationGuard;
@@ -633,9 +637,18 @@ pub fn register_all<R: Runtime>(app: &AppHandle<R>) -> Result<Vec<HotkeyStatus>,
                         // 打开插件动作都在 `run` 里各自分派，热键不必重复一套规则
                         match crate::toolbox::run::run(&app2, &source) {
                             Ok(msg) => {
-                                // 隐藏 / 唤回会改动「已隐藏的窗口」列表，通知工具箱刷新
-                                let disabled = crate::store::toolbox::load(&app2).total_disabled();
-                                crate::bus::toolbox_changed(&app2, disabled);
+                                // 仅隐藏 / 唤回窗口会改动「已隐藏的窗口」列表，避免每次热键都触发全量刷新风暴
+                                let changes_hidden = source.plugin_id
+                                    == crate::system_plugin::SYSTEM_PLUGIN_ID
+                                    && matches!(
+                                        source.feature_id.as_str(),
+                                        "hide-window" | "restore-window"
+                                    );
+                                if changes_hidden {
+                                    let disabled =
+                                        crate::store::toolbox::load(&app2).total_disabled();
+                                    crate::bus::toolbox_changed(&app2, disabled);
+                                }
                                 eprintln!("[Kitova] 功能热键 {label}: {msg}");
                             }
                             Err(e) => eprintln!("[Kitova] 功能热键 {label} 执行失败: {e}"),

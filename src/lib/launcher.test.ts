@@ -4,6 +4,7 @@ import type { CatalogEntry } from "../types/toolbox";
 import {
   browseLauncherItems,
   buildLauncherItems,
+  ensurePinyinLoaded,
   moveLauncherSelection,
   rankLauncherItems,
   rankLauncherItemsForInput,
@@ -92,10 +93,26 @@ describe("launcher catalog", () => {
     expect(list[0].notice).toContain("授权");
   });
 
-  it("searches Chinese names by full pinyin and initials", () => {
+  it("searches Chinese names by full pinyin and initials", async () => {
+    await ensurePinyinLoaded();
     const list = buildLauncherItems([app()], [], []);
     expect(rankLauncherItems(list, "weixin")[0]?.name).toBe("微信");
     expect(rankLauncherItems(list, "wx")[0]?.name).toBe("微信");
+  });
+
+  it("matches CJK and ASCII names cleanly even before pinyin loads", () => {
+    const list = buildLauncherItems(
+      [
+        app(),
+        item({ key: "app:code", name: "Code" }).kind === "app"
+          ? app({ id: "app:code", name: "Code" })
+          : app(),
+      ],
+      [],
+      [],
+    );
+    expect(rankLauncherItems(list, "微")[0]?.name).toBe("微信");
+    expect(rankLauncherItems(list, "code")[0]?.name).toBe("Code");
   });
 
   it("puts an exact name match before a partial match", () => {
@@ -196,5 +213,15 @@ describe("launcher catalog", () => {
     );
     const ranked = rankLauncherItemsForInput(list, "", ["text", "json"]);
     expect(ranked.map((entry) => entry.name)).toEqual(["JSON 工具", "文本转换"]);
+  });
+
+  it("matches description/origin/keywords case-insensitively", () => {
+    const list = buildLauncherItems(
+      [app({ id: "app:alpha", name: "Alpha", keywords: ["Docker-Compose"] })],
+      [],
+      [],
+    );
+    expect(rankLauncherItems(list, "docker-compose")).toHaveLength(1);
+    expect(rankLauncherItems(list, "DOCKER-COMPOSE")).toHaveLength(1);
   });
 });

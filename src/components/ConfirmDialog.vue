@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, ref, useId, watch } from "vue";
+import { nextTick, onBeforeUnmount, onDeactivated, ref, useId, watch } from "vue";
 
 const props = withDefaults(
   defineProps<{
@@ -73,6 +73,14 @@ watch(() => props.open, syncOpen);
 onBeforeUnmount(() => {
   dialog.value?.close();
   returnFocus?.focus();
+});
+
+onDeactivated(() => {
+  if (props.open) {
+    dialog.value?.close();
+    returnFocus = null;
+    if (!props.busy) emit("cancel");
+  }
 });
 </script>
 

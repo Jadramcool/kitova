@@ -267,7 +267,9 @@ impl UpdaterManager {
             UpdateStage::Checking => {
                 return Err("正在检查更新，暂时无法取消".into());
             }
-            _ => {}
+            _ => {
+                runtime.downloaded = None;
+            }
         }
         Ok(Self::snapshot_locked(&runtime))
     }
@@ -292,7 +294,7 @@ impl UpdaterManager {
         Ok((update, bytes, generation))
     }
 
-    fn fail_install(&self, generation: u64, bytes: Vec<u8>, error: String) -> UpdateStatus {
+    fn fail_install(&self, generation: u64, _bytes: Vec<u8>, error: String) -> UpdateStatus {
         let Ok(mut runtime) = self.lock() else {
             return UpdateStatus {
                 stage: UpdateStage::Error,
@@ -303,7 +305,7 @@ impl UpdaterManager {
         if runtime.generation == generation {
             runtime.status.stage = UpdateStage::Error;
             runtime.status.error = Some(error);
-            runtime.downloaded = Some(bytes);
+            runtime.downloaded = None;
         }
         Self::snapshot_locked(&runtime)
     }

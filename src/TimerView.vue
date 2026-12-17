@@ -8,6 +8,7 @@ import {
   DEFAULT_TIMER_SETTINGS,
   clockProgress,
   formatClock,
+  formatStopwatch,
   nextPomodoroPhase,
   phaseSeconds,
   sanitizeTimerSettings,
@@ -144,8 +145,16 @@ function viewSnapshot() {
   };
 }
 
+function safeStorageSet(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    /* localStorage 不可用或配额已满时忽略持久化 */
+  }
+}
+
 function rememberView() {
-  if (ready) localStorage.setItem(viewKey, JSON.stringify(viewSnapshot()));
+  if (ready) safeStorageSet(viewKey, JSON.stringify(viewSnapshot()));
 }
 watch(
   [
@@ -166,6 +175,7 @@ let tickTimer: number | undefined;
 let finishPulseTimer: number | undefined;
 let unlistenFinished: (() => void) | undefined;
 let disposed = false;
+let pendingIntentRefresh = false;
 
 const isTimerMode = computed(() => mode.value !== "stopwatch");
 const stopwatchNowMs = computed(
@@ -176,7 +186,9 @@ const stopwatchNowMs = computed(
       : 0),
 );
 const displayTime = computed(() =>
-  mode.value === "stopwatch" ? formatClock(stopwatchNowMs.value) : formatClock(remainingMs.value),
+  mode.value === "stopwatch"
+    ? formatStopwatch(stopwatchNowMs.value)
+    : formatClock(remainingMs.value),
 );
 const progress = computed(() =>
   mode.value === "stopwatch"
@@ -223,11 +235,11 @@ const ringStyle = computed(() => ({
 
 function saveSettings() {
   settings.value = sanitizeTimerSettings(settings.value);
-  localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings.value));
+  safeStorageSet(SETTINGS_KEY, JSON.stringify(settings.value));
 }
 
 function persistSessions() {
-  localStorage.setItem(SESSIONS_KEY, String(completedWorkSessions.value));
+  safeStorageSet(SESSIONS_KEY, String(completedWorkSessions.value));
 }
 
 function currentCycle(): TimerSchedule["cycle"] {
@@ -357,7 +369,7 @@ function stopTickTimer() {
 }
 
 function syncTickTimer() {
-  if (disposed || !running.value) {
+  if (disposed || !running.value || document.hidden) {
     stopTickTimer();
     return;
   }
@@ -365,13 +377,21 @@ function syncTickTimer() {
   tick();
   setDocumentTitle();
   tickTimer = window.setInterval(() => {
-    if (disposed || !running.value) {
+    if (disposed || !running.value || document.hidden) {
       stopTickTimer();
       return;
     }
     tick();
     setDocumentTitle();
   }, 200);
+}
+
+function onVisibilityChange() {
+  if (document.hidden) {
+    stopTickTimer();
+  } else {
+    syncTickTimer();
+  }
 }
 
 watch(running, syncTickTimer, { immediate: true });
@@ -556,12 +576,15 @@ function onPreferencesChanged() {
 }
 
 async function refreshNotificationIntent() {
-  if (!scheduleRevision.value || busy.value) return;
+  if (!scheduleRevision.value) return;
+  if (busy.value) {
+    pendingIntentRefresh = true;
+    return;
+  }
   busy.value = true;
   try {
-    const nextRemaining = Math.max(1_000, endAtMs.value - Date.now());
+    const nextRemaining = Math.min(totalMs.value, Math.max(1_000, endAtMs.value - Date.now()));
     const kind = scheduleKind();
-    await api.timerCancel();
     const schedule = await api.timerSchedule(
       kind,
       nextRemaining,
@@ -581,6 +604,10 @@ async function refreshNotificationIntent() {
     remainingMs.value = Math.max(0, endAtMs.value - Date.now());
   } finally {
     busy.value = false;
+    if (pendingIntentRefresh && !disposed) {
+      pendingIntentRefresh = false;
+      void refreshNotificationIntent();
+    }
   }
 }
 
@@ -624,11 +651,7 @@ async function restoreSchedule() {
         finishTimer(scheduleRevision.value);
         return;
       }
-      if (
-        mode.value !== "stopwatch" &&
-        running.value &&
-        (scheduleRevision.value === 0 || overdue)
-      ) {
+      if (mode.value !== "stopwatch" && running.value) {
         scheduleRevision.value = 0;
         endAtMs.value = 0;
         running.value = false;
@@ -659,12 +682,15 @@ async function restoreSchedule() {
 }
 
 function setDocumentTitle() {
-  document.title =
+  const nextTitle =
     mode.value === "stopwatch"
       ? `${displayTime.value} · 秒表`
       : running.value
         ? `${displayTime.value} · ${stageLabel.value}`
         : "计时器 · Kitova";
+  if (document.title !== nextTitle) {
+    document.title = nextTitle;
+  }
 }
 
 function handleShortcut(event: KeyboardEvent) {
@@ -693,6 +719,7 @@ function handleShortcut(event: KeyboardEvent) {
 
 onMounted(async () => {
   window.addEventListener("keydown", handleShortcut);
+  document.addEventListener("visibilitychange", onVisibilityChange);
   const stopFinished = await listen<TimerFinishedPayload>(EVENTS.TIMER_FINISHED, async (event) => {
     if (disposed) return;
     finishTimer(event.payload.revision);
@@ -714,6 +741,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   disposed = true;
   window.removeEventListener("keydown", handleShortcut);
+  document.removeEventListener("visibilitychange", onVisibilityChange);
   stopTickTimer();
   window.clearTimeout(finishPulseTimer);
   unlistenFinished?.();
@@ -986,8 +1014,8 @@ onBeforeUnmount(() => {
             <ol v-else class="lap-list">
               <li v-for="lap in laps" :key="lap.index">
                 <span class="lap-index">#{{ lap.index }}</span>
-                <span class="lap-split">{{ formatClock(lap.splitMs) }}</span>
-                <span class="lap-total">{{ formatClock(lap.totalMs) }}</span>
+                <span class="lap-split">{{ formatStopwatch(lap.splitMs) }}</span>
+                <span class="lap-total">{{ formatStopwatch(lap.totalMs) }}</span>
               </li>
             </ol>
             <button

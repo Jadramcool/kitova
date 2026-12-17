@@ -47,6 +47,10 @@ impl Sidecar {
                 return;
             }
             let Ok(value) = serde_json::from_str::<Value>(line) else {
+                eprintln!(
+                    "[Kitova] 原生进程返回了无法解析的 JSON 行（长度 {} 字节）",
+                    line.len()
+                );
                 return;
             };
             let Some(req_id) = value.get("id").and_then(|x| x.as_u64()) else {
@@ -65,13 +69,16 @@ impl Sidecar {
             }
         });
 
-        // 进程退出 → 所有等待者快速失败
+        // stdout EOF 表示主响应通道已关闭 → 所有等待者快速失败（忽略 stderr 提前关闭）
         let pending_eof = Arc::clone(&pending);
         let healthy = Arc::new(AtomicBool::new(true));
         let healthy_eof = Arc::clone(&healthy);
         let eof_reported = Arc::new(AtomicBool::new(false));
         let name_eof = name.to_string();
-        let on_eof: EofHandler = Box::new(move |_stream| {
+        let on_eof: EofHandler = Box::new(move |stream| {
+            if stream != OutputStream::Stdout {
+                return;
+            }
             if eof_reported.swap(true, Ordering::SeqCst) {
                 return;
             }
@@ -122,10 +129,16 @@ impl Sidecar {
     ) -> Result<Value, String> {
         let req_id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = sync_channel(1);
-        self.pending
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .insert(req_id, tx);
+        {
+            let mut pending = self
+                .pending
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            if !self.healthy.load(Ordering::SeqCst) {
+                return Err("原生进程已退出".into());
+            }
+            pending.insert(req_id, tx);
+        }
 
         let request = serde_json::json!({
             "jsonrpc": "2.0",
@@ -136,6 +149,7 @@ impl Sidecar {
         if let Err(e) = self.process.write_line(&request.to_string()) {
             // 写失败（管道已断）必须摘掉等待槽：否则这个 SyncSender 会永久留在
             // pending 里，每次失败漏一个，直到进程 EOF 才被 drain —— 无界增长。
+            self.healthy.store(false, Ordering::SeqCst);
             self.pending
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())

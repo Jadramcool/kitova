@@ -175,16 +175,18 @@ export function sortDisks(disks: SystemDiskInfo[]): SystemDiskInfo[] {
   );
 }
 
+const clockFormatter = new Intl.DateTimeFormat("zh-CN", {
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hour12: false,
+});
+
 export function formatClock(unixMs: number): string {
   if (!Number.isFinite(unixMs) || unixMs <= 0) return "未知";
-  return new Intl.DateTimeFormat("zh-CN", {
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-  }).format(new Date(unixMs));
+  return clockFormatter.format(new Date(unixMs));
 }
 
 /** 生成适合贴进 issue / 聊天窗口的纯文本系统摘要。 */

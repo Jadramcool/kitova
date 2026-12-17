@@ -62,7 +62,7 @@ mod imp {
     use winreg::enums::HKEY_LOCAL_MACHINE;
     use winreg::RegKey;
 
-    use super::super::{round_one, BatterySnapshot, DisplaySnapshot};
+    use super::super::{BatterySnapshot, DisplaySnapshot};
 
     const DISPLAY_CLASS_GUID: &str =
         r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}";
@@ -324,7 +324,7 @@ mod imp {
             });
         let health_percent = design_capacity_mwh
             .zip(full_charge_capacity_mwh)
-            .map(|(design, full)| round_one(full as f64 / design as f64 * 100.0))
+            .map(|(design, full)| super::super::round_reading(full as f64 / design as f64 * 100.0))
             .filter(|value| *value > 0.0 && *value <= 150.0);
         let charge_percent = (present && status.BatteryLifePercent <= 100)
             .then_some(status.BatteryLifePercent)
@@ -375,7 +375,11 @@ mod imp {
             return None;
         }
 
-        let mut buffer = vec![0u8; required_size as usize];
+        let offset = std::mem::offset_of!(SP_DEVICE_INTERFACE_DETAIL_DATA_W, DevicePath);
+        if (required_size as usize) <= offset {
+            return None;
+        }
+        let mut buffer = vec![0u32; (required_size as usize).div_ceil(size_of::<u32>())];
         let detail = buffer.as_mut_ptr() as *mut SP_DEVICE_INTERFACE_DETAIL_DATA_W;
         unsafe {
             (*detail).cbSize = if size_of::<usize>() == 8 { 8 } else { 6 };
@@ -395,11 +399,17 @@ mod imp {
         }
 
         let path = unsafe { (*detail).DevicePath.as_ptr() };
+        let max_u16 = (required_size as usize - offset) / size_of::<u16>();
         let mut length = 0usize;
-        while length < required_size as usize / 2 && unsafe { *path.add(length) } != 0 {
+        while length < max_u16 && unsafe { *path.add(length) } != 0 {
             length += 1;
         }
-        (length > 0).then(|| unsafe { std::slice::from_raw_parts(path, length + 1) }.to_vec())
+        if length == 0 {
+            return None;
+        }
+        let mut result = unsafe { std::slice::from_raw_parts(path, length) }.to_vec();
+        result.push(0);
+        Some(result)
     }
 
     fn open_battery_device(path: &[u16]) -> Option<BatteryDevice> {
@@ -629,7 +639,25 @@ mod imp {
         })
     }
 
+    type RefreshCacheKey = (String, u32, u32, u32);
+
     fn max_refresh_hz(device_name: &[u16], current: &DEVMODEW) -> u32 {
+        static CACHE: std::sync::OnceLock<std::sync::Mutex<HashMap<RefreshCacheKey, u32>>> =
+            std::sync::OnceLock::new();
+        let len = device_name
+            .iter()
+            .position(|&c| c == 0)
+            .unwrap_or(device_name.len());
+        let key: RefreshCacheKey = (
+            String::from_utf16_lossy(&device_name[..len]),
+            current.dmPelsWidth,
+            current.dmPelsHeight,
+            current.dmBitsPerPel,
+        );
+        let cache = CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+        if let Some(&cached) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+            return cached;
+        }
         let mut maximum = current.dmDisplayFrequency;
         let mut index = 0u32;
         while index < 2048 {
@@ -649,6 +677,10 @@ mod imp {
             }
             index += 1;
         }
+        cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key, maximum);
         maximum
     }
 

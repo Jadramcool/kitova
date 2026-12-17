@@ -31,6 +31,14 @@ export default defineConfig({
     minify: "esbuild",
     sourcemap: false,
     outDir: "dist",
+    // 插件图标共 88 个小 SVG，默认 4 KiB 阈值会把全部 SVG 内联进 ToolIcon.js（~123 KB）。
+    // 禁止内联 plugin-icons 后，WebView2 仅按当前页面实际渲染的图标加载本地静态资源。
+    assetsInlineLimit(filePath) {
+      if (filePath.replace(/\\/g, "/").includes("/src/assets/plugin-icons/")) {
+        return false;
+      }
+      return undefined;
+    },
     rollupOptions: {
       output: {
         // 所有窗口共享的框架依赖单独稳定成块；页面与内建工具继续按动态 import 分块。

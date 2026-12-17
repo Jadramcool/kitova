@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   clockProgress,
   formatClock,
+  formatStopwatch,
   nextPomodoroPhase,
   sanitizeTimerSettings,
   secondsFromParts,
@@ -14,6 +15,10 @@ describe("timer helpers", () => {
     expect(formatClock(59_001)).toBe("01:00");
     expect(formatClock(3_661_000)).toBe("01:01:01");
     expect(formatClock(65_000, true)).toBe("00:01:05");
+    expect(formatStopwatch(1)).toBe("00:00");
+    expect(formatStopwatch(999)).toBe("00:00");
+    expect(formatStopwatch(1_000)).toBe("00:01");
+    expect(formatStopwatch(65_999, true)).toBe("00:01:05");
   });
 
   it("splits and combines time parts safely", () => {

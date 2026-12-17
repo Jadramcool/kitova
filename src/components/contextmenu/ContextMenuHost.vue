@@ -30,6 +30,7 @@ async function focusItem(index: number) {
 async function placeMenu() {
   activeIndex.value = -1;
   await nextTick();
+  if (!isOpen.value) return;
   const rect = menuEl.value?.getBoundingClientRect();
   placedPosition.value = clampMenuPosition(
     position.value.x,
@@ -51,6 +52,7 @@ function activate(item: ContextMenuItem) {
 function onKeydown(event: KeyboardEvent) {
   if (event.key === "Escape") {
     event.preventDefault();
+    event.stopPropagation();
     closeContextMenu();
     return;
   }

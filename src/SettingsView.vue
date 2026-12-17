@@ -2,6 +2,8 @@
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { listen } from "@tauri-apps/api/event";
 import { api } from "./api";
+
+defineOptions({ name: "SettingsView" });
 import { useDensity, type Density } from "./composables/useDensity";
 import { useFontScale, type FontScale } from "./composables/useFontScale";
 import { useHostEvents } from "./composables/useHostEvents";

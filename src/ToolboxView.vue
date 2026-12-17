@@ -1,5 +1,15 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import {
+  computed,
+  nextTick,
+  onActivated,
+  onBeforeUnmount,
+  onDeactivated,
+  onMounted,
+  ref,
+  shallowRef,
+  watch,
+} from "vue";
 import { listen } from "@tauri-apps/api/event";
 import { useHostEvents } from "./composables/useHostEvents";
 import { useRecentTools } from "./composables/useRecentTools";
@@ -319,17 +329,24 @@ function permissionText(entry: CatalogEntry): string {
  * 不合并的话同一份目录要连算好几遍 —— 每遍都是磁盘读 + 全量插件克隆，
  * 而结果是一样的。排到下一个任务里执行，整批事件只跑一次。
  */
+let active = true;
+let dirty = false;
 let pending: number | undefined;
 
 function scheduleSync() {
+  if (!active) {
+    dirty = true;
+    return;
+  }
   if (pending !== undefined) return;
   pending = window.setTimeout(() => {
     pending = undefined;
     void refresh();
+    void refreshHidden();
   }, 0);
 }
 
-/** 宿主事件监听：切页会销毁组件，必须随组件注销（见 composables/useHostEvents） */
+/** 宿主事件监听：切页会缓存或销毁组件，必须随组件注销（见 composables/useHostEvents） */
 const track = useHostEvents();
 
 onMounted(async () => {
@@ -338,6 +355,21 @@ onMounted(async () => {
   track(await listen(EVENTS.PLUGINS_CHANGED, () => scheduleSync()));
   // 在本页之外（插件页）改了开关时同步
   track(await listen(EVENTS.TOOLBOX_CHANGED, () => scheduleSync()));
+});
+
+onDeactivated(() => {
+  active = false;
+  window.clearTimeout(pending);
+  pending = undefined;
+});
+
+onActivated(() => {
+  active = true;
+  if (dirty) {
+    dirty = false;
+    void refresh();
+    void refreshHidden();
+  }
 });
 
 onBeforeUnmount(() => {

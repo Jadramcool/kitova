@@ -273,4 +273,14 @@ describe("QuickLauncher 实时插件查询", () => {
     expect(api.launcherClear).toHaveBeenCalled();
     expect(host.hide).toHaveBeenCalled();
   });
+
+  it("IME 组字期间按 Escape 不会隐藏快捷面板", async () => {
+    await mountLauncher();
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", isComposing: true, bubbles: true }),
+    );
+    await flushMicrotasks();
+
+    expect(host.hide).not.toHaveBeenCalled();
+  });
 });

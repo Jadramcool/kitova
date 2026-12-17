@@ -16,7 +16,7 @@ use std::path::Path;
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex};
 
-const MAX_LINE_BYTES: usize = 1024 * 1024;
+const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
 
 /// 输出流来源
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -40,11 +40,76 @@ pub type LineHandler = Box<dyn Fn(OutputStream, &str) + Send + Sync + 'static>;
 /// 流结束回调（进程退出 / 管道关闭）
 pub type EofHandler = Box<dyn Fn(OutputStream) + Send + Sync + 'static>;
 
+/// Windows Job Object 句柄：把子进程及其派生孙进程绑在同一作业中，
+/// 关闭句柄或调用 `terminate` 时由内核直接回收整棵进程树。
+#[cfg(windows)]
+struct JobHandle {
+    raw: windows_sys::Win32::Foundation::HANDLE,
+}
+
+#[cfg(windows)]
+unsafe impl Send for JobHandle {}
+
+#[cfg(windows)]
+unsafe impl Sync for JobHandle {}
+
+#[cfg(windows)]
+impl JobHandle {
+    fn attach(child: &Child) -> Option<Self> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::JobObjects::{
+            AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+            SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        };
+
+        let raw = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        if raw.is_null() {
+            return None;
+        }
+        let handle = Self { raw };
+        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        let ok = unsafe {
+            SetInformationJobObject(
+                handle.raw,
+                JobObjectExtendedLimitInformation,
+                &info as *const _ as *const _,
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            )
+        };
+        if ok == 0 {
+            return None;
+        }
+        let assigned = unsafe { AssignProcessToJobObject(handle.raw, child.as_raw_handle() as _) };
+        if assigned == 0 {
+            return None;
+        }
+        Some(handle)
+    }
+
+    fn terminate(&self) -> bool {
+        use windows_sys::Win32::System::JobObjects::TerminateJobObject;
+        unsafe { TerminateJobObject(self.raw, 1) != 0 }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for JobHandle {
+    fn drop(&mut self) {
+        unsafe {
+            windows_sys::Win32::Foundation::CloseHandle(self.raw);
+        }
+    }
+}
+
 /// 一个子进程（低层封装）
 pub struct Process {
     name: String,
     child: Mutex<Child>,
     stdin: Mutex<Option<ChildStdin>>,
+    #[cfg(windows)]
+    job: Option<JobHandle>,
 }
 
 impl Process {
@@ -92,6 +157,9 @@ impl Process {
             .spawn()
             .map_err(|e| format!("启动进程失败（{}）: {e}", program.display()))?;
 
+        #[cfg(windows)]
+        let job = JobHandle::attach(&child);
+
         let stdin = child.stdin.take().ok_or("无法获取子进程 stdin")?;
         let stdout = child.stdout.take().ok_or("无法获取子进程 stdout")?;
         let stderr = child.stderr.take().ok_or("无法获取子进程 stderr")?;
@@ -110,6 +178,8 @@ impl Process {
             name: name.to_string(),
             child: Mutex::new(child),
             stdin: Mutex::new(Some(stdin)),
+            #[cfg(windows)]
+            job,
         })
     }
 
@@ -166,23 +236,37 @@ impl Process {
         let _ = child.wait();
     }
 
-    /// 杀掉整个进程树。Windows 用 `taskkill /T /F` 连同脚本派生的子进程一起回收；
+    /// 杀掉整个进程树。Windows 优先通过 Job Object (`TerminateJobObject`) 由内核回收
+    /// 整棵进程树（包括已退出父进程残留的孙进程），失败时回退到 `taskkill /T /F`；
     /// 其它平台退化为只杀直接子进程。
     pub fn kill_tree(&self) {
-        if !self.is_alive() {
-            return;
-        }
-        let pid = self.pid();
         #[cfg(windows)]
         {
+            if let Some(job) = &self.job {
+                if job.terminate() {
+                    self.kill();
+                    return;
+                }
+            }
+            if !self.is_alive() {
+                return;
+            }
+            let pid = self.pid();
             use std::os::windows::process::CommandExt;
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             let _ = Command::new("taskkill")
                 .args(["/PID", &pid.to_string(), "/T", "/F"])
                 .creation_flags(CREATE_NO_WINDOW)
                 .output();
+            self.kill();
         }
-        self.kill();
+        #[cfg(not(windows))]
+        {
+            if !self.is_alive() {
+                return;
+            }
+            self.kill();
+        }
     }
 }
 
@@ -297,7 +381,7 @@ impl TaskManager {
             .unwrap_or_else(|error| error.into_inner())
             .remove(name)
         {
-            p.kill();
+            p.kill_tree();
         }
     }
 
@@ -333,7 +417,7 @@ impl TaskManager {
             .map(|(_, p)| p)
             .collect();
         for p in drained {
-            p.kill();
+            p.kill_tree();
         }
     }
 }
@@ -485,5 +569,24 @@ mod tests {
         mgr.stop("t");
         assert!(mgr.running().is_empty());
         mgr.kill_all();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_process_attaches_job_object_and_kill_tree_terminates_cleanly() {
+        let noop_line: LineHandler = Box::new(|_, _| {});
+        let noop_eof: EofHandler = Box::new(|_| {});
+        let proc = Process::spawn(
+            "job-test",
+            Path::new("cmd.exe"),
+            &["/C".to_string(), "ping -n 30 127.0.0.1 >nul".to_string()],
+            &std::env::temp_dir(),
+            noop_line,
+            noop_eof,
+        )
+        .unwrap();
+        assert!(proc.job.is_some());
+        proc.kill_tree();
+        assert!(!proc.is_alive());
     }
 }

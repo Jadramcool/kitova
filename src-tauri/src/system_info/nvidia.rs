@@ -55,7 +55,7 @@ mod imp {
     const NVML_SUCCESS: i32 = 0;
     const NVML_TEMPERATURE_GPU: u32 = 0;
     const MAX_DEVICES: u32 = 16;
-    const MAX_NVIDIA_GPU_POWER_MW: u32 = 200_000;
+    const MAX_NVIDIA_GPU_POWER_MW: u32 = 1_000_000;
 
     #[repr(C)]
     #[derive(Default)]
@@ -155,6 +155,7 @@ mod imp {
             {
                 return None;
             }
+            name[name.len() - 1] = 0;
             let name = unsafe { CStr::from_ptr(name.as_ptr()) }
                 .to_string_lossy()
                 .trim()

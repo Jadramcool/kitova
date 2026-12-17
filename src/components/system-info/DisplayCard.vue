@@ -89,6 +89,21 @@ function maxRefreshLabel(display: SystemDisplayInfo): string | null {
   }
   return `最高 ${display.maxRefreshHz} Hz`;
 }
+
+const displayCards = computed(() =>
+  props.displays.map((display, index) => ({
+    display,
+    key: displayKey(display),
+    index: index + 1,
+    shortId: shortDisplayId(display.deviceId),
+    mode: modeLabel(display),
+    maxRefresh: maxRefreshLabel(display),
+    hdr: hdrLabel(display),
+    colorDepth: colorDepthLabel(display),
+    orientation: orientationLabel(display),
+    adapter: adapterLabel(display),
+  })),
+);
 </script>
 
 <template>
@@ -139,44 +154,38 @@ function maxRefreshLabel(display: SystemDisplayInfo): string | null {
 
     <div class="display-list">
       <article
-        v-for="(display, index) in displays"
-        :key="displayKey(display)"
+        v-for="item in displayCards"
+        :key="item.key"
         class="display-entry"
-        :class="{ active: activeDisplayId === displayKey(display) }"
-        @pointerenter="activeDisplayId = displayKey(display)"
+        :class="{ active: activeDisplayId === item.key }"
+        @pointerenter="activeDisplayId = item.key"
         @pointerleave="activeDisplayId = null"
       >
         <div class="display-entry-head">
-          <span class="display-index">{{ index + 1 }}</span>
-          <strong :title="display.name">{{ display.name }}</strong>
-          <span v-if="display.primary" class="display-primary">主屏</span>
-          <span class="display-device">{{ shortDisplayId(display.deviceId) }}</span>
+          <span class="display-index">{{ item.index }}</span>
+          <strong :title="item.display.name">{{ item.display.name }}</strong>
+          <span v-if="item.display.primary" class="display-primary">主屏</span>
+          <span class="display-device">{{ item.shortId }}</span>
         </div>
         <p class="display-mode">
-          {{ modeLabel(display) }}
-          <span v-if="maxRefreshLabel(display)" class="display-max-refresh">
-            · {{ maxRefreshLabel(display) }}
-          </span>
+          {{ item.mode }}
+          <span v-if="item.maxRefresh" class="display-max-refresh"> · {{ item.maxRefresh }} </span>
         </p>
         <div class="display-tags">
-          <span v-if="hdrLabel(display)" class="display-tag hdr">
-            {{ hdrLabel(display) }}
+          <span v-if="item.hdr" class="display-tag hdr">
+            {{ item.hdr }}
           </span>
-          <span v-if="colorDepthLabel(display)" class="display-tag">
-            {{ colorDepthLabel(display) }}
+          <span v-if="item.colorDepth" class="display-tag">
+            {{ item.colorDepth }}
           </span>
-          <span v-if="display.outputTechnology" class="display-tag">
-            {{ display.outputTechnology }}
+          <span v-if="item.display.outputTechnology" class="display-tag">
+            {{ item.display.outputTechnology }}
           </span>
-          <span v-if="orientationLabel(display)" class="display-tag">
-            {{ orientationLabel(display) }}
+          <span v-if="item.orientation" class="display-tag">
+            {{ item.orientation }}
           </span>
-          <span
-            v-if="adapterLabel(display)"
-            class="display-tag adapter"
-            :title="adapterLabel(display) || ''"
-          >
-            {{ adapterLabel(display) }}
+          <span v-if="item.adapter" class="display-tag adapter" :title="item.adapter">
+            {{ item.adapter }}
           </span>
         </div>
       </article>

@@ -97,6 +97,7 @@ pub fn run() {
         .manage(timer::TimerService::default())
         .manage(script_runner::ScriptRunner::default())
         .register_uri_scheme_protocol("launcher-icon", launcher::serve_icon)
+        .register_uri_scheme_protocol("quick-note-image", quick_note::serve_image)
         .register_uri_scheme_protocol("plugin", serve_plugin_asset)
         .invoke_handler(tauri::generate_handler![
             plugin_manager::list_plugins,

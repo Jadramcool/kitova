@@ -21,12 +21,6 @@ const MarketView = defineAsyncComponent(() => import("./MarketView.vue"));
 const SettingsView = defineAsyncComponent(() => import("./SettingsView.vue"));
 const RuntimeMonitorView = defineAsyncComponent(() => import("./RuntimeMonitorView.vue"));
 
-// KeepAlive 的 include 匹配组件自身的 name；异步包装器默认都叫 AsyncComponentWrapper。
-WorkbenchView.name = "WorkbenchView";
-PluginsView.name = "PluginsView";
-ToolboxView.name = "ToolboxView";
-MarketView.name = "MarketView";
-
 /** 开发环境（Vite DEV）：底部多一条资源监控状态栏，发布构建里不存在 */
 const isDev = import.meta.env.DEV;
 
@@ -126,6 +120,7 @@ function closeWindow() {
 
 let unlistenResize: (() => void) | undefined;
 let unlistenMainPage: (() => void) | undefined;
+let resizeTimer: ReturnType<typeof setTimeout> | null = null;
 let disposed = false;
 onMounted(async () => {
   if (isQuickPanel || hostToolView || isPluginHostWindow) return;
@@ -144,13 +139,22 @@ onMounted(async () => {
   await syncMaximized();
   if (disposed) return;
   const unlistenResizeEvent = await win.onResized(() => {
-    if (!disposed) void syncMaximized();
+    if (disposed) return;
+    if (resizeTimer) clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      resizeTimer = null;
+      if (!disposed) void syncMaximized();
+    }, 80);
   });
   if (disposed) unlistenResizeEvent();
   else unlistenResize = unlistenResizeEvent;
 });
 onUnmounted(() => {
   disposed = true;
+  if (resizeTimer) {
+    clearTimeout(resizeTimer);
+    resizeTimer = null;
+  }
   unlistenMainPage?.();
   unlistenResize?.();
 });
@@ -285,7 +289,7 @@ onUnmounted(() => {
       <main class="stage">
         <div class="workspace-sheet">
           <Transition name="view-switch">
-            <KeepAlive :max="4" include="MarketView,PluginsView,ToolboxView,WorkbenchView">
+            <KeepAlive :max="4" exclude="RuntimeMonitorView,SettingsView">
               <WorkbenchView v-if="view === 'workbench'" key="workbench" @navigate="navigate" />
               <PluginsView
                 v-else-if="view === 'plugins'"

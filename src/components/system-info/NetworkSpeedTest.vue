@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, shallowRef } from "vue";
+import { computed, onBeforeUnmount, shallowRef } from "vue";
 import { api } from "../../api";
 import {
   formatBytes,
@@ -83,6 +83,12 @@ function selectProvider(providerId: NetworkSpeedProvider) {
   error.value = "";
 }
 
+let disposed = false;
+
+onBeforeUnmount(() => {
+  disposed = true;
+});
+
 async function startTest() {
   if (!canStart.value) return;
   testing.value = true;
@@ -93,11 +99,12 @@ async function startTest() {
       providerId,
       providerId === "custom" ? customUrl.value.trim() : null,
     );
+    if (disposed) return;
     results.value = { ...results.value, [providerId]: next };
   } catch (reason) {
-    error.value = errorMessage(reason);
+    if (!disposed) error.value = errorMessage(reason);
   } finally {
-    testing.value = false;
+    if (!disposed) testing.value = false;
   }
 }
 
@@ -850,6 +857,12 @@ function errorMessage(reason: unknown): string {
     width: 92px;
     height: 92px;
     flex-basis: 92px;
+  }
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
   }
 }
 

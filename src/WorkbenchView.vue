@@ -1,5 +1,13 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
+import {
+  computed,
+  onActivated,
+  onBeforeUnmount,
+  onDeactivated,
+  onMounted,
+  ref,
+  shallowRef,
+} from "vue";
 import { listen } from "@tauri-apps/api/event";
 import { api } from "./api";
 import ToolIcon from "./components/ToolIcon.vue";
@@ -151,8 +159,14 @@ async function restoreHidden(win: HiddenWindow) {
   }
 }
 
+let active = true;
+let dirty = false;
 let pendingRefresh: number | undefined;
 function scheduleRefresh() {
+  if (!active) {
+    dirty = true;
+    return;
+  }
   if (pendingRefresh !== undefined) return;
   pendingRefresh = window.setTimeout(() => {
     pendingRefresh = undefined;
@@ -166,6 +180,21 @@ onMounted(async () => {
   await Promise.all([refresh(), refreshHidden()]);
   track(await listen(EVENTS.PLUGINS_CHANGED, scheduleRefresh));
   track(await listen(EVENTS.TOOLBOX_CHANGED, scheduleRefresh));
+});
+
+onDeactivated(() => {
+  active = false;
+  window.clearTimeout(pendingRefresh);
+  pendingRefresh = undefined;
+});
+
+onActivated(() => {
+  active = true;
+  if (dirty) {
+    dirty = false;
+    void refresh();
+    void refreshHidden();
+  }
 });
 
 onBeforeUnmount(() => {

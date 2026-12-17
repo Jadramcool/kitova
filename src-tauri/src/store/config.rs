@@ -218,17 +218,51 @@ pub fn config_file<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
         .join("config.json"))
 }
 
-/// 读取宿主配置；文件缺失或损坏都回落到默认值
+type ConfigFileStamp = (u64, u128);
+type ConfigCacheMap = std::collections::HashMap<PathBuf, (Option<ConfigFileStamp>, HostConfig)>;
+
+fn config_cache() -> &'static std::sync::RwLock<ConfigCacheMap> {
+    static CACHE: OnceLock<std::sync::RwLock<ConfigCacheMap>> = OnceLock::new();
+    CACHE.get_or_init(|| std::sync::RwLock::new(std::collections::HashMap::new()))
+}
+
+fn config_file_stamp(path: &Path) -> Option<ConfigFileStamp> {
+    let meta = fs::metadata(path).ok()?;
+    let modified = meta
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_nanos();
+    Some((meta.len(), modified))
+}
+
+/// 读取宿主配置；文件缺失或损坏都回落到默认值（带文件 stamp 内存缓存）
 pub fn load_config<R: Runtime>(app: &AppHandle<R>) -> HostConfig {
     let path = match config_file(app) {
         Ok(p) => p,
         Err(_) => return HostConfig::default(),
     };
+    let stamp = config_file_stamp(&path);
+    if let Some((cached_stamp, cached_cfg)) = config_cache()
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&path)
+    {
+        if *cached_stamp == stamp {
+            return cached_cfg.clone();
+        }
+    }
     let cfg = match fs::read_to_string(&path) {
         Ok(s) => serde_json::from_str(&s).unwrap_or_default(),
         Err(_) => HostConfig::default(),
     };
-    migrate_config(cfg)
+    let migrated = migrate_config(cfg);
+    config_cache()
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(path, (stamp, migrated.clone()));
+    migrated
 }
 
 /// 读取宿主配置。
@@ -333,7 +367,13 @@ pub fn save_config<R: Runtime>(app: &AppHandle<R>, cfg: &HostConfig) -> Result<(
 fn save_config_unlocked<R: Runtime>(app: &AppHandle<R>, cfg: &HostConfig) -> Result<(), String> {
     let path = config_file(app)?;
     let s = serde_json::to_string_pretty(cfg).map_err(|e| e.to_string())?;
-    super::atomic::write(&path, s)
+    super::atomic::write(&path, s)?;
+    let stamp = config_file_stamp(&path);
+    config_cache()
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(path, (stamp, cfg.clone()));
+    Ok(())
 }
 
 /// 写入宿主配置（**部分更新**：只改传入的字段），返回合并后的完整配置。

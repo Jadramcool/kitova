@@ -2,6 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
 import { api } from "./api";
 import ToolIcon from "./components/ToolIcon.vue";
+
+defineOptions({ name: "RuntimeMonitorView" });
 import { useToast } from "./composables/useToast";
 import {
   filterRuntimeStatuses,
@@ -78,8 +80,27 @@ async function refresh(silent = false) {
   }
 }
 
+function startTimer() {
+  if (disposed || timer !== undefined) return;
+  timer = window.setInterval(() => {
+    void refresh(true);
+  }, REFRESH_MS);
+}
+
+function stopTimer() {
+  if (timer !== undefined) {
+    window.clearInterval(timer);
+    timer = undefined;
+  }
+}
+
 function onVisibilityChange() {
-  if (!document.hidden) void refresh(true);
+  if (document.hidden) {
+    stopTimer();
+  } else {
+    void refresh(true);
+    startTimer();
+  }
 }
 
 function memoryShare(item: PluginRuntimeStatus): number {
@@ -103,9 +124,7 @@ async function closeRuntime(item: PluginRuntimeStatus) {
 onMounted(async () => {
   await refresh();
   if (disposed) return;
-  timer = window.setInterval(() => {
-    if (!document.hidden) void refresh(true);
-  }, REFRESH_MS);
+  if (!document.hidden) startTimer();
   document.addEventListener("visibilitychange", onVisibilityChange);
 });
 
@@ -113,10 +132,7 @@ onBeforeUnmount(() => {
   disposed = true;
   request += 1;
   document.removeEventListener("visibilitychange", onVisibilityChange);
-  if (timer !== undefined) {
-    window.clearInterval(timer);
-    timer = undefined;
-  }
+  stopTimer();
 });
 </script>
 

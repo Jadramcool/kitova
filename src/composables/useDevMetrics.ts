@@ -40,12 +40,31 @@ export function useDevMetrics(intervalMs = INTERVAL_MS) {
     }
   }
 
-  onMounted(() => {
+  function start() {
+    if (timer !== undefined) return;
     void tick();
     timer = window.setInterval(tick, intervalMs);
+  }
+
+  function stop() {
+    if (timer !== undefined) {
+      window.clearInterval(timer);
+      timer = undefined;
+    }
+  }
+
+  function onVisibilityChange() {
+    if (document.hidden) stop();
+    else start();
+  }
+
+  onMounted(() => {
+    if (!document.hidden) start();
+    document.addEventListener("visibilitychange", onVisibilityChange);
   });
   onUnmounted(() => {
-    if (timer !== undefined) window.clearInterval(timer);
+    stop();
+    document.removeEventListener("visibilitychange", onVisibilityChange);
   });
 
   return { latest, history, error };

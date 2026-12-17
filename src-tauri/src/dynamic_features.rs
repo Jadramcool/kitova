@@ -9,7 +9,8 @@
 //! 卸载或后台窗口销毁时清空。
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Mutex;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 use serde::{Deserialize, Serialize};
@@ -95,6 +96,91 @@ impl DynamicFeatureStore {
     }
 }
 
+const CACHE_VERSION: u32 = 1;
+const CACHE_FILE_NAME: &str = "dynamic-features-cache.json";
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct CachedPluginFeatures {
+    plugin_version: String,
+    entries: Vec<DynamicFeature>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct DynamicFeaturesCache {
+    version: u32,
+    #[serde(default)]
+    plugins: HashMap<String, CachedPluginFeatures>,
+}
+
+fn cache_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+
+fn cache_file<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
+    app.path()
+        .app_data_dir()
+        .ok()
+        .map(|dir| dir.join(CACHE_FILE_NAME))
+}
+
+fn load_cache_from(path: &Path) -> DynamicFeaturesCache {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return DynamicFeaturesCache {
+            version: CACHE_VERSION,
+            plugins: HashMap::new(),
+        };
+    };
+    serde_json::from_str::<DynamicFeaturesCache>(&text)
+        .ok()
+        .filter(|cache| cache.version == CACHE_VERSION)
+        .unwrap_or_else(|| DynamicFeaturesCache {
+            version: CACHE_VERSION,
+            plugins: HashMap::new(),
+        })
+}
+
+fn save_cache_to(path: &Path, cache: &DynamicFeaturesCache) -> Result<(), String> {
+    let text = serde_json::to_string(cache).map_err(|e| e.to_string())?;
+    crate::store::atomic::write(path, text)
+}
+
+fn upsert_cache_entry(
+    path: &Path,
+    plugin_id: &str,
+    plugin_version: &str,
+    entries: &[DynamicFeature],
+) {
+    let _guard = cache_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let mut cache = load_cache_from(path);
+    cache.version = CACHE_VERSION;
+    if entries.is_empty() {
+        cache.plugins.remove(plugin_id);
+    } else {
+        cache.plugins.insert(
+            plugin_id.to_string(),
+            CachedPluginFeatures {
+                plugin_version: plugin_version.to_string(),
+                entries: entries.to_vec(),
+            },
+        );
+    }
+    if let Err(error) = save_cache_to(path, &cache) {
+        eprintln!("[Kitova] 写入动态入口缓存失败: {error}");
+    }
+}
+
+fn remove_cache_entry(path: &Path, plugin_id: &str) {
+    let _guard = cache_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let mut cache = load_cache_from(path);
+    if cache.plugins.remove(plugin_id).is_some() {
+        if let Err(error) = save_cache_to(path, &cache) {
+            eprintln!("[Kitova] 清理动态入口缓存失败: {error}");
+        }
+    }
+}
 fn validate_entries(meta: &PluginMeta, entries: &[DynamicFeature]) -> Result<(), String> {
     if entries.len() > MAX_DYNAMIC_ENTRIES {
         return Err(format!("动态入口最多 {MAX_DYNAMIC_ENTRIES} 条"));
@@ -155,7 +241,10 @@ pub fn dynamic_features_register(
     validate_entries(&meta, &entries)?;
     let count = entries.len();
     app.state::<DynamicFeatureStore>()
-        .replace(&plugin_id, entries)?;
+        .replace(&plugin_id, entries.clone())?;
+    if let Some(path) = cache_file(&app) {
+        upsert_cache_entry(&path, &plugin_id, &meta.version, &entries);
+    }
     let disabled = crate::store::toolbox::load(&app).total_disabled();
     crate::bus::toolbox_changed(&app, disabled);
     // 动态后台页的职责只是把条目交给宿主：注册完成后关闭隐藏 WebView2，
@@ -248,6 +337,7 @@ fn ensure_window<R: Runtime>(app: &AppHandle<R>, plugin_id: &str) -> Result<(), 
     let destroy_label = label.clone();
     let destroy_id = plugin_id.to_string();
     let visible_label = format!("plugin-{plugin_id}");
+    let sub_prefix = format!("plugin-{plugin_id}:");
     win.on_window_event(move |event| {
         if matches!(event, tauri::WindowEvent::Destroyed) {
             use tauri::Manager as _;
@@ -255,7 +345,10 @@ fn ensure_window<R: Runtime>(app: &AppHandle<R>, plugin_id: &str) -> Result<(), 
             destroy_app
                 .state::<FeatureScopeRegistry>()
                 .clear(&destroy_label);
-            if destroy_app.get_webview_window(&visible_label).is_none() {
+            let has_other_window = destroy_app.webview_windows().keys().any(|lbl| {
+                lbl != &destroy_label && (lbl == &visible_label || lbl.starts_with(&sub_prefix))
+            });
+            if !has_other_window {
                 destroy_app
                     .state::<crate::native::NativeManager>()
                     .kill_plugin(&destroy_id);
@@ -290,19 +383,41 @@ pub fn spawn_ensure_window<R: Runtime>(app: AppHandle<R>, plugin_id: String) {
     }
 }
 
-/// 应用启动时确保所有符合条件的插件后台页已启动。
+/// 应用启动时确保所有符合条件的插件后台页已启动（优先命中磁盘缓存，避免每次冷起隐藏 WebView2）。
 pub fn start_background_features<R: Runtime>(app: AppHandle<R>) {
-    let ids: Vec<String> = app
+    let cache = cache_file(&app)
+        .map(|path| load_cache_from(&path))
+        .unwrap_or_default();
+    let metas: Vec<PluginMeta> = app
         .state::<PluginRegistry>()
         .list()
         .into_iter()
         .filter(|meta| meta.dynamic_features.is_some())
-        .map(|meta| meta.id)
         .collect();
+    let mut missing_ids = Vec::new();
+    for meta in metas {
+        if can_run_background(&app, &meta).is_err() {
+            continue;
+        }
+        if let Some(cached) = cache.plugins.get(&meta.id) {
+            if cached.plugin_version == meta.version
+                && validate_entries(&meta, &cached.entries).is_ok()
+            {
+                let _ = app
+                    .state::<DynamicFeatureStore>()
+                    .replace(&meta.id, cached.entries.clone());
+                continue;
+            }
+        }
+        missing_ids.push(meta.id);
+    }
+    if missing_ids.is_empty() {
+        return;
+    }
     let spawn = std::thread::Builder::new()
         .name("dynamic-features-bootstrap".to_string())
         .spawn(move || {
-            for id in ids {
+            for id in missing_ids {
                 if let Err(error) = ensure_window(&app, &id) {
                     eprintln!("[Kitova] 启动动态入口后台页失败（{id}）: {error}");
                 }
@@ -316,6 +431,9 @@ pub fn start_background_features<R: Runtime>(app: AppHandle<R>) {
 /// 关闭动态入口后台页并清空条目（停用 / 撤权 / 卸载 / 替换插件时调用）。
 pub fn clear_plugin<R: Runtime>(app: &AppHandle<R>, plugin_id: &str) {
     app.state::<DynamicFeatureStore>().clear(plugin_id);
+    if let Some(path) = cache_file(app) {
+        remove_cache_entry(&path, plugin_id);
+    }
     let label = background_window_label(plugin_id);
     app.state::<FeatureScopeRegistry>().clear(&label);
     if let Some(window) = app.get_webview_window(&label) {
@@ -427,5 +545,30 @@ mod tests {
         let mut bad_id = good;
         bad_id.id = "Bad ID".into();
         assert!(validate_entries(&meta, &[bad_id]).is_err());
+    }
+
+    #[test]
+    fn disk_cache_roundtrip_and_removal() {
+        let tmp = std::env::temp_dir().join("kitova-test-dynamic-cache");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let path = tmp.join(CACHE_FILE_NAME);
+        let entries = vec![DynamicFeature {
+            id: "work".into(),
+            name: "工作模式".into(),
+            description: String::new(),
+            icon: None,
+            feature_id: "run".into(),
+        }];
+
+        upsert_cache_entry(&path, "demo", "1.0.0", &entries);
+        let loaded = load_cache_from(&path);
+        assert_eq!(loaded.plugins.get("demo").unwrap().plugin_version, "1.0.0");
+        assert_eq!(loaded.plugins.get("demo").unwrap().entries, entries);
+
+        remove_cache_entry(&path, "demo");
+        let after_remove = load_cache_from(&path);
+        assert!(!after_remove.plugins.contains_key("demo"));
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

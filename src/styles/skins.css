@@ -54,21 +54,16 @@ html[data-skin="acrylic"][data-theme="dark"] {
   --kt-shadow-pop: 0 18px 44px rgba(0, 0, 0, 0.5);
 }
 
-html[data-skin="acrylic"] body {
+html[data-skin="acrylic"] .app {
   background:
     radial-gradient(1100px 680px at 10% -10%, rgba(90, 170, 255, 0.2), transparent 60%),
     radial-gradient(900px 600px at 100% 15%, rgba(110, 220, 214, 0.16), transparent 55%),
     var(--kt-bg);
 }
 
-html[data-skin="acrylic"] .app {
-  background: transparent;
-}
-
 html[data-skin="acrylic"] .titlebar,
 html[data-skin="acrylic"] .sidebar,
 html[data-skin="acrylic"] .workspace-sheet,
-html[data-skin="acrylic"] .card,
 html[data-skin="acrylic"] .panel,
 html[data-skin="acrylic"] .modal-card {
   backdrop-filter: blur(18px) saturate(140%);
@@ -131,7 +126,7 @@ html[data-skin="liquid-glass"][data-theme="dark"] {
   --kt-shadow-pop: 0 24px 60px rgba(0, 0, 0, 0.55);
 }
 
-html[data-skin="liquid-glass"] body {
+html[data-skin="liquid-glass"] .app {
   background:
     radial-gradient(900px 620px at 8% -5%, rgba(120, 140, 255, 0.32), transparent 60%),
     radial-gradient(800px 560px at 95% 8%, rgba(255, 130, 200, 0.24), transparent 58%),
@@ -139,14 +134,9 @@ html[data-skin="liquid-glass"] body {
     var(--kt-bg);
 }
 
-html[data-skin="liquid-glass"] .app {
-  background: transparent;
-}
-
 html[data-skin="liquid-glass"] .titlebar,
 html[data-skin="liquid-glass"] .sidebar,
 html[data-skin="liquid-glass"] .workspace-sheet,
-html[data-skin="liquid-glass"] .card,
 html[data-skin="liquid-glass"] .panel,
 html[data-skin="liquid-glass"] .modal-card {
   backdrop-filter: blur(26px) saturate(180%);

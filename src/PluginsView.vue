@@ -1,5 +1,15 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import {
+  computed,
+  nextTick,
+  onActivated,
+  onBeforeUnmount,
+  onDeactivated,
+  onMounted,
+  ref,
+  shallowRef,
+  watch,
+} from "vue";
 import { listen } from "@tauri-apps/api/event";
 import ConfirmDialog from "./components/ConfirmDialog.vue";
 import ToolIcon from "./components/ToolIcon.vue";
@@ -325,8 +335,10 @@ function resetPluginIcon(plugin: PluginMeta) {
   showToast(`已恢复「${plugin.name}」的默认图标`);
 }
 
-/** 宿主事件监听：切页会销毁组件，必须随组件注销（见 composables/useHostEvents） */
+/** 宿主事件监听：切页会缓存或销毁组件，必须随组件注销（见 composables/useHostEvents） */
 const track = useHostEvents();
+let active = true;
+let dirty = false;
 
 onMounted(async () => {
   await refresh();
@@ -334,9 +346,25 @@ onMounted(async () => {
   // 插件目录热重载：宿主检测到变更后广播事件，自动刷新列表
   track(
     await listen(EVENTS.PLUGINS_CHANGED, () => {
-      refresh();
+      if (!active) {
+        dirty = true;
+        return;
+      }
+      void refresh();
     }),
   );
+});
+
+onDeactivated(() => {
+  active = false;
+});
+
+onActivated(() => {
+  active = true;
+  if (dirty) {
+    dirty = false;
+    void refresh();
+  }
 });
 
 watch(

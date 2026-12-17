@@ -34,7 +34,7 @@
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use tauri::{AppHandle, Listener, Runtime};
+use tauri::{AppHandle, Emitter, Listener, Runtime};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 
 use super::Service;
@@ -191,6 +191,14 @@ pub fn sync<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
+fn emit_clipboard_new<R: Runtime>(app: &AppHandle<R>) {
+    let _ = app.emit_to(
+        crate::toolbox::clipboard_window::CLIPBOARD_WINDOW_LABEL,
+        crate::toolbox::clipboard_window::CLIPBOARD_EVENT_NEW,
+        (),
+    );
+}
+
 /// 监听线程收到一次剪贴板变化：入库 → 变了才落盘 → 广播。
 ///
 /// 来源进程与文本一起到达，入库时一并存下；`kind` 由 store 在入库那一刻判定。
@@ -209,12 +217,7 @@ fn on_text<R: Runtime>(app: &AppHandle<R>, sample: ClipSample) {
             eprintln!("[Kitova] 剪贴板历史落盘失败：{e}");
         }
     }
-    // emit 只做排队与转发，线程安全 —— 可以在监听线程直接调
-    crate::bus::emit(
-        app,
-        crate::toolbox::clipboard_window::CLIPBOARD_EVENT_NEW,
-        (),
-    );
+    emit_clipboard_new(app);
 }
 
 /// 剪贴板历史服务：常驻，随宿主启动。
@@ -262,42 +265,54 @@ impl Service for ClipboardService {
 /// 由 [`clipboard_history_text`] 按需取 —— 列表一次最多 500 条，全文一起传会把
 /// IPC 撑到几十 MB。
 #[tauri::command]
-pub fn clipboard_history_list(app: AppHandle) -> ClipboardHistoryView {
-    let mut st = lock();
-    ensure_loaded_locked(&mut st, &app);
-    st.history.snapshot()
+pub async fn clipboard_history_list(app: AppHandle) -> Result<ClipboardHistoryView, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut st = lock();
+        ensure_loaded_locked(&mut st, &app);
+        st.history.snapshot()
+    })
+    .await
+    .map_err(|e| format!("读取剪贴板历史失败：{e}"))
 }
 
 /// 按 id 取某条记录的**全文**（预览面板选中时才调）。
 #[tauri::command]
-pub fn clipboard_history_text(app: AppHandle, id: u64) -> Result<String, String> {
-    let mut st = lock();
-    ensure_loaded_locked(&mut st, &app);
-    st.history
-        .entries
-        .iter()
-        .find(|e| e.id == id)
-        .map(|e| e.text.clone())
-        .ok_or_else(|| "这条记录已经不在历史里了（可能被新复制的内容挤出去了）".to_string())
+pub async fn clipboard_history_text(app: AppHandle, id: u64) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut st = lock();
+        ensure_loaded_locked(&mut st, &app);
+        st.history
+            .entries
+            .iter()
+            .find(|e| e.id == id)
+            .map(|e| e.text.clone())
+            .ok_or_else(|| "这条记录已经不在历史里了（可能被新复制的内容挤出去了）".to_string())
+    })
+    .await
+    .map_err(|e| format!("读取剪贴板内容失败：{e}"))?
 }
 
 /// 切换固定。超过固定上限时 store 返回可读错误，原样交给前端提示。
 #[tauri::command]
-pub fn clipboard_history_set_pinned(app: AppHandle, id: u64, pinned: bool) -> Result<(), String> {
-    {
-        let mut st = lock();
-        ensure_loaded_locked(&mut st, &app);
-        st.history.set_pinned(id, pinned)?;
-        // 上限校验发生在改动之前：出错时内存里没有变更，不需要回滚
-        clip_store::save(&app, &st.history)?;
-    }
-    // 固定状态影响分组（已固定 / 今天 / …），必须让窗口重新拉快照
-    crate::bus::emit(
-        &app,
-        crate::toolbox::clipboard_window::CLIPBOARD_EVENT_NEW,
-        (),
-    );
-    Ok(())
+pub async fn clipboard_history_set_pinned(
+    app: AppHandle,
+    id: u64,
+    pinned: bool,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        {
+            let mut st = lock();
+            ensure_loaded_locked(&mut st, &app);
+            st.history.set_pinned(id, pinned)?;
+            // 上限校验发生在改动之前：出错时内存里没有变更，不需要回滚
+            clip_store::save(&app, &st.history)?;
+        }
+        // 固定状态影响分组（已固定 / 今天 / …），必须让窗口重新拉快照
+        emit_clipboard_new(&app);
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("更新剪贴板固定状态失败：{e}"))?
 }
 
 /// 去掉所有空白字符，用于「去空格复制」。
@@ -313,88 +328,75 @@ fn strip_all_whitespace(text: &str) -> String {
 /// `strip_whitespace = true` 时先把全文里的空白字符全部删掉再写回：
 /// 复制 PDF / 聊天记录时经常带着换行和断行空格，用户要的是能直接粘贴的连续文本。
 #[tauri::command]
-pub fn clipboard_history_copy(
+pub async fn clipboard_history_copy(
     app: AppHandle,
     id: u64,
     strip_whitespace: Option<bool>,
 ) -> Result<(), String> {
-    let raw = {
-        let mut st = lock();
-        ensure_loaded_locked(&mut st, &app);
-        st.history
-            .entries
-            .iter()
-            .find(|e| e.id == id)
-            .map(|e| e.text.clone())
-            .ok_or_else(|| "这条记录已经不在历史里了（可能被新复制的内容挤出去了）".to_string())?
-    };
-    let strip = strip_whitespace.unwrap_or(false);
-    let text = if strip {
-        strip_all_whitespace(&raw)
-    } else {
-        raw
-    };
-    if strip && text.is_empty() {
-        return Err("这条记录去掉空格后没有内容了".to_string());
-    }
-
-    app.clipboard()
-        .write_text(text)
-        .map_err(|e| format!("写入剪贴板失败：{e}"))?;
-
-    // 写回会在系统层再触发一次 WM_CLIPBOARDUPDATE（owner 是 Kitova 自己），
-    // 监听器随后把这条文本重新推到队首 —— 这是**预期行为**：用户刚从历史里
-    // 取用的东西就是「最近用过的」。所以这里不做「忽略自己写入」的特判。
-    crate::toolbox::clipboard_window::close_clipboard_window(&app);
-
-    // 补一次落盘 + 广播：监听被关掉时（功能禁用）不会有上面那条通知，
-    // 而「用了一条历史」对前端仍是需要刷新的动作。
-    // 落盘失败只记日志 —— 剪贴板已经写成功了，不能因为历史文件写不进去就
-    // 让用户看到「复制失败」，更不能因此不关窗。
-    {
-        let mut st = lock();
-        ensure_loaded_locked(&mut st, &app);
-        if let Err(e) = clip_store::save(&app, &st.history) {
-            eprintln!("[Kitova] 剪贴板历史落盘失败：{e}");
+    tauri::async_runtime::spawn_blocking(move || {
+        let raw = {
+            let mut st = lock();
+            ensure_loaded_locked(&mut st, &app);
+            st.history
+                .entries
+                .iter()
+                .find(|e| e.id == id)
+                .map(|e| e.text.clone())
+                .ok_or_else(|| {
+                    "这条记录已经不在历史里了（可能被新复制的内容挤出去了）".to_string()
+                })?
+        };
+        let strip = strip_whitespace.unwrap_or(false);
+        let text = if strip {
+            strip_all_whitespace(&raw)
+        } else {
+            raw
+        };
+        if strip && text.is_empty() {
+            return Err("这条记录去掉空格后没有内容了".to_string());
         }
-    }
-    crate::bus::emit(
-        &app,
-        crate::toolbox::clipboard_window::CLIPBOARD_EVENT_NEW,
-        (),
-    );
-    Ok(())
+
+        app.clipboard()
+            .write_text(text)
+            .map_err(|e| format!("写入剪贴板失败：{e}"))?;
+
+        crate::toolbox::clipboard_window::close_clipboard_window(&app);
+        emit_clipboard_new(&app);
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("复制剪贴板历史失败：{e}"))?
 }
 
 /// 删除一条历史
 #[tauri::command]
-pub fn clipboard_history_remove(app: AppHandle, id: u64) -> Result<(), String> {
-    {
-        let mut st = lock();
-        ensure_loaded_locked(&mut st, &app);
-        let removed = st
-            .history
-            .entries
-            .iter()
-            .find(|e| e.id == id)
-            .map(|e| e.text.clone());
-        if !st.history.remove(id) {
-            // 已被新复制的内容挤出历史 / 前端列表过期：不是错误，也无变化可广播
-            return Ok(());
+pub async fn clipboard_history_remove(app: AppHandle, id: u64) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        {
+            let mut st = lock();
+            ensure_loaded_locked(&mut st, &app);
+            let removed = st
+                .history
+                .entries
+                .iter()
+                .find(|e| e.id == id)
+                .map(|e| e.text.clone());
+            if !st.history.remove(id) {
+                // 已被新复制的内容挤出历史 / 前端列表过期：不是错误，也无变化可广播
+                return Ok(());
+            }
+            clip_store::save(&app, &st.history)?;
+            // 删掉的正是「上次入库的那条」时，让监听器忘掉这段文本：用户再复制一模一样的内容
+            // 属于新的一次复制，要重新入库。序列号不动，所以迟到的重复通知仍然进不来。
+            if let (Some(text), Some(watcher)) = (removed, st.watcher.as_ref()) {
+                watcher.forget_text(&text);
+            }
         }
-        clip_store::save(&app, &st.history)?;
-        // 删掉的正是「上次入库的那条」时，让监听器忘掉这段文本：用户再复制一模一样的内容
-        // 属于新的一次复制，要重新入库。序列号不动，所以迟到的重复通知仍然进不来。
-        if let (Some(text), Some(watcher)) = (removed, st.watcher.as_ref()) {
-            watcher.forget_text(&text);
-        }
-    }
-    crate::bus::emit(
-        &app,
-        crate::toolbox::clipboard_window::CLIPBOARD_EVENT_NEW,
-        (),
-    );
-    Ok(())
+        emit_clipboard_new(&app);
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("删除剪贴板历史失败：{e}"))?
 }
 
 /// 清空历史，返回**删除的条数**（前端据此更新确认条里的计数）。
@@ -403,33 +405,33 @@ pub fn clipboard_history_remove(app: AppHandle, id: u64) -> Result<(), String> {
 /// 带走的内容。只有真正被删掉的文本才需要通知监听器「忘记它的去重状态」，
 /// 保留下来的固定项不能忘 —— 否则同一段内容会被重复通知重新写回一条。
 #[tauri::command]
-pub fn clipboard_history_clear(app: AppHandle, include_pinned: bool) -> Result<u32, String> {
-    let removed;
-    {
-        let mut st = lock();
-        ensure_loaded_locked(&mut st, &app);
-        let forgotten: Vec<String> = st
-            .history
-            .entries
-            .iter()
-            .filter(|e| include_pinned || !e.pinned)
-            .map(|e| e.text.clone())
-            .collect();
-        removed = st.history.clear(include_pinned);
-        clip_store::save(&app, &st.history)?;
-        if let Some(watcher) = st.watcher.as_ref() {
-            for text in &forgotten {
-                watcher.forget_text(text);
+pub async fn clipboard_history_clear(app: AppHandle, include_pinned: bool) -> Result<u32, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let removed;
+        {
+            let mut st = lock();
+            ensure_loaded_locked(&mut st, &app);
+            let forgotten: Vec<String> = st
+                .history
+                .entries
+                .iter()
+                .filter(|e| include_pinned || !e.pinned)
+                .map(|e| e.text.clone())
+                .collect();
+            removed = st.history.clear(include_pinned);
+            clip_store::save(&app, &st.history)?;
+            if let Some(watcher) = st.watcher.as_ref() {
+                for text in &forgotten {
+                    watcher.forget_text(text);
+                }
             }
         }
-    }
-    crate::bus::emit(
-        &app,
-        crate::toolbox::clipboard_window::CLIPBOARD_EVENT_NEW,
-        (),
-    );
-    // 上限是 MAX_ENTRIES 条，u32 绰绰有余
-    Ok(removed as u32)
+        emit_clipboard_new(&app);
+        // 上限是 MAX_ENTRIES 条，u32 绰绰有余
+        Ok(removed as u32)
+    })
+    .await
+    .map_err(|e| format!("清空剪贴板历史失败：{e}"))?
 }
 
 /// Esc / 关闭按钮：关闭窗口（窗口还没建过就是无事可做，不报错）

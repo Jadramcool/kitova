@@ -17,7 +17,7 @@ use tauri::{AppHandle, Manager, Runtime};
 
 const CACHE_VERSION: u32 = 4;
 const PREFS_VERSION: u32 = 2;
-const CACHE_MAX_AGE_MS: u64 = 10 * 60 * 1000;
+const CACHE_MAX_AGE_MS: u64 = 60 * 60 * 1000;
 const MAX_SCAN_DEPTH: usize = 8;
 
 /// 索引中的一条开始菜单应用。
@@ -753,13 +753,13 @@ fn collect_shortcuts(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
 }
 
 #[cfg(windows)]
-fn apps_folder_target(parsed: &str) -> Option<(String, Option<String>)> {
+fn apps_folder_target(parsed: &str) -> Option<String> {
     let parsed = parsed.trim();
     if parsed.is_empty() || parsed.starts_with("::{") {
         return None;
     }
     if parsed.to_ascii_lowercase().starts_with("shell:") {
-        return Some((parsed.to_string(), None));
+        return Some(parsed.to_string());
     }
 
     let looks_like_path = parsed.starts_with(r"\\")
@@ -774,10 +774,10 @@ fn apps_folder_target(parsed: &str) -> Option<(String, Option<String>)> {
         if should_skip_shortcut(file_name) {
             return None;
         }
-        return Some((displayable_path(&path), file_icon(&path)));
+        return Some(displayable_path(&path));
     }
 
-    Some((format!(r"shell:AppsFolder\{parsed}"), None))
+    Some(format!(r"shell:AppsFolder\{parsed}"))
 }
 
 #[cfg(windows)]
@@ -838,7 +838,7 @@ fn scan_apps_folder() -> Vec<IndexedApp> {
             }
             let parsed = unsafe { shell_display_name(&item, SIGDN_DESKTOPABSOLUTEPARSING) }
                 .or_else(|| unsafe { shell_display_name(&item, SIGDN_PARENTRELATIVEPARSING) });
-            let Some((path, icon)) = parsed.as_deref().and_then(apps_folder_target) else {
+            let Some(path) = parsed.as_deref().and_then(apps_folder_target) else {
                 continue;
             };
             if !seen.insert(path.to_lowercase()) {
@@ -850,7 +850,7 @@ fn scan_apps_folder() -> Vec<IndexedApp> {
                 path,
                 source: "apps-folder".into(),
                 keywords: Vec::new(),
-                icon,
+                icon: None,
             });
         }
         Ok(apps)
@@ -865,8 +865,6 @@ fn scan_apps_folder() -> Vec<IndexedApp> {
 }
 
 fn scan_roots(roots: &[(PathBuf, &'static str)]) -> Vec<IndexedApp> {
-    #[cfg(windows)]
-    let com = ComApartment::initialize();
     let mut by_name: HashMap<String, IndexedApp> = HashMap::new();
     for (root, source) in roots {
         let mut shortcuts = Vec::new();
@@ -886,16 +884,7 @@ fn scan_roots(roots: &[(PathBuf, &'static str)]) -> Vec<IndexedApp> {
                 path: path.to_string_lossy().to_string(),
                 source: (*source).to_string(),
                 keywords: keywords_for(root, &path),
-                icon: {
-                    #[cfg(windows)]
-                    {
-                        com.as_ref().and_then(|_| shortcut_icon_initialized(&path))
-                    }
-                    #[cfg(not(windows))]
-                    {
-                        None
-                    }
-                },
+                icon: None,
             };
             let replace = by_name.get(&dedupe_key).is_none_or(|existing| {
                 source_rank(&candidate.source) < source_rank(&existing.source)
@@ -959,19 +948,45 @@ fn catalog_scan_lock() -> &'static Mutex<()> {
     LOCK.get_or_init(|| Mutex::new(()))
 }
 
-fn read_index(path: &Path, force: bool) -> (AppCache, bool, Option<String>) {
+fn populate_scanned_icons(apps: &mut [IndexedApp]) {
+    #[cfg(windows)]
+    {
+        let com = ComApartment::initialize();
+        for app in apps {
+            if app.icon.is_some() {
+                continue;
+            }
+            let path = Path::new(&app.path);
+            if app.source == "apps-folder" {
+                let lower = app.path.to_ascii_lowercase();
+                if !lower.starts_with("shell:") && path.is_file() {
+                    app.icon = file_icon(path);
+                }
+            } else if com.is_some() {
+                app.icon = shortcut_icon_initialized(path);
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = apps;
+}
+
+fn read_index(path: &Path, force: bool) -> (AppCache, bool, Option<String>, bool) {
     if !force {
-        if let Some(cache) = load_cache_from(path).filter(|cache| fresh(cache.scanned_at)) {
-            return (cache, true, None);
+        if let Some(cache) = load_cache_from(path) {
+            let stale = !fresh(cache.scanned_at);
+            return (cache, true, None, stale);
         }
     }
     let roots = start_menu_roots();
     let mut apps = scan_roots(&roots);
     apps.extend(scan_apps_folder());
+    let mut merged = merge_scanned_apps(apps);
+    populate_scanned_icons(&mut merged);
     let cache = AppCache {
         version: CACHE_VERSION,
         scanned_at: now_ms(),
-        apps: merge_scanned_apps(apps),
+        apps: merged,
     };
     let warning = if let Err(e) = save_cache_to(path, &cache) {
         eprintln!("[Kitova] {e}");
@@ -981,7 +996,7 @@ fn read_index(path: &Path, force: bool) -> (AppCache, bool, Option<String>) {
     } else {
         None
     };
-    (cache, false, warning)
+    (cache, false, warning, false)
 }
 
 // 读取图标不需要等待 Shell 扫描。只保留当前索引和手动应用引用的图标。
@@ -1062,6 +1077,7 @@ fn catalog_snapshot<R: Runtime>(
     };
 
     let mut new_icons = HashMap::new();
+    let mut stale_cache = false;
     let (index, from_cache, warning, loaded_index_stamp) = if reuse_index {
         (
             cached_index.expect("fresh reusable index checked above"),
@@ -1070,7 +1086,8 @@ fn catalog_snapshot<R: Runtime>(
             index_stamp,
         )
     } else {
-        let (mut index, cached, warning) = read_index(&index_path, force);
+        let (mut index, cached, warning, stale) = read_index(&index_path, force);
+        stale_cache = stale;
         for entry in &mut index.apps {
             entry.icon = entry
                 .icon
@@ -1114,6 +1131,25 @@ fn catalog_snapshot<R: Runtime>(
         }
         (current.revision, current.warning.clone())
     };
+    if stale_cache && !force {
+        static BG_REFRESH: std::sync::atomic::AtomicBool =
+            std::sync::atomic::AtomicBool::new(false);
+        if BG_REFRESH
+            .compare_exchange(
+                false,
+                true,
+                std::sync::atomic::Ordering::AcqRel,
+                std::sync::atomic::Ordering::Acquire,
+            )
+            .is_ok()
+        {
+            let bg_app = app.clone();
+            std::thread::spawn(move || {
+                let _ = catalog_snapshot(&bg_app, true, None);
+                BG_REFRESH.store(false, std::sync::atomic::Ordering::Release);
+            });
+        }
+    }
     Ok(Some(LauncherAppsResponse {
         revision,
         apps,
@@ -1521,9 +1557,8 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn apps_folder_target_keeps_aumids_launchable() {
-        let (target, icon) = apps_folder_target("OpenAI.Codex_2p2nqsd0c76g0!App").unwrap();
+        let target = apps_folder_target("OpenAI.Codex_2p2nqsd0c76g0!App").unwrap();
         assert_eq!(target, r"shell:AppsFolder\OpenAI.Codex_2p2nqsd0c76g0!App");
-        assert!(icon.is_none());
     }
 
     #[cfg(windows)]

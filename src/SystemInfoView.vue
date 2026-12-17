@@ -35,7 +35,7 @@ import type { SystemInfoSnapshot } from "./types/systemInfo";
  * WebView，下次打开立即显示上一帧，再由这里拉取最新数据。
  */
 
-const REFRESH_MS = 1_000;
+const REFRESH_MS = 3_000;
 const AUTO_REFRESH_KEY = "kitova.systemInfo.autoRefresh";
 
 const systemWindow = getCurrentWindow();
@@ -56,6 +56,7 @@ let requestToken = 0;
 let refreshTimer: number | undefined;
 let unlistenResize: (() => void) | undefined;
 let compactMedia: MediaQueryList | undefined;
+let pendingManualRefresh = false;
 let disposed = false;
 
 const disks = computed(() => sortDisks(snapshot.value?.disks ?? []));
@@ -109,6 +110,10 @@ function clampPercent(value: number): number {
 }
 
 async function load(initial = false, manual = false) {
+  if (requestInFlight.value) {
+    if (manual) pendingManualRefresh = true;
+    return;
+  }
   const token = ++requestToken;
   if (initial) loading.value = true;
   requestInFlight.value = true;
@@ -129,6 +134,10 @@ async function load(initial = false, manual = false) {
       loading.value = false;
       requestInFlight.value = false;
       manualRefreshing.value = false;
+      if (pendingManualRefresh) {
+        pendingManualRefresh = false;
+        void load(false, true);
+      }
     }
   }
 }
@@ -837,8 +846,8 @@ onBeforeUnmount(() => {
 
           <div v-if="gpus.length" class="gpu-list">
             <GpuCard
-              v-for="gpu in gpus"
-              :key="`${gpu.name}-${gpu.driverVersion}`"
+              v-for="(gpu, index) in gpus"
+              :key="`${gpu.name}-${gpu.driverVersion}-${index}`"
               :gpu="gpu"
               :sampled-at-ms="snapshot.sampledAtMs"
             />

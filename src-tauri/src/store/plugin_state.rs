@@ -138,7 +138,17 @@ pub fn disabled_ids<R: Runtime>(app: &AppHandle<R>) -> Vec<String> {
 }
 
 pub fn is_disabled<R: Runtime>(app: &AppHandle<R>, id: &str) -> bool {
-    load(app).is_disabled(id)
+    let Ok(path) = state_file(app) else {
+        return false;
+    };
+    if let Some(state) = cache()
+        .read()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(&path)
+    {
+        return state.is_disabled(id);
+    }
+    load_path(&path).is_disabled(id)
 }
 
 pub fn set_disabled<R: Runtime>(

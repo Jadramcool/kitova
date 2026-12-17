@@ -125,6 +125,25 @@ impl NativeManager {
         }
     }
 
+    /// 仅当当前登记的仍是同一个 `Sidecar` 实例时才回收，避免超时并发误杀新拉起的健康进程。
+    pub fn remove_if_same(&self, plugin_id: &str, target: &Arc<Sidecar>) {
+        let removed = {
+            let mut procs = self.procs.lock().unwrap_or_else(|error| error.into_inner());
+            let same = procs
+                .get(plugin_id)
+                .is_some_and(|current| Arc::ptr_eq(current, target));
+            if same {
+                procs.remove(plugin_id)
+            } else {
+                None
+            }
+        };
+        if let Some(sidecar) = removed {
+            sidecar.kill();
+            eprintln!("[Kitova] 已淘汰插件 '{plugin_id}' 的失效原生进程");
+        }
+    }
+
     /// 宿主退出时全量清理
     pub fn kill_all(&self) {
         let drained: Vec<(String, Arc<Sidecar>)> = self
@@ -171,7 +190,7 @@ pub async fn native_call(
     // JSON-RPC 调用（阻塞读，放阻塞线程池）。
     // 文件对话框和大文件扫描可能持续很久，不能套用普通方法的 5 秒超时。
     let timeout = native_call_timeout(&method);
-    let cleanup_sidecar = Arc::clone(&sidecar);
+    let cleanup_ref = Arc::clone(&sidecar);
     let request_plugin_id = ctx.id.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         sidecar.request_with_timeout(&method, params, timeout)
@@ -179,10 +198,11 @@ pub async fn native_call(
     .await
     .map_err(|e| format!("任务调度失败: {e}"))?;
 
-    // 超时或管道断开后 sidecar 会标记为不健康并自行回收；这里立即从管理器
-    // 淘汰它，后续调用才能干净地启动新进程，而不是复用卡住的旧进程。
-    if result.is_err() && !cleanup_sidecar.is_alive() {
-        app.state::<NativeManager>().kill_plugin(&request_plugin_id);
+    // 超时或管道断开后 sidecar 会标记为不健康并自行回收；这里仅淘汰出错的实例，
+    // 防止并发请求刚拉起的新健康进程被误杀。
+    if result.is_err() && !cleanup_ref.is_alive() {
+        app.state::<NativeManager>()
+            .remove_if_same(&request_plugin_id, &cleanup_ref);
     }
     result
 }

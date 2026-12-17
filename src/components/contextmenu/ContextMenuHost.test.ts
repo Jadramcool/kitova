@@ -32,4 +32,25 @@ describe("ContextMenuHost", () => {
       "不可用",
     );
   });
+
+  it("stops Escape keydown from bubbling to window", async () => {
+    let windowEscaped = false;
+    const onWindowKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") windowEscaped = true;
+    };
+    window.addEventListener("keydown", onWindowKey);
+    try {
+      openContextMenu([{ label: "复制" }], 20, 30);
+      await nextTick();
+      const menu = document.querySelector<HTMLElement>('[role="menu"]');
+      expect(menu).not.toBeNull();
+      menu?.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
+      await nextTick();
+      expect(windowEscaped).toBe(false);
+    } finally {
+      window.removeEventListener("keydown", onWindowKey);
+    }
+  });
 });

@@ -1,5 +1,13 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
+import {
+  computed,
+  onActivated,
+  onBeforeUnmount,
+  onDeactivated,
+  onMounted,
+  ref,
+  shallowRef,
+} from "vue";
 import { listen } from "@tauri-apps/api/event";
 import ToolIcon from "./components/ToolIcon.vue";
 import { useHostEvents } from "./composables/useHostEvents";
@@ -235,8 +243,23 @@ async function pollInstallOnce(silent: boolean): Promise<InstallOutcome | null> 
   return { stage: status.stage, error: status.error, pluginName: status.pluginName };
 }
 
+let active = true;
+let dirty = false;
+let resumeActivateWaiter: (() => void) | null = null;
+
+function waitForActivation(): Promise<void> {
+  if (active || disposed) return Promise.resolve();
+  return new Promise((resolve) => {
+    resumeActivateWaiter = resolve;
+  });
+}
+
 async function waitForInstall(silent: boolean): Promise<InstallOutcome | null> {
   while (!disposed) {
+    if (!active) {
+      await waitForActivation();
+      if (disposed) return null;
+    }
     const outcome = await pollInstallOnce(silent);
     if (outcome) return outcome;
     await new Promise((resolve) => window.setTimeout(resolve, 250));
@@ -404,15 +427,39 @@ onMounted(async () => {
   } catch {
     /* 无配置 */
   }
-  track(await listen(EVENTS.PLUGINS_CHANGED, refreshInstalled));
+  track(
+    await listen(EVENTS.PLUGINS_CHANGED, () => {
+      if (!active) {
+        dirty = true;
+        return;
+      }
+      void refreshInstalled();
+    }),
+  );
   // 进入市场页时自动拉取一次最新清单；首次加载不弹成功提示，避免切页噪音。
   // 配置已在上面读过，挂载刷新不应再写一次盘；安装状态也由本次加载统一刷新一次。
   await loadMarket(false, false);
   void resumeInstall();
 });
 
+onDeactivated(() => {
+  active = false;
+});
+
+onActivated(() => {
+  active = true;
+  resumeActivateWaiter?.();
+  resumeActivateWaiter = null;
+  if (dirty) {
+    dirty = false;
+    void refreshInstalled();
+  }
+});
+
 onBeforeUnmount(() => {
   disposed = true;
+  resumeActivateWaiter?.();
+  resumeActivateWaiter = null;
   marketRequest += 1;
   installedRequest += 1;
 });

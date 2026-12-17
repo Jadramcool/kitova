@@ -124,6 +124,7 @@ pub struct TimerFinished {
 struct TimerRuntime {
     revision: u64,
     active: Option<TimerSchedule>,
+    stopped: bool,
 }
 
 /// Tauri 管理的计时器状态。`Condvar` 让新建 / 取消计划能立刻唤醒后台线程，
@@ -149,6 +150,11 @@ impl TimerService {
     }
 
     pub fn shutdown(&self) {
+        let mut runtime = self
+            .runtime
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        runtime.stopped = true;
         self.changed.notify_all();
     }
 }
@@ -261,8 +267,10 @@ pub async fn timer_schedule(
     tauri::async_runtime::spawn_blocking(move || {
         let service = app.state::<TimerService>();
         let path = timer_file(&app)?;
-        let schedule = {
+        let (schedule, prev_revision, prev_active) = {
             let mut runtime = service.runtime.lock().unwrap_or_else(|e| e.into_inner());
+            let prev_revision = runtime.revision;
+            let prev_active = runtime.active.clone();
             let revision = next_revision(runtime.revision);
             let schedule = validate_schedule(TimerSchedule {
                 revision,
@@ -277,9 +285,16 @@ pub async fn timer_schedule(
             })?;
             runtime.revision = revision;
             runtime.active = Some(schedule.clone());
-            schedule
+            (schedule, prev_revision, prev_active)
         };
-        service.persist(&path)?;
+        if let Err(error) = service.persist(&path) {
+            let mut runtime = service.runtime.lock().unwrap_or_else(|e| e.into_inner());
+            if runtime.revision == schedule.revision {
+                runtime.revision = prev_revision;
+                runtime.active = prev_active;
+            }
+            return Err(error);
+        }
         service.changed.notify_all();
         Ok(schedule)
     })
@@ -292,14 +307,24 @@ pub async fn timer_cancel(app: AppHandle) -> Result<bool, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let service = app.state::<TimerService>();
         let path = timer_file(&app)?;
-        let had_active = {
+        let (had_active, new_revision, prev_revision, prev_active) = {
             let mut runtime = service.runtime.lock().unwrap_or_else(|e| e.into_inner());
-            let had_active = runtime.active.is_some();
-            runtime.revision = next_revision(runtime.revision);
+            let prev_revision = runtime.revision;
+            let prev_active = runtime.active.clone();
+            let had_active = prev_active.is_some();
+            let new_revision = next_revision(runtime.revision);
+            runtime.revision = new_revision;
             runtime.active = None;
-            had_active
+            (had_active, new_revision, prev_revision, prev_active)
         };
-        service.persist(&path)?;
+        if let Err(error) = service.persist(&path) {
+            let mut runtime = service.runtime.lock().unwrap_or_else(|e| e.into_inner());
+            if runtime.revision == new_revision {
+                runtime.revision = prev_revision;
+                runtime.active = prev_active;
+            }
+            return Err(error);
+        }
         service.changed.notify_all();
         Ok(had_active)
     })
@@ -353,7 +378,7 @@ pub fn start<R: Runtime>(app: AppHandle<R>) {
         let finished = {
             let mut runtime = service.runtime.lock().unwrap_or_else(|e| e.into_inner());
             loop {
-                if crate::shutdown::is_shutting_down() {
+                if runtime.stopped || crate::shutdown::is_shutting_down() {
                     return;
                 }
                 let Some(active) = runtime.active.as_ref() else {

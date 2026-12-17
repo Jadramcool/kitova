@@ -197,8 +197,10 @@ mod imp {
     const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
 
     const WINDOW_CLASS: &str = "KitovaClipboard";
-    /// `QueryFullProcessImageNameW` 的输出缓冲（UTF-16 码元），超长路径交给它返回失败
-    const MAX_IMAGE_UNITS: usize = 512;
+    /// `QueryFullProcessImageNameW` 的输出缓冲（UTF-16 码元）
+    const MAX_IMAGE_UNITS: usize = 4096;
+    /// 与 `store::clipboard::MAX_TEXT_BYTES` 保持一致，避免超长文本在去重状态常驻大内存或截断后失配
+    const MAX_DEDUPE_TEXT_BYTES: usize = 100 * 1024;
     /// 剪贴板被别的进程占着时的抢锁次数与间隔
     const OPEN_ATTEMPTS: u32 = 5;
     const OPEN_RETRY: Duration = Duration::from_millis(10);
@@ -227,8 +229,19 @@ mod imp {
     struct Dedupe {
         /// 上次入库时剪贴板的版本号（`GetClipboardSequenceNumber`）
         last_seq: Option<u32>,
-        /// 上次入库的文本
-        last_text: Option<String>,
+        /// 上次入库文本（按存储上限截断后）的 `(字节长度, SHA-256)` 指纹
+        last_fingerprint: Option<(usize, [u8; 32])>,
+    }
+
+    fn text_fingerprint(text: &str) -> (usize, [u8; 32]) {
+        use sha2::{Digest as _, Sha256};
+        let mut end = text.len().min(MAX_DEDUPE_TEXT_BYTES);
+        while end > 0 && !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        let slice = &text[..end];
+        let digest: [u8; 32] = Sha256::digest(slice.as_bytes()).into();
+        (slice.len(), digest)
     }
 
     impl Dedupe {
@@ -239,11 +252,12 @@ mod imp {
             if self.last_seq == Some(seq) {
                 return false;
             }
-            if self.last_text.as_deref() == Some(text) {
+            let fp = text_fingerprint(text);
+            if self.last_fingerprint == Some(fp) {
                 return false;
             }
             self.last_seq = Some(seq);
-            self.last_text = Some(text.to_string());
+            self.last_fingerprint = Some(fp);
             true
         }
 
@@ -252,8 +266,9 @@ mod imp {
         /// **只清文本、不清序列号**——刚删掉的那条，同一个剪贴板版本的重复通知照样要被丢掉，
         /// 否则删一次又被写回来。删的是别的条目时这里什么都不做。
         fn forget_text(&mut self, text: &str) {
-            if self.last_text.as_deref() == Some(text) {
-                self.last_text = None;
+            let fp = text_fingerprint(text);
+            if self.last_fingerprint == Some(fp) {
+                self.last_fingerprint = None;
             }
         }
     }
@@ -463,6 +478,24 @@ mod imp {
     }
 
     fn on_clipboard_update(window: Hwnd) {
+        // 先检查来源进程黑名单，避免将密码管理器明文读入堆内存后再丢弃
+        let source = source_process_name();
+        let blocked = STATE.with(|slot| {
+            let Ok(slot) = slot.try_borrow() else {
+                return false;
+            };
+            let Some(state) = slot.as_ref() else {
+                return false;
+            };
+            match source.as_deref() {
+                Some(name) => is_blacklisted(name, &state.blacklist),
+                None => false,
+            }
+        });
+        if blocked {
+            return;
+        }
+
         let Some(text) = read_clipboard_text(window) else {
             return;
         };
@@ -474,7 +507,6 @@ mod imp {
         if text.trim().is_empty() {
             return;
         }
-        let source = source_process_name();
         STATE.with(|slot| {
             let mut slot = match slot.try_borrow_mut() {
                 Ok(slot) => slot,
@@ -483,14 +515,6 @@ mod imp {
             let Some(state) = slot.as_mut() else {
                 return;
             };
-            let blocked = match source.as_deref() {
-                Some(name) => is_blacklisted(name, &state.blacklist),
-                // 无来源（owner 为 NULL 或查询失败）：不拦，是否入库交给上层
-                None => false,
-            };
-            if blocked {
-                return;
-            }
             // 同一次复制的重复通知不是新的一次复制。锁在这里放开——下面的回调要拿服务的锁
             let accepted = dedupe_guard(&state.dedupe).accept(seq, &text);
             if !accepted {
@@ -654,6 +678,16 @@ mod imp {
             dedupe.forget_text("被删掉的那条");
             // 删除动作本身不产生新的剪贴板版本：随后赶到的重复通知不许把那条写回来
             assert!(!dedupe.accept(224, "被删掉的那条"));
+        }
+
+        #[test]
+        fn truncated_forget_text_clears_oversized_entry() {
+            let mut dedupe = Dedupe::default();
+            let oversized = "a".repeat(super::MAX_DEDUPE_TEXT_BYTES + 256);
+            assert!(dedupe.accept(10, &oversized));
+            let truncated = &oversized[..super::MAX_DEDUPE_TEXT_BYTES];
+            dedupe.forget_text(truncated);
+            assert!(dedupe.accept(11, &oversized));
         }
 
         #[test]

@@ -196,7 +196,18 @@ function installGlobalHandler() {
   });
   window.addEventListener("blur", () => closeContextMenu(false));
   window.addEventListener("resize", () => closeContextMenu(false));
-  document.addEventListener("scroll", () => closeContextMenu(false), true);
+  document.addEventListener(
+    "scroll",
+    (event) => {
+      if (!isOpen.value) return;
+      const target = event.target;
+      const element =
+        target instanceof Element ? target : target instanceof Node ? target.parentElement : null;
+      if (element?.closest(".kt-context-menu")) return;
+      closeContextMenu(false);
+    },
+    true,
+  );
 }
 
 function normalizeItems(next: ContextMenuItem[]) {
@@ -230,12 +241,13 @@ export function openContextMenu(nextItems: ContextMenuItem[], x: number, y: numb
 
 export function closeContextMenu(restoreFocus = true) {
   if (!isOpen.value) return;
+  const target = previousFocus;
+  previousFocus = null;
   isOpen.value = false;
   items.value = [];
   if (restoreFocus) {
-    void nextTick(() => previousFocus?.focus({ preventScroll: true }));
+    void nextTick(() => target?.focus({ preventScroll: true }));
   }
-  previousFocus = null;
 }
 
 export function installContextMenu() {

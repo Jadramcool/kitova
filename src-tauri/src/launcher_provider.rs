@@ -369,17 +369,26 @@ fn wait_for_pending_provider_registrations<R: Runtime>(app: &AppHandle<R>, timeo
         }
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
+            for label in pending_provider_labels() {
+                eprintln!("[Kitova] 后台 provider '{label}' 注册超时，已移除等待标记");
+                clear_provider_pending(&label);
+            }
             return;
         }
         std::thread::sleep(remaining.min(PROVIDER_REGISTRATION_POLL_INTERVAL));
     }
 }
 
-pub(crate) fn start_background_providers(app: AppHandle) {
+pub(crate) fn start_background_providers(_app: AppHandle) {
     let _ = LAUNCHER_MAIN_THREAD.set(std::thread::current().id());
+}
+
+/// 首次唤起快捷面板时在后台预热有资格的 provider 窗口，避免开机常驻空耗数百 MB 内存。
+pub(crate) fn warm_providers_async<R: Runtime>(app: AppHandle<R>) {
     if BACKGROUND_PROVIDERS_STARTED.set(()).is_err() {
         return;
     }
+    let app = app.clone();
     let spawn = std::thread::Builder::new()
         .name("launcher-provider-bootstrap".to_string())
         .spawn(move || ensure_eligible_provider_windows(&app));
@@ -647,9 +656,9 @@ pub(crate) fn ensure_provider_window<R: Runtime>(
             destroy_app
                 .state::<crate::native::NativeManager>()
                 .kill_plugin(&destroy_id);
-            destroy_app
-                .state::<FeatureScopeRegistry>()
-                .clear(&destroy_label);
+            let scope = destroy_app.state::<FeatureScopeRegistry>();
+            scope.clear(&destroy_label);
+            scope.clear_host_entry(&destroy_label);
         }
     });
 
@@ -839,19 +848,12 @@ fn launcher_query_blocking(
         }
     }
 
-    let mut wait_id = query_id;
-    loop {
-        match store.wait_for_query(&wait_id, QUERY_TIMEOUT) {
-            crate::capability::launcher::LauncherWaitOutcome::Done(response)
-            | crate::capability::launcher::LauncherWaitOutcome::Timeout(response) => {
-                return Ok(response);
-            }
-            crate::capability::launcher::LauncherWaitOutcome::Superseded(next) => {
-                wait_id = next;
-            }
-            crate::capability::launcher::LauncherWaitOutcome::Cleared => {
-                return Ok(LauncherQueryResponse::default());
-            }
+    match store.wait_for_query(&query_id, QUERY_TIMEOUT) {
+        crate::capability::launcher::LauncherWaitOutcome::Done(response)
+        | crate::capability::launcher::LauncherWaitOutcome::Timeout(response) => Ok(response),
+        crate::capability::launcher::LauncherWaitOutcome::Superseded(_)
+        | crate::capability::launcher::LauncherWaitOutcome::Cleared => {
+            Ok(LauncherQueryResponse::default())
         }
     }
 }

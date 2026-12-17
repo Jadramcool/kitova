@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import ToolIcon from "./components/ToolIcon.vue";
 import { useHostChromeClose } from "./composables/useHostChromeClose";
+import { applyResolvedTheme } from "./composables/useTheme";
 
 interface ChromeTab {
   id: string;
@@ -64,49 +65,77 @@ function parseHashParams(): URLSearchParams {
   return new URLSearchParams(queryStart >= 0 ? hash.slice(queryStart + 1) : "");
 }
 
-const params = parseHashParams();
-const initialThemeParam = params.get("kt_theme");
-const initialTheme =
-  initialThemeParam === "dark" || initialThemeParam === "light" ? initialThemeParam : null;
-const pluginId = params.get("id") ?? "";
-const pluginName = params.get("name") ?? "插件";
-const pluginVersion = params.get("version") ?? "";
-const pluginEntry = params.get("entry") ?? "index.html";
-const initialAction = params.get("kt_action") ?? "";
-const initialFeature = params.get("kt_feature") ?? "";
-const initialInput = params.get("kt_input") ?? "";
-activeFeature.value = initialFeature;
+const currentTheme = ref<"light" | "dark">("light");
+let hasExplicitTheme = false;
+let pluginId = "";
+let pluginName = "插件";
+let pluginVersion = "";
+let pluginEntry = "index.html";
+let initialAction = "";
+let initialFeature = "";
+let initialInput = "";
+let validPluginId = false;
+let pluginOrigin = "";
 
-const validPluginId = /^[a-z0-9_-]{1,64}$/.test(pluginId);
-const currentTheme = ref<"light" | "dark">(initialTheme ?? "light");
-let hasExplicitTheme = initialTheme !== null;
-if (initialTheme) {
-  document.documentElement.dataset.theme = initialTheme;
-  document.documentElement.style.colorScheme = initialTheme;
-}
-const title = computed(() => chrome.title || pluginName);
-const tabs = computed(() => chrome.tabs ?? []);
-const footerItems = computed(() => chrome.footerItems ?? []);
-const initialContentSrc = (() => {
-  if (!validPluginId) return "";
-  const entry = pluginEntry
+function buildContentSrc(id: string, entryPath: string, theme: "light" | "dark"): string {
+  const encodedEntry = entryPath
     .split("/")
     .map((part) => encodeURIComponent(part))
     .join("/");
   // WebView2 不会为 iframe 的 `plugin:` scheme 自动安装处理器；
   // 使用 Tauri 在 Windows 上注册的 HTTP 映射地址，避免 iframe 导航被浏览器拒绝。
-  return `http://plugin.localhost/${pluginId}/${entry}?kt_theme=${currentTheme.value}`;
-})();
-const pluginOrigin = (() => {
-  try {
-    return initialContentSrc ? new URL(initialContentSrc).origin : "";
-  } catch {
-    return "";
-  }
-})();
+  return `http://plugin.localhost/${id}/${encodedEntry}?kt_theme=${theme}`;
+}
 
-// iframe 是插件首屏的关键路径：首次渲染就带 URL，窗口控制状态稍后并行同步。
-iframeSrc.value = initialContentSrc;
+function resetChromeState() {
+  chrome.title = "";
+  chrome.badge = "";
+  chrome.tabs = [];
+  chrome.activeTab = "";
+  chrome.footerItems = [];
+  chrome.footerStatus = "";
+  chrome.footerTone = "muted";
+}
+
+function syncFromHash(isInitial = false) {
+  const params = parseHashParams();
+  const themeParam = params.get("kt_theme");
+  const parsedTheme = themeParam === "dark" || themeParam === "light" ? themeParam : null;
+  pluginId = params.get("id") ?? "";
+  pluginName = params.get("name") ?? "插件";
+  pluginVersion = params.get("version") ?? "";
+  pluginEntry = params.get("entry") ?? "index.html";
+  initialAction = params.get("kt_action") ?? "";
+  initialFeature = params.get("kt_feature") ?? "";
+  initialInput = params.get("kt_input") ?? "";
+  activeFeature.value = initialFeature;
+  validPluginId = /^[a-z0-9_-]{1,64}$/.test(pluginId);
+
+  if (parsedTheme) {
+    hasExplicitTheme = true;
+    currentTheme.value = parsedTheme;
+    applyResolvedTheme(parsedTheme);
+  }
+
+  const nextSrc = validPluginId ? buildContentSrc(pluginId, pluginEntry, currentTheme.value) : "";
+  try {
+    pluginOrigin = nextSrc ? new URL(nextSrc).origin : "";
+  } catch {
+    pluginOrigin = "";
+  }
+
+  if (!isInitial && nextSrc !== iframeSrc.value) {
+    frameReady.value = false;
+    initialFlushed.value = false;
+    queuedPluginEvents.length = 0;
+    resetChromeState();
+  }
+  iframeSrc.value = nextSrc;
+}
+
+const title = computed(() => chrome.title || pluginName);
+const tabs = computed(() => chrome.tabs ?? []);
+const footerItems = computed(() => chrome.footerItems ?? []);
 
 interface QueuedPluginEvent {
   type: "action" | "feature" | "input" | "theme";
@@ -114,6 +143,9 @@ interface QueuedPluginEvent {
 }
 
 const queuedPluginEvents: QueuedPluginEvent[] = [];
+
+// iframe 是插件首屏的关键路径：首次渲染就带 URL，窗口控制状态稍后并行同步。
+syncFromHash(true);
 
 function sendToPlugin(type: string, payload?: unknown) {
   if (!pluginOrigin) return;
@@ -132,7 +164,7 @@ function sendOrQueue(type: QueuedPluginEvent["type"], payload?: unknown) {
 }
 
 const hostClose = useHostChromeClose({
-  canNotify: () => Boolean(frame.value?.contentWindow && pluginOrigin),
+  canNotify: () => Boolean(frameReady.value && frame.value?.contentWindow && pluginOrigin),
   notifyBeforeClose: (id) => sendToPlugin("before-close", { id }),
   destroy: () => win.destroy(),
 });
@@ -140,8 +172,7 @@ const hostClose = useHostChromeClose({
 function applyHostTheme(theme: "light" | "dark", explicit = true) {
   hasExplicitTheme ||= explicit;
   currentTheme.value = theme;
-  document.documentElement.dataset.theme = theme;
-  document.documentElement.style.colorScheme = theme;
+  applyResolvedTheme(theme);
   sendOrQueue("theme", { theme });
 }
 
@@ -535,6 +566,7 @@ function closeWindow() {
 function selectTab(tab: ChromeTab) {
   chrome.activeTab = tab.id;
   sendToPlugin("tab", { id: tab.id });
+  frame.value?.contentWindow?.focus();
 }
 
 let unlistenResized: (() => void) | undefined;
@@ -552,7 +584,12 @@ function scheduleWindowStateSync() {
   }, 80);
 }
 
+function onHashChange() {
+  syncFromHash(false);
+}
+
 onMounted(() => {
+  window.addEventListener("hashchange", onHashChange);
   window.addEventListener("message", onChromeMessage);
   window.addEventListener("kitova:action", onHostAction as EventListener);
   window.addEventListener("kitova:feature", onHostFeature as EventListener);
@@ -610,6 +647,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   disposed = true;
+  window.removeEventListener("hashchange", onHashChange);
   window.removeEventListener("message", onChromeMessage);
   window.removeEventListener("kitova:action", onHostAction as EventListener);
   window.removeEventListener("kitova:feature", onHostFeature as EventListener);

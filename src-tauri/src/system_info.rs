@@ -190,6 +190,13 @@ pub struct SystemSnapshot {
 
 struct Sampler {
     system: System,
+    host_name: String,
+    os_name: String,
+    os_version: String,
+    kernel_version: String,
+    architecture: String,
+    physical_cores: usize,
+    first_snapshot: bool,
     hardware_worker: Option<HardwareWorker>,
     networks: Option<Networks>,
     disks: Option<Disks>,
@@ -300,9 +307,9 @@ fn hardware_worker_loop(requests: mpsc::Receiver<Sender<HardwareSample>>) {
                                 .zip(snapshot.used_memory_bytes)
                                 .map(|(total, used)| percent(used.min(total), total));
                             snapshot.temperature_c =
-                                sample.and_then(|gpu| gpu.temperature_c.map(round_one));
+                                sample.and_then(|gpu| gpu.temperature_c.map(round_reading));
                             snapshot.power_watts =
-                                sample.and_then(|gpu| gpu.power_watts.map(round_one));
+                                sample.and_then(|gpu| gpu.power_watts.map(round_reading));
                         }
                         snapshot
                     })
@@ -310,15 +317,11 @@ fn hardware_worker_loop(requests: mpsc::Receiver<Sender<HardwareSample>>) {
             }
             None => Err("显卡信息暂时无法读取".into()),
         };
-        if reply
-            .send(HardwareSample {
-                gpus,
-                cpu: cpu_metrics.as_mut().map(platform::CpuMetricSampler::sample),
-            })
-            .is_err()
-        {
-            break;
-        }
+        // 调用方等待超时会丢弃 receiver，但硬件采样线程继续常驻以服务后续快照。
+        let _ = reply.send(HardwareSample {
+            gpus,
+            cpu: cpu_metrics.as_mut().map(platform::CpuMetricSampler::sample),
+        });
     }
 }
 
@@ -375,8 +378,19 @@ impl Sampler {
             .and_then(platform::battery_rate_milliwatts)
             .and_then(normalize_battery_rate);
 
+        let physical_cores = System::physical_core_count()
+            .unwrap_or_else(|_| system.cpus().len())
+            .max(1);
+
         Ok(Self {
             system,
+            host_name: System::host_name().unwrap_or_else(|_| "未知设备".into()),
+            os_name: System::name().unwrap_or_else(|_| "Windows".into()),
+            os_version: System::os_version().unwrap_or_else(|_| "未知版本".into()),
+            kernel_version: System::kernel_version().unwrap_or_else(|_| "未知".into()),
+            architecture: System::cpu_arch(),
+            physical_cores,
+            first_snapshot: true,
             hardware_worker,
             networks,
             disks,
@@ -396,7 +410,11 @@ impl Sampler {
 
     fn snapshot(&mut self) -> Result<SystemSnapshot, String> {
         self.system.refresh_memory();
-        self.system.refresh_cpu_usage();
+        if self.first_snapshot {
+            self.first_snapshot = false;
+        } else {
+            self.system.refresh_cpu_usage();
+        }
 
         if self.processes_refreshed_at.elapsed() >= PROCESS_REFRESH_INTERVAL {
             self.system.refresh_processes_specifics(
@@ -494,9 +512,7 @@ impl Sampler {
         let cpus = self.system.cpus();
         let first_cpu = cpus.first();
         let logical_cores = cpus.len();
-        let physical_cores = System::physical_core_count()
-            .unwrap_or(logical_cores)
-            .max(1);
+        let physical_cores = self.physical_cores;
         let fallback_frequency_mhz = cpus.iter().map(|cpu| cpu.frequency()).max().unwrap_or(0);
 
         let cpu = CpuSnapshot {
@@ -577,11 +593,11 @@ impl Sampler {
             platform::battery_status(self.battery_information.as_ref(), self.battery_rate_watts);
 
         Ok(SystemSnapshot {
-            host_name: System::host_name().unwrap_or_else(|_| "未知设备".into()),
-            os_name: System::name().unwrap_or_else(|_| "Windows".into()),
-            os_version: System::os_version().unwrap_or_else(|_| "未知版本".into()),
-            kernel_version: System::kernel_version().unwrap_or_else(|_| "未知".into()),
-            architecture: System::cpu_arch(),
+            host_name: self.host_name.clone(),
+            os_name: self.os_name.clone(),
+            os_version: self.os_version.clone(),
+            kernel_version: self.kernel_version.clone(),
+            architecture: self.architecture.clone(),
             uptime_secs: System::uptime().unwrap_or(0),
             boot_time_secs: System::boot_time().unwrap_or(0),
             sampled_at_ms: now_ms(),
@@ -603,7 +619,7 @@ fn normalize_battery_rate(milliwatts: i32) -> Option<f64> {
         return None;
     }
     let watts = f64::from(milliwatts.unsigned_abs()) / 1_000.0;
-    (watts.is_finite() && watts <= BATTERY_POWER_MAX_WATTS).then_some(round_one(watts))
+    (watts.is_finite() && watts <= BATTERY_POWER_MAX_WATTS).then_some(round_reading(watts))
 }
 
 fn disk_snapshot(disk: &sysinfo::Disk) -> DiskSnapshot {
@@ -761,6 +777,8 @@ fn sampler_lock() -> MutexGuard<'static, Option<Sampler>> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+static WINDOW_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn snapshot_now() -> Result<SystemSnapshot, String> {
     let mut state = sampler_lock();
     if state.is_none() {
@@ -772,14 +790,22 @@ fn snapshot_now() -> Result<SystemSnapshot, String> {
         .snapshot()
 }
 
-/// 返回一次本机资源快照。窗口打开期间由前端每 3 秒调用。
+/// 返回一次本机资源快照。窗口打开期间由前端定时调用。
 ///
 /// 首次采样要建立 CPU 计数基线，放到阻塞线程池，避免让 WebView 的主线程等待。
 #[tauri::command]
 pub async fn system_info_snapshot() -> Result<SystemSnapshot, String> {
-    tauri::async_runtime::spawn_blocking(snapshot_now)
-        .await
-        .map_err(|e| format!("系统信息采样任务失败：{e}"))?
+    if !WINDOW_ACTIVE.load(std::sync::atomic::Ordering::Acquire) {
+        return Err("系统信息窗口已关闭".to_string());
+    }
+    tauri::async_runtime::spawn_blocking(|| {
+        if !WINDOW_ACTIVE.load(std::sync::atomic::Ordering::Acquire) {
+            return Err("系统信息窗口已关闭".to_string());
+        }
+        snapshot_now()
+    })
+    .await
+    .map_err(|e| format!("系统信息采样任务失败：{e}"))?
 }
 
 /// 打开（或聚焦）系统信息窗口。
@@ -815,8 +841,10 @@ pub fn ensure_window<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     .build()
     .map_err(|e| format!("创建系统信息窗口失败：{e}"))?;
 
+    WINDOW_ACTIVE.store(true, std::sync::atomic::Ordering::Release);
     window.on_window_event(|event| {
         if matches!(event, tauri::WindowEvent::Destroyed) {
+            WINDOW_ACTIVE.store(false, std::sync::atomic::Ordering::Release);
             tauri::async_runtime::spawn_blocking(|| {
                 sampler_lock().take();
             });
@@ -967,6 +995,13 @@ mod tests {
         assert!(json.contains("\"hdrEnabled\""));
         assert!(json.contains("\"outputTechnology\""));
         assert!(json.contains("\"adapterVendor\""));
+    }
+
+    #[test]
+    fn readings_above_100_are_not_clamped() {
+        assert_eq!(round_reading(125.44), 125.4);
+        assert_eq!(normalize_battery_rate(135_500), Some(135.5));
+        assert_eq!(normalize_battery_rate(-240_200), Some(240.2));
     }
 
     #[test]

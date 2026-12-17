@@ -351,4 +351,46 @@ describe("LauncherPanel 实时插件结果", () => {
     expect(event.defaultPrevented).toBe(false);
     expect(closeCount).toBe(0);
   });
+
+  it("异步插件结果到达时不重置用户已移动的选中项", async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const { createApp, h, ref } = await import("vue");
+    const resultsRef = ref<LauncherResult[]>([]);
+    const activated: LauncherResult[] = [];
+    const app = createApp({
+      render: () =>
+        h(LauncherPanel, {
+          items: [appItem],
+          results: resultsRef.value,
+          onActivateResult: (value: LauncherResult) => activated.push(value),
+        }),
+    });
+    app.mount(host);
+    try {
+      await typeQuery(host, "天气");
+      const input = host.querySelector<HTMLInputElement>(".search-input")!;
+      resultsRef.value = [result, secondResult];
+      await nextTick();
+
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }),
+      );
+      await nextTick();
+      // 模拟更晚到的第三条结果，不应把下标拉回 0
+      resultsRef.value = [
+        result,
+        secondResult,
+        { ...secondResult, key: "weather:shenzhen", title: "深圳天气" },
+      ];
+      await nextTick();
+
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+      );
+      expect(activated).toEqual([secondResult]);
+    } finally {
+      app.unmount();
+    }
+  });
 });

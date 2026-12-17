@@ -1,7 +1,17 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, shallowRef, useTemplateRef, watch } from "vue";
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  shallowRef,
+  useTemplateRef,
+  watch,
+} from "vue";
 import {
   browseLauncherItems,
+  ensurePinyinLoaded,
+  isPinyinLoaded,
   moveLauncherSelection,
   rankLauncherItems,
   rankLauncherItemsForInput,
@@ -66,13 +76,17 @@ const emit = defineEmits<{
 
 const query = shallowRef("");
 const selected = shallowRef(0);
+const pinyinReady = shallowRef(isPinyinLoaded());
+let disposed = false;
 const quickInput = shallowRef<PendingQuickInput | null>(null);
 const quickInputError = shallowRef("");
 const inputEl = useTemplateRef<HTMLInputElement>("launcherInput");
 const inlineText = computed(() =>
   Boolean(quickInput.value?.textPreview && !quickInput.value.files.length),
 );
-const hasInputContent = computed(() => inlineText.value || query.value.length > 0);
+const hasInputContent = computed(
+  () => inlineText.value || query.value.length > 0 || Boolean(quickInput.value),
+);
 const inputValue = computed({
   get: () => (inlineText.value ? (quickInput.value?.text ?? "") : query.value),
   set: (value: string) => {
@@ -91,11 +105,12 @@ const inputValue = computed({
 });
 
 const browsing = computed(() => !query.value.trim() && !quickInput.value);
-const searchResults = computed(() =>
-  quickInput.value
+const searchResults = computed(() => {
+  void pinyinReady.value;
+  return quickInput.value
     ? rankLauncherItemsForInput(props.items, query.value, quickInput.value.types).slice(0, 12)
-    : rankLauncherItems(props.items, query.value).slice(0, 12),
-);
+    : rankLauncherItems(props.items, query.value).slice(0, 12);
+});
 const browse = computed(() => browseLauncherItems(props.items));
 const MAX_VISIBLE_PLUGIN_RESULTS = 5;
 const visibleResults = computed(() =>
@@ -161,10 +176,19 @@ const showPluginResults = computed(() => !quickInput.value && query.value.trim()
 
 watch(query, (value) => {
   if (!quickInput.value) emit("queryChange", value);
+  if (value.trim() && !pinyinReady.value) {
+    void ensurePinyinLoaded().then((loaded) => {
+      if (loaded && !disposed) pinyinReady.value = true;
+    });
+  }
+});
+
+onBeforeUnmount(() => {
+  disposed = true;
 });
 
 watch(
-  [query, () => visibleResults.value.length, () => coreItems.value.length],
+  query,
   () => {
     selected.value = 0;
   },
@@ -212,6 +236,9 @@ function clearQuickInput() {
   quickInput.value = null;
   quickInputError.value = "";
   selected.value = 0;
+  if (query.value.trim()) {
+    emit("queryChange", query.value);
+  }
   void nextTick(() => inputEl.value?.focus());
 }
 
@@ -220,9 +247,15 @@ function clearInput() {
     clearQuickInput();
     return;
   }
-  query.value = "";
-  selected.value = 0;
-  void nextTick(() => inputEl.value?.focus());
+  if (query.value.length > 0) {
+    query.value = "";
+    selected.value = 0;
+    void nextTick(() => inputEl.value?.focus());
+    return;
+  }
+  if (quickInput.value) {
+    clearQuickInput();
+  }
 }
 
 function onPaste(event: ClipboardEvent) {
@@ -269,7 +302,7 @@ function openItemContextMenu(item: LauncherItem, event: MouseEvent) {
       {
         id: "copy-name",
         label: "复制名称",
-        action: () => void navigator.clipboard.writeText(item.name),
+        action: () => void navigator.clipboard.writeText(item.name).catch(() => {}),
       },
     ],
     event.clientX,

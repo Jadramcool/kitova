@@ -4,7 +4,12 @@ import { Markdown } from "@tiptap/markdown";
 
 export function safeTiptapUrl(url: string, defaultValidate: (url: string) => boolean) {
   const normalized = url.replace(/[\u0000-\u0020]+/g, "").toLowerCase();
-  if (/^(javascript|vbscript|data|file):/.test(normalized)) return false;
+  if (!normalized || normalized.startsWith("//")) return false;
+  const schemeMatch = normalized.match(/^([a-z][a-z\d+.-]*):/);
+  if (schemeMatch) {
+    const scheme = schemeMatch[1];
+    if (scheme !== "http" && scheme !== "https" && scheme !== "mailto") return false;
+  }
   return defaultValidate(url);
 }
 

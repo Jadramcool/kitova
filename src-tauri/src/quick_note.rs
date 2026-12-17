@@ -6,7 +6,10 @@
 //! - 贴图只接受常见位图 data URL，拒绝 SVG 等可携带脚本的内容；
 //! - 语音优先走 Windows 本机 `System.Speech`，不依赖 WebView 的云端语音权限。
 
+use base64::Engine;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
 use std::process::Command;
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -15,6 +18,10 @@ use tauri::{AppHandle, Manager, Runtime};
 use crate::store::atomic;
 
 pub const WINDOW_LABEL: &str = "quick-note";
+#[cfg(windows)]
+const IMAGE_URL_PREFIX: &str = "http://quick-note-image.localhost/";
+#[cfg(not(windows))]
+const IMAGE_URL_PREFIX: &str = "quick-note-image://localhost/";
 const WINDOW_TITLE: &str = "速记";
 const WINDOW_WIDTH: f64 = 860.0;
 const WINDOW_HEIGHT: f64 = 620.0;
@@ -94,7 +101,71 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-fn validate_image(data_url: &str) -> Result<usize, String> {
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuickNoteSaveResult {
+    pub saved_at: u64,
+    pub note_images: HashMap<String, Vec<String>>,
+}
+
+fn images_dir_for(notes_path: &std::path::Path) -> std::path::PathBuf {
+    notes_path
+        .parent()
+        .unwrap_or(notes_path)
+        .join("quick-note-images")
+}
+
+fn is_valid_image_filename(name: &str) -> bool {
+    let Some((stem, ext)) = name.split_once('.') else {
+        return false;
+    };
+    stem.len() == 64
+        && stem.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        && matches!(ext, "png" | "jpg" | "webp" | "gif")
+}
+
+fn mime_for_image_filename(name: &str) -> Option<&'static str> {
+    let (_, ext) = name.split_once('.')?;
+    match ext {
+        "png" => Some("image/png"),
+        "jpg" => Some("image/jpeg"),
+        "webp" => Some("image/webp"),
+        "gif" => Some("image/gif"),
+        _ => None,
+    }
+}
+
+fn decode_data_url(data_url: &str) -> Result<(&'static str, Vec<u8>), String> {
+    const PREFIXES: [(&str, &str); 5] = [
+        ("data:image/png;base64,", "png"),
+        ("data:image/jpeg;base64,", "jpg"),
+        ("data:image/jpg;base64,", "jpg"),
+        ("data:image/webp;base64,", "webp"),
+        ("data:image/gif;base64,", "gif"),
+    ];
+    if data_url.len() > MAX_IMAGE_DATA_URL_BYTES {
+        return Err("单张贴图不能超过 12 MB".into());
+    }
+    let Some((prefix, ext)) = PREFIXES.iter().find(|(p, _)| data_url.starts_with(p)) else {
+        return Err("贴图格式不受支持，仅支持 PNG / JPEG / WebP / GIF".into());
+    };
+    let encoded = &data_url[prefix.len()..];
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded.trim())
+        .map_err(|_| "贴图 Base64 数据无效".to_string())?;
+    if bytes.is_empty() {
+        return Err("贴图数据不能为空".into());
+    }
+    Ok((*ext, bytes))
+}
+
+fn validate_image(value: &str) -> Result<usize, String> {
+    if let Some(filename) = value.strip_prefix(IMAGE_URL_PREFIX) {
+        if !is_valid_image_filename(filename) {
+            return Err("贴图引用无效".into());
+        }
+        return Ok(0);
+    }
     const PREFIXES: [&str; 5] = [
         "data:image/png;base64,",
         "data:image/jpeg;base64,",
@@ -102,13 +173,77 @@ fn validate_image(data_url: &str) -> Result<usize, String> {
         "data:image/webp;base64,",
         "data:image/gif;base64,",
     ];
-    if !PREFIXES.iter().any(|p| data_url.starts_with(p)) {
+    if !PREFIXES.iter().any(|p| value.starts_with(p)) {
         return Err("贴图格式不受支持，仅支持 PNG / JPEG / WebP / GIF".into());
     }
-    if data_url.len() > MAX_IMAGE_DATA_URL_BYTES {
+    if value.len() > MAX_IMAGE_DATA_URL_BYTES {
         return Err("单张贴图不能超过 12 MB".into());
     }
-    Ok(data_url.len())
+    Ok(value.len())
+}
+
+fn externalize_store_images(
+    notes_path: &std::path::Path,
+    store: &mut QuickNoteStore,
+) -> Result<bool, String> {
+    let images_dir = images_dir_for(notes_path);
+    let mut total_bytes: usize = 0;
+    let mut changed = false;
+
+    for note in &mut store.notes {
+        for img in &mut note.images {
+            if img.starts_with("data:image/") {
+                let (ext, bytes) = decode_data_url(img)?;
+                total_bytes = total_bytes.saturating_add(bytes.len());
+                if total_bytes > MAX_TOTAL_IMAGE_BYTES {
+                    return Err("速记贴图总量不能超过 48 MB".into());
+                }
+                let hash = format!("{:x}", Sha256::digest(&bytes));
+                let filename = format!("{hash}.{ext}");
+                let dest = images_dir.join(&filename);
+                if !dest.exists() {
+                    atomic::write(&dest, &bytes).map_err(|e| format!("保存速记贴图失败：{e}"))?;
+                }
+                *img = format!("{IMAGE_URL_PREFIX}{filename}");
+                changed = true;
+            } else if let Some(filename) = img.strip_prefix(IMAGE_URL_PREFIX) {
+                if !is_valid_image_filename(filename) {
+                    return Err("贴图引用无效".into());
+                }
+                if let Ok(meta) = std::fs::metadata(images_dir.join(filename)) {
+                    total_bytes = total_bytes.saturating_add(meta.len() as usize);
+                    if total_bytes > MAX_TOTAL_IMAGE_BYTES {
+                        return Err("速记贴图总量不能超过 48 MB".into());
+                    }
+                }
+            } else {
+                return Err("贴图格式不受支持，仅支持 PNG / JPEG / WebP / GIF".into());
+            }
+        }
+    }
+    Ok(changed)
+}
+
+fn prune_unused_images(notes_path: &std::path::Path, store: &QuickNoteStore) {
+    let referenced: HashSet<&str> = store
+        .notes
+        .iter()
+        .flat_map(|n| n.images.iter())
+        .filter_map(|img| img.strip_prefix(IMAGE_URL_PREFIX))
+        .collect();
+    let images_dir = images_dir_for(notes_path);
+    let Ok(entries) = std::fs::read_dir(images_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else {
+            continue;
+        };
+        if is_valid_image_filename(name_str) && !referenced.contains(name_str) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// 校验并归一化。坏文件读入后也要能恢复到可用状态，因此这里不直接信任磁盘内容。
@@ -167,42 +302,117 @@ fn validate_store(mut store: QuickNoteStore) -> Result<QuickNoteStore, String> {
     Ok(store)
 }
 
-fn load_from(path: &std::path::Path) -> QuickNoteStore {
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return QuickNoteStore::default();
+fn backup_corrupt_notes(path: &std::path::Path) {
+    let Some(parent) = path.parent() else {
+        return;
+    };
+    let backup = parent.join(format!("quick-notes.corrupt-{}.json", now_ms()));
+    if let Err(e) = std::fs::copy(path, &backup) {
+        eprintln!("[Kitova] 备份损坏速记文件失败: {e}");
+    }
+}
+
+fn load_from(path: &std::path::Path) -> Result<QuickNoteStore, String> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(QuickNoteStore::default());
+        }
+        Err(e) => return Err(format!("读取速记失败：{e}")),
     };
     match serde_json::from_str::<QuickNoteStore>(&text) {
-        Ok(store) => validate_store(store).unwrap_or_else(|e| {
-            eprintln!("[Kitova] 速记数据校验失败，使用空数据: {e}");
-            QuickNoteStore::default()
-        }),
+        Ok(store) => {
+            let mut store = validate_store(store).map_err(|e| {
+                backup_corrupt_notes(path);
+                format!("速记数据校验失败：{e}")
+            })?;
+            if externalize_store_images(path, &mut store)? {
+                if let Ok(migrated) = serde_json::to_string_pretty(&store) {
+                    if let Err(e) = atomic::write(path, migrated) {
+                        eprintln!("[Kitova] 迁移速记外置贴图写盘失败: {e}");
+                    }
+                }
+            }
+            Ok(store)
+        }
         Err(e) => {
-            eprintln!("[Kitova] 速记数据解析失败，使用空数据: {e}");
-            QuickNoteStore::default()
+            backup_corrupt_notes(path);
+            Err(format!("速记数据解析失败：{e}"))
         }
     }
 }
 
-fn save_to(path: &std::path::Path, store: QuickNoteStore) -> Result<u64, String> {
-    let store = validate_store(store)?;
+fn save_to(path: &std::path::Path, store: QuickNoteStore) -> Result<QuickNoteSaveResult, String> {
+    let mut store = validate_store(store)?;
+    externalize_store_images(path, &mut store)?;
     let text = serde_json::to_string_pretty(&store).map_err(|e| e.to_string())?;
     atomic::write(path, text).map_err(|e| format!("保存速记失败：{e}"))?;
-    Ok(now_ms())
+    prune_unused_images(path, &store);
+    let note_images = store
+        .notes
+        .into_iter()
+        .filter(|note| !note.images.is_empty())
+        .map(|note| (note.id, note.images))
+        .collect();
+    Ok(QuickNoteSaveResult {
+        saved_at: now_ms(),
+        note_images,
+    })
+}
+
+fn image_request_allowed(label: &str, host: Option<&str>) -> bool {
+    label == WINDOW_LABEL && host == Some("localhost")
+}
+
+pub fn serve_image<R: Runtime>(
+    ctx: tauri::UriSchemeContext<'_, R>,
+    request: tauri::http::Request<Vec<u8>>,
+) -> tauri::http::Response<Vec<u8>> {
+    use tauri::http::Response;
+    let response = Response::builder();
+    if !image_request_allowed(ctx.webview_label(), request.uri().host()) {
+        return response.status(403).body(Vec::new()).unwrap();
+    }
+    let filename = request.uri().path().trim_start_matches('/');
+    let Some(mime) = is_valid_image_filename(filename)
+        .then(|| mime_for_image_filename(filename))
+        .flatten()
+    else {
+        return response.status(400).body(Vec::new()).unwrap();
+    };
+    let Ok(notes_path) = notes_file(ctx.app_handle()) else {
+        return response.status(500).body(Vec::new()).unwrap();
+    };
+    let path = images_dir_for(&notes_path).join(filename);
+    match std::fs::read(&path) {
+        Ok(bytes) => response
+            .header("Content-Type", mime)
+            .header("Cache-Control", "private, max-age=31536000, immutable")
+            .header("X-Content-Type-Options", "nosniff")
+            .body(bytes)
+            .unwrap(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            response.status(404).body(Vec::new()).unwrap()
+        }
+        Err(_) => response.status(500).body(Vec::new()).unwrap(),
+    }
 }
 
 #[tauri::command]
-pub async fn quick_note_load(app: AppHandle) -> QuickNoteStore {
+pub async fn quick_note_load(app: AppHandle) -> Result<QuickNoteStore, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        notes_file(&app)
-            .map(|path| load_from(&path))
-            .unwrap_or_default()
+        let path = notes_file(&app)?;
+        load_from(&path)
     })
     .await
-    .unwrap_or_default()
+    .map_err(|error| format!("读取速记任务失败：{error}"))?
 }
 
 #[tauri::command]
-pub async fn quick_note_save(app: AppHandle, store: QuickNoteStore) -> Result<u64, String> {
+pub async fn quick_note_save(
+    app: AppHandle,
+    store: QuickNoteStore,
+) -> Result<QuickNoteSaveResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let path = notes_file(&app)?;
         let _guard = save_lock()
@@ -430,7 +640,7 @@ mod tests {
         assert!(text.contains("\"selectedId\""), "{text}");
         assert!(text.contains("\"title\": \"独立标题\""), "{text}");
         assert!(text.contains("\"format\": \"markdown\""), "{text}");
-        let loaded = load_from(&file);
+        let loaded = load_from(&file).unwrap();
         assert_eq!(loaded.notes[0].format, "markdown");
         assert_eq!(loaded.notes[0].title, "独立标题");
         assert_eq!(loaded.notes[0].text, "第一行");
@@ -517,5 +727,115 @@ mod tests {
             ..QuickNoteStore::default()
         };
         assert!(validate_store(store).is_err());
+    }
+
+    #[test]
+    fn load_from_returns_empty_when_missing_and_errors_with_backup_on_corrupt_json() {
+        let tmp = std::env::temp_dir().join("kitova-test-quick-note-load");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let path = tmp.join("quick-notes.json");
+
+        assert!(load_from(&path).unwrap().notes.is_empty());
+
+        std::fs::write(&path, "{not valid json").unwrap();
+        assert!(load_from(&path).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{not valid json");
+        let backups = std::fs::read_dir(&tmp)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("quick-notes.corrupt-")
+            })
+            .count();
+        assert_eq!(backups, 1);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn externalizes_images_prunes_unused_and_migrates_legacy_notes() {
+        let tmp = std::env::temp_dir().join("kitova-test-quick-note-images");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let path = tmp.join("quick-notes.json");
+        let data_url = "data:image/png;base64,iVBORw0KGgo=".to_string();
+
+        let store = QuickNoteStore {
+            notes: vec![QuickNote {
+                id: "n1".into(),
+                format: "markdown".into(),
+                title: "贴图".into(),
+                text: "正文".into(),
+                images: vec![data_url.clone()],
+                created_at: 1,
+                updated_at: 1,
+            }],
+            selected_id: Some("n1".into()),
+            ..QuickNoteStore::default()
+        };
+
+        let saved = save_to(&path, store).unwrap();
+        let urls = saved.note_images.get("n1").unwrap();
+        assert_eq!(urls.len(), 1);
+        assert!(urls[0].starts_with(IMAGE_URL_PREFIX));
+        let filename = urls[0].strip_prefix(IMAGE_URL_PREFIX).unwrap();
+        assert!(is_valid_image_filename(filename));
+        let img_path = images_dir_for(&path).join(filename);
+        assert!(img_path.is_file());
+
+        let on_disk = std::fs::read_to_string(&path).unwrap();
+        assert!(!on_disk.contains("data:image/"));
+        assert!(on_disk.contains(urls[0].as_str()));
+
+        // 删除贴图后再保存，旧外置文件应被清理
+        let store_empty = QuickNoteStore {
+            notes: vec![QuickNote {
+                id: "n1".into(),
+                format: "markdown".into(),
+                title: "贴图".into(),
+                text: "正文".into(),
+                images: vec![],
+                created_at: 1,
+                updated_at: 2,
+            }],
+            selected_id: Some("n1".into()),
+            ..QuickNoteStore::default()
+        };
+        let saved2 = save_to(&path, store_empty).unwrap();
+        assert!(saved2.note_images.is_empty());
+        assert!(!img_path.exists());
+
+        // 老版本内联 base64 JSON 在 load_from 时自动外置迁移
+        let legacy_store = QuickNoteStore {
+            notes: vec![QuickNote {
+                id: "n1".into(),
+                format: "markdown".into(),
+                title: "旧数据".into(),
+                text: "正文".into(),
+                images: vec![data_url],
+                created_at: 1,
+                updated_at: 3,
+            }],
+            selected_id: Some("n1".into()),
+            ..QuickNoteStore::default()
+        };
+        std::fs::write(&path, serde_json::to_string_pretty(&legacy_store).unwrap()).unwrap();
+        let migrated = load_from(&path).unwrap();
+        assert!(migrated.notes[0].images[0].starts_with(IMAGE_URL_PREFIX));
+        assert!(img_path.is_file());
+        assert!(!std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("data:image/"));
+
+        assert!(!is_valid_image_filename("../secret.png"));
+        assert!(!is_valid_image_filename("abc.svg"));
+        assert!(image_request_allowed(WINDOW_LABEL, Some("localhost")));
+        assert!(!image_request_allowed("main", Some("localhost")));
+        assert!(!image_request_allowed(WINDOW_LABEL, Some("evil.com")));
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

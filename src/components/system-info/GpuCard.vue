@@ -182,14 +182,16 @@ function setTrendFocus(index: number) {
   if (count) focusedTrendIndex.value = index === 0 ? 0 : count - 1;
 }
 
+const sampleTimeFormatter = new Intl.DateTimeFormat("zh-CN", {
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hour12: false,
+});
+
 function formatSampleTime(unixMs: number): string {
   if (!Number.isFinite(unixMs) || unixMs <= 0) return "采样时间未知";
-  return new Intl.DateTimeFormat("zh-CN", {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-  }).format(new Date(unixMs));
+  return sampleTimeFormatter.format(new Date(unixMs));
 }
 </script>
 

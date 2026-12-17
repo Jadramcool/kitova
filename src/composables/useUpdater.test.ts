@@ -138,4 +138,55 @@ describe("useUpdater", () => {
     expect(updater.status.value.stage).toBe("error");
     expect(updater.status.value.error).toBe("安装器无响应");
   });
+
+  it("组件卸载后进行中的刷新或下载不再启动轮询", async () => {
+    let resolveStatus!: (value: UpdateStatus) => void;
+    vi.mocked(api.updaterStatus).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveStatus = resolve;
+        }),
+    );
+
+    const { createApp, defineComponent, h } = await import("vue");
+    const host = document.createElement("div");
+    let updater!: ReturnType<typeof useUpdater>;
+    const Comp = defineComponent({
+      setup() {
+        updater = useUpdater("0.2.0-beta.1");
+        return () => h("div");
+      },
+    });
+    const app = createApp(Comp);
+    app.mount(host);
+
+    const pending = updater.refreshStatus();
+    app.unmount();
+    resolveStatus(status({ stage: "downloading", version: "0.2.0-beta.2" }));
+    await pending;
+    await vi.advanceTimersByTimeAsync(600);
+
+    expect(api.updaterStatus).toHaveBeenCalledOnce();
+  });
+
+  it("取消操作不会被进行中的旧轮询覆盖", async () => {
+    let resolvePoll!: (value: UpdateStatus) => void;
+    vi.mocked(api.updaterStatus).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolvePoll = resolve;
+        }),
+    );
+    vi.mocked(api.updaterCancel).mockResolvedValue(status({ stage: "available" }));
+
+    const updater = useUpdater("0.2.0-beta.1");
+    const poll = updater.refreshStatus();
+    await updater.cancel();
+    resolvePoll(status({ stage: "downloading" }));
+    await poll;
+    await vi.advanceTimersByTimeAsync(500);
+
+    expect(updater.status.value.stage).toBe("available");
+    expect(api.updaterStatus).toHaveBeenCalledOnce();
+  });
 });

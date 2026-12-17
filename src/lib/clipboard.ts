@@ -288,12 +288,35 @@ export interface TextStats {
  */
 export function textStats(text: string): TextStats {
   if (text === "") return { chars: 0, lines: 0 };
-  return {
-    // 先把 CRLF / CR 归一成 LF 再按码点计数：Windows 剪贴板的 `\r\n`
-    // 不该把同一个换行算成两个字，否则同一段文本在不同来源下字数不同
-    chars: Array.from(text.replace(/\r\n?/g, "\n")).length,
-    lines: text.split(/\r\n|\r|\n/).length,
-  };
+  let chars = 0;
+  let lines = 1;
+  const len = text.length;
+  for (let i = 0; i < len;) {
+    const code = text.charCodeAt(i);
+    if (code === 0x0d) {
+      chars += 1;
+      lines += 1;
+      i += i + 1 < len && text.charCodeAt(i + 1) === 0x0a ? 2 : 1;
+      continue;
+    }
+    if (code === 0x0a) {
+      chars += 1;
+      lines += 1;
+      i += 1;
+      continue;
+    }
+    if (code >= 0xd800 && code <= 0xdbff && i + 1 < len) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        chars += 1;
+        i += 2;
+        continue;
+      }
+    }
+    chars += 1;
+    i += 1;
+  }
+  return { chars, lines };
 }
 
 // ---------- 键位解析 ----------

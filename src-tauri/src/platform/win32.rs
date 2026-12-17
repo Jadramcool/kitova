@@ -22,19 +22,31 @@ pub struct WindowId {
 mod imp {
     use std::ffi::c_void;
     use std::os::raw::c_int;
-    use std::sync::atomic::{AtomicIsize, AtomicU64, Ordering};
+    use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::Mutex;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::WindowId;
 
     type Hwnd = *mut c_void;
+    type Hook = *mut c_void;
+    type WinEventProc = unsafe extern "system" fn(Hook, u32, Hwnd, i32, i32, u32, u32);
 
     #[repr(C)]
     #[derive(Default, Clone, Copy)]
     struct Point {
         x: c_int,
         y: c_int,
+    }
+
+    #[repr(C)]
+    struct Msg {
+        hwnd: Hwnd,
+        message: u32,
+        w_param: usize,
+        l_param: isize,
+        time: u32,
+        pt: Point,
     }
 
     extern "system" {
@@ -60,7 +72,30 @@ mod imp {
         fn GetClassNameW(hwnd: Hwnd, name: *mut u16, max_count: c_int) -> c_int;
         fn GetWindowThreadProcessId(hwnd: Hwnd, process_id: *mut u32) -> u32;
         fn GetCurrentProcessId() -> u32;
+        fn GetCurrentThreadId() -> u32;
+        #[allow(clashing_extern_declarations)]
+        fn GetMessageW(msg: *mut Msg, hwnd: Hwnd, min: u32, max: u32) -> c_int;
+        #[allow(clashing_extern_declarations)]
+        fn TranslateMessage(msg: *const Msg) -> c_int;
+        #[allow(clashing_extern_declarations)]
+        fn DispatchMessageW(msg: *const Msg) -> isize;
+        fn PostThreadMessageW(tid: u32, msg: u32, w: usize, l: isize) -> c_int;
+        fn SetWinEventHook(
+            event_min: u32,
+            event_max: u32,
+            module: *mut c_void,
+            proc: Option<WinEventProc>,
+            pid: u32,
+            tid: u32,
+            flags: u32,
+        ) -> Hook;
+        fn UnhookWinEvent(hook: Hook) -> c_int;
     }
+
+    const EVENT_SYSTEM_FOREGROUND: u32 = 0x0003;
+    const WINEVENT_OUTOFCONTEXT: u32 = 0x0000;
+    const WINEVENT_SKIPOWNPROCESS: u32 = 0x0002;
+    const WM_QUIT: u32 = 0x0012;
 
     const SW_HIDE: c_int = 0;
     const SW_SHOW: c_int = 5;
@@ -116,9 +151,8 @@ mod imp {
     static HIGHLIGHTED: Mutex<Vec<isize>> = Mutex::new(Vec::new());
 
     /// 最近一个**不属于本进程**的前台窗口（见 [`start_foreground_watch`]）
-    static LAST_FOREIGN: AtomicIsize = AtomicIsize::new(0);
-    /// 上一条记录的时间戳（Unix 毫秒），用于保鲜期判断
-    static LAST_FOREIGN_AT: AtomicU64 = AtomicU64::new(0);
+    static LAST_FOREIGN: Mutex<Option<(isize, u64)>> = Mutex::new(None);
+    static WATCH_TID: AtomicU32 = AtomicU32::new(0);
 
     fn now_ms() -> u64 {
         SystemTime::now()
@@ -144,79 +178,87 @@ mod imp {
     /// 为什么需要它：工具箱的「置顶窗口」按钮是在主窗口里点的，
     /// 点击瞬间前台窗口就是 Kitova 自己，直接取前台会操作错对象。
     pub fn foreign_foreground() -> Option<isize> {
-        let h = LAST_FOREIGN.load(Ordering::Relaxed);
-        if !is_window(h) {
-            return None;
-        }
-        let at = LAST_FOREIGN_AT.load(Ordering::Relaxed);
-        if at == 0 || now_ms().saturating_sub(at) > FOREIGN_TTL_MS {
+        let (h, at) = (*LAST_FOREIGN.lock().unwrap_or_else(|e| e.into_inner()))?;
+        if !is_window(h) || at == 0 || now_ms().saturating_sub(at) > FOREIGN_TTL_MS {
             return None;
         }
         Some(h)
     }
 
-    /// 刚切换过前台窗口时的轮询间隔（保证记录及时）
-    const WATCH_FAST: std::time::Duration = std::time::Duration::from_millis(300);
-    /// 长时间没有变化后的轮询间隔 —— 桌面静止时没必要每 300ms 叫醒一次
-    const WATCH_SLOW: std::time::Duration = std::time::Duration::from_millis(1000);
-    /// 连续多少轮没变化后降速
-    const WATCH_IDLE_ROUNDS: u32 = 4;
+    fn record_foreground(hwnd: isize, own: u32) {
+        if hwnd == 0 {
+            return;
+        }
+        let mut pid: u32 = 0;
+        // SAFETY: 传入本函数栈上的有效指针
+        unsafe { GetWindowThreadProcessId(hwnd as Hwnd, &mut pid) };
+        if pid == 0 || pid == own {
+            return;
+        }
+        if is_shell_surface(hwnd) {
+            return;
+        }
+        if !matches!(window_title(hwnd), Some(t) if !t.trim().is_empty()) {
+            return;
+        }
+        // SAFETY: hwnd 来自 GetForegroundWindow / SetWinEventHook
+        let ex = unsafe { GetWindowLongW(hwnd as Hwnd, GWL_EXSTYLE) };
+        if ex & WS_EX_TOOLWINDOW != 0 {
+            return;
+        }
+        *LAST_FOREIGN.lock().unwrap_or_else(|e| e.into_inner()) = Some((hwnd, now_ms()));
+    }
 
-    /// 启动前台窗口轮询。
-    ///
-    /// 只记录**外部进程、有标题、非桌面的应用窗口**。原来固定 300ms；现在按
-    /// 「最近有没有切换」在 300ms / 1s 之间自适应：用户换了窗口的那几秒记录是
-    /// 及时的，之后桌面静止就往下降 —— 空闲时每分钟少唤醒约 100 次。
+    unsafe extern "system" fn on_foreground_event(
+        _hook: Hook,
+        _event: u32,
+        hwnd: Hwnd,
+        _id_object: i32,
+        _id_child: i32,
+        _thread: u32,
+        _time: u32,
+    ) {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let own = GetCurrentProcessId();
+            record_foreground(hwnd as isize, own);
+        }));
+    }
+
+    /// 启动前台窗口事件监听（事件驱动，空闲零唤醒）。
     pub fn start_foreground_watch() {
-        std::thread::spawn(|| {
-            let own = unsafe { GetCurrentProcessId() };
-            let mut prev: isize = 0;
-            let mut idle: u32 = 0;
-            loop {
+        let _ = std::thread::Builder::new()
+            .name("kt-foreground-watch".into())
+            .spawn(|| {
                 if crate::shutdown::is_shutting_down() {
                     return;
                 }
-                let nap = if idle < WATCH_IDLE_ROUNDS {
-                    WATCH_FAST
-                } else {
-                    WATCH_SLOW
-                };
-                std::thread::sleep(nap);
-
-                let hwnd = unsafe { GetForegroundWindow() as isize };
-                if hwnd == prev {
-                    idle = idle.saturating_add(1);
-                } else {
-                    prev = hwnd;
-                    idle = 0;
+                // SAFETY: 本线程安装 OUTOFCONTEXT hook 并运行标准 GetMessageW 循环
+                unsafe {
+                    WATCH_TID.store(GetCurrentThreadId(), Ordering::Release);
+                    let own = GetCurrentProcessId();
+                    record_foreground(GetForegroundWindow() as isize, own);
+                    let hook = SetWinEventHook(
+                        EVENT_SYSTEM_FOREGROUND,
+                        EVENT_SYSTEM_FOREGROUND,
+                        std::ptr::null_mut(),
+                        Some(on_foreground_event),
+                        0,
+                        0,
+                        WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+                    );
+                    if !hook.is_null() {
+                        let mut msg: Msg = std::mem::zeroed();
+                        while !crate::shutdown::is_shutting_down()
+                            && GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0
+                        {
+                            TranslateMessage(&msg);
+                            DispatchMessageW(&msg);
+                        }
+                        UnhookWinEvent(hook);
+                    }
+                    WATCH_TID.store(0, Ordering::Release);
                 }
-                if hwnd == 0 {
-                    continue;
-                }
-                let mut pid: u32 = 0;
-                // SAFETY: 传入本函数栈上的有效指针
-                unsafe { GetWindowThreadProcessId(hwnd as Hwnd, &mut pid) };
-                // 跳过自己的窗口，只记外部窗口
-                if pid == 0 || pid == own {
-                    continue;
-                }
-                // 点桌面 / 任务栏时前台是 explorer 的 shell 窗口，别把它当成目标
-                if is_shell_surface(hwnd) {
-                    continue;
-                }
-                // 无标题的多半是工具窗口（输入法候选窗、宿主自己的浮层之类）
-                if !matches!(window_title(hwnd), Some(t) if !t.trim().is_empty()) {
-                    continue;
-                }
-                // SAFETY: hwnd 来自 GetForegroundWindow
-                let ex = unsafe { GetWindowLongW(hwnd as Hwnd, GWL_EXSTYLE) };
-                if ex & WS_EX_TOOLWINDOW != 0 {
-                    continue;
-                }
-                LAST_FOREIGN.store(hwnd, Ordering::Relaxed);
-                LAST_FOREIGN_AT.store(now_ms(), Ordering::Relaxed);
-            }
-        });
+            });
     }
 
     /// 窗口类名（用来识别桌面 / 任务栏这类 shell 窗口）
@@ -352,6 +394,13 @@ mod imp {
     /// DWM 属性写在**目标窗口**上，不会随 Kitova 退出而消失：不还原的话，
     /// 用户关掉 Kitova 之后那个窗口会一直挂着一条蓝色描边。
     pub fn clear_highlights() {
+        let tid = WATCH_TID.swap(0, Ordering::AcqRel);
+        if tid != 0 {
+            // SAFETY: WATCH_TID 由 start_foreground_watch 登记，用于退出消息循环
+            unsafe {
+                PostThreadMessageW(tid, WM_QUIT, 0, 0);
+            }
+        }
         // 覆盖层会随进程消失，这里只求尽快收掉，不留一帧悬空的光
         crate::platform::glow::clear();
         let list = std::mem::take(&mut *highlighted());

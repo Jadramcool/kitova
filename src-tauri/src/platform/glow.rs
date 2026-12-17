@@ -113,6 +113,19 @@ mod imp {
         icon_small: *mut c_void,
     }
 
+    type Hmonitor = *mut c_void;
+
+    #[repr(C)]
+    struct MonitorInfo {
+        cb_size: u32,
+        rc_monitor: Rect,
+        rc_work: Rect,
+        dw_flags: u32,
+    }
+
+    const MONITOR_DEFAULTTONEAREST: u32 = 2;
+    const PM_NOREMOVE: u32 = 0;
+
     #[link(name = "user32")]
     extern "system" {
         fn RegisterClassExW(wc: *const WndClassExW) -> u16;
@@ -143,6 +156,7 @@ mod imp {
             flags: u32,
         ) -> i32;
         fn GetMessageW(msg: *mut Msg, hwnd: Hwnd, min: u32, max: u32) -> i32;
+        fn PeekMessageW(msg: *mut Msg, hwnd: Hwnd, min: u32, max: u32, remove_msg: u32) -> i32;
         fn TranslateMessage(msg: *const Msg) -> i32;
         fn DispatchMessageW(msg: *const Msg) -> isize;
         fn PostThreadMessageW(tid: u32, msg: u32, w: usize, l: isize) -> i32;
@@ -163,6 +177,8 @@ mod imp {
         fn IsIconic(hwnd: Hwnd) -> i32;
         fn IsZoomed(hwnd: Hwnd) -> i32;
         fn GetSystemMetrics(index: c_int) -> c_int;
+        fn MonitorFromWindow(hwnd: Hwnd, flags: u32) -> Hmonitor;
+        fn GetMonitorInfoW(monitor: Hmonitor, info: *mut MonitorInfo) -> i32;
         fn GetClassNameW(hwnd: Hwnd, buf: *mut u16, len: c_int) -> c_int;
         fn GetWindowLongW(hwnd: Hwnd, index: c_int) -> i32;
         fn GetDpiForWindow(hwnd: Hwnd) -> u32;
@@ -222,10 +238,11 @@ mod imp {
     const OBJID_WINDOW: i32 = 0;
     const DWMWA_EXTENDED_FRAME_BOUNDS: u32 = 9;
 
-    /// EVENT_OBJECT_* 这一段：创建 / 销毁 / 显示 / 隐藏 / 移动 / 状态变化
-    const EVENT_OBJECT_RANGE: (u32, u32) = (0x8000, 0x80ff);
-    /// EVENT_SYSTEM_*：最小化开始 / 结束等
-    const EVENT_SYSTEM_RANGE: (u32, u32) = (0x0001, 0x0025);
+    /// 仅订阅光晕跟踪真正需要的 6 个窗口事件，避免被全局光标/提示/滚动事件唤醒：
+    /// - `EVENT_OBJECT_DESTROY`..=`EVENT_OBJECT_HIDE` (`0x8001..=0x8003`)
+    /// - `EVENT_OBJECT_LOCATIONCHANGE` (`0x800B`)
+    /// - `EVENT_SYSTEM_MINIMIZESTART`..=`EVENT_SYSTEM_MINIMIZEEND` (`0x0016..=0x0017`)
+    const TRACKED_EVENTS: [(u32, u32); 3] = [(0x8001, 0x8003), (0x800B, 0x800B), (0x0016, 0x0017)];
 
     const WINEVENT_OUTOFCONTEXT: u32 = 0x0000;
     const WINEVENT_SKIPOWNPROCESS: u32 = 0x0002;
@@ -317,7 +334,7 @@ mod imp {
 
     fn install_event_hooks() -> Vec<Hook> {
         let mut hooks = Vec::new();
-        for (min, max) in [EVENT_OBJECT_RANGE, EVENT_SYSTEM_RANGE] {
+        for (min, max) in TRACKED_EVENTS {
             let hook = unsafe {
                 SetWinEventHook(
                     min,
@@ -375,11 +392,13 @@ mod imp {
             RegisterClassExW(&wc);
 
             let mut hooks = Vec::new();
+            let mut msg: Msg = std::mem::zeroed();
+            // 强制在发送 thread id 前建立消息队列，防止首个 PostThreadMessageW(WM_WAKE) 丢失
+            PeekMessageW(&mut msg, null_mut(), 0, 0, PM_NOREMOVE);
 
             let _ = ready.send(GetCurrentThreadId());
 
             let mut overlays: HashMap<isize, Overlay> = HashMap::new();
-            let mut msg: Msg = std::mem::zeroed();
             loop {
                 let got = GetMessageW(&mut msg, null_mut(), 0, 0);
                 if got <= 0 {
@@ -391,7 +410,7 @@ mod imp {
                     }
                     let dirty = std::mem::take(&mut *lock(&DIRTY));
                     for target in dirty {
-                        sync(&mut overlays, target);
+                        sync_existing(&mut overlays, target);
                     }
                     sync_event_hooks(&overlays, &mut hooks);
                     publish(&overlays);
@@ -407,12 +426,16 @@ mod imp {
 
     fn apply(overlays: &mut HashMap<isize, Overlay>, cmd: Cmd) {
         match cmd {
-            Cmd::Show(target) => sync(overlays, target),
-            // 取消置顶：整层销毁（Drop 里关窗、释放位图）
+            Cmd::Show(target) => sync_or_create(overlays, target),
+            // 取消置顶：整层销毁并从 DIRTY 剔除，避免同批 WinEvent 把已隐藏目标复活
             Cmd::Hide(target) => {
                 overlays.remove(&target);
+                lock(&DIRTY).retain(|&t| t != target);
             }
-            Cmd::Clear => overlays.clear(),
+            Cmd::Clear => {
+                overlays.clear();
+                lock(&DIRTY).clear();
+            }
         }
     }
 
@@ -424,7 +447,18 @@ mod imp {
         }
     }
 
-    fn sync(overlays: &mut HashMap<isize, Overlay>, target: isize) {
+    fn sync_or_create(overlays: &mut HashMap<isize, Overlay>, target: isize) {
+        sync_impl(overlays, target, true);
+    }
+
+    fn sync_existing(overlays: &mut HashMap<isize, Overlay>, target: isize) {
+        if !overlays.contains_key(&target) {
+            return;
+        }
+        sync_impl(overlays, target, false);
+    }
+
+    fn sync_impl(overlays: &mut HashMap<isize, Overlay>, target: isize, create: bool) {
         let window = target as Hwnd;
         // SAFETY: 句柄来自我们自己的调用方，这里逐个 API 复核，不信任缓存
         if unsafe { IsWindow(window) } == 0 {
@@ -460,6 +494,9 @@ mod imp {
             return;
         }
         if !overlays.contains_key(&target) {
+            if !create {
+                return;
+            }
             if overlays.len() >= MAX_OVERLAYS {
                 if let Some(dropped) = overlays.keys().next().copied() {
                     overlays.remove(&dropped);
@@ -512,10 +549,26 @@ mod imp {
     /// 靠四边贴屏判断兜底。
     fn fills_screen(window: Hwnd, frame: &Rect) -> bool {
         const EDGE: c_int = 4;
-        // SAFETY: window 已由调用方校验；GetSystemMetrics 只读系统设置
+        // SAFETY: window 已由调用方校验
         unsafe {
             if IsZoomed(window) != 0 {
                 return true;
+            }
+            let monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+            if !monitor.is_null() {
+                let mut info = MonitorInfo {
+                    cb_size: std::mem::size_of::<MonitorInfo>() as u32,
+                    rc_monitor: Rect::default(),
+                    rc_work: Rect::default(),
+                    dw_flags: 0,
+                };
+                if GetMonitorInfoW(monitor, &mut info) != 0 {
+                    let r = info.rc_monitor;
+                    return frame.left <= r.left + EDGE
+                        && frame.top <= r.top + EDGE
+                        && frame.right >= r.right - EDGE
+                        && frame.bottom >= r.bottom - EDGE;
+                }
             }
             let (sw, sh) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
             if sw <= 0 || sh <= 0 {
@@ -627,20 +680,22 @@ mod imp {
         _thread: u32,
         _time: u32,
     ) {
-        if id_object != OBJID_WINDOW || hwnd.is_null() {
-            return;
-        }
-        let target = hwnd as isize;
-        if !lock(&TARGETS).contains(&target) {
-            return;
-        }
-        {
-            let mut dirty = lock(&DIRTY);
-            if dirty.len() < 64 && !dirty.contains(&target) {
-                dirty.push(target);
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            if id_object != OBJID_WINDOW || hwnd.is_null() {
+                return;
             }
-        }
-        PostThreadMessageW(GetCurrentThreadId(), WM_WAKE, 0, 0);
+            let target = hwnd as isize;
+            if !lock(&TARGETS).contains(&target) {
+                return;
+            }
+            {
+                let mut dirty = lock(&DIRTY);
+                if dirty.len() < 64 && !dirty.contains(&target) {
+                    dirty.push(target);
+                }
+            }
+            PostThreadMessageW(GetCurrentThreadId(), WM_WAKE, 0, 0);
+        }));
     }
 
     unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, w: usize, l: isize) -> isize {
@@ -813,6 +868,10 @@ mod imp {
                 }
                 std::ptr::copy_nonoverlapping(pixels.as_ptr(), bits as *mut u8, pixels.len());
                 let previous = SelectObject(self.memory_dc, bitmap);
+                if previous.is_null() || previous == (-1isize as *mut c_void) {
+                    DeleteObject(bitmap);
+                    return false;
+                }
                 if self.stock.is_null() {
                     self.stock = previous;
                 }
@@ -915,30 +974,39 @@ mod imp {
         let center_y = pad + half_h;
         // 紧贴窗边那一道亮线（3px 上下），负责让轮廓清楚
         let core = (3.0 * scale).max(1.5);
+        // 内部完全透明的中心矩形可直接跳过，避免缩放时遍历 95%+ 无效像素
+        let strip = (pad.ceil() as usize)
+            .saturating_add(radius.ceil() as usize)
+            .saturating_add(1);
         for y in 0..height {
-            for x in 0..width {
+            let skip_middle = y >= strip && y + strip < height && strip * 2 < width;
+            let py = y as f32 + 0.5;
+            let mut x = 0usize;
+            while x < width {
+                if skip_middle && x == strip {
+                    x = width - strip;
+                    continue;
+                }
                 let px = x as f32 + 0.5;
-                let py = y as f32 + 0.5;
                 // 圆角矩形的有符号距离场：>0 在窗口外，<=0 在窗口内
                 let qx = (px - center_x).abs() - half_w + radius;
                 let qy = (py - center_y).abs() - half_h + radius;
                 let d = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - radius;
-                if d <= 0.0 {
-                    continue;
+                if d > 0.0 {
+                    let t = d / pad;
+                    if t < 1.0 {
+                        // 外圈：越靠窗越亮，向外平滑衰减；line：贴边的一层亮芯，别做太硬
+                        let halo = (1.0 - t).powf(1.9) * 0.62;
+                        let line = (1.0 - d / (core * 2.5)).max(0.0).powf(2.0) * 0.42;
+                        let alpha = (halo + line).min(0.92);
+                        let index = (y * width + x) * 4;
+                        pixels[index] = (b * alpha) as u8;
+                        pixels[index + 1] = (g * alpha) as u8;
+                        pixels[index + 2] = (r * alpha) as u8;
+                        pixels[index + 3] = (alpha * 255.0) as u8;
+                    }
                 }
-                let t = d / pad;
-                if t >= 1.0 {
-                    continue;
-                }
-                // 外圈：越靠窗越亮，向外平滑衰减；line：贴边的一层亮芯，别做太硬
-                let halo = (1.0 - t).powf(1.9) * 0.62;
-                let line = (1.0 - d / (core * 2.5)).max(0.0).powf(2.0) * 0.42;
-                let alpha = (halo + line).min(0.92);
-                let index = (y * width + x) * 4;
-                pixels[index] = (b * alpha) as u8;
-                pixels[index + 1] = (g * alpha) as u8;
-                pixels[index + 2] = (r * alpha) as u8;
-                pixels[index + 3] = (alpha * 255.0) as u8;
+                x += 1;
             }
         }
         pixels
@@ -958,24 +1026,31 @@ mod imp {
         let core = (2.0 * scale).max(1.0);
         let half_w = width as f32 / 2.0;
         let half_h = height as f32 / 2.0;
+        let strip = (band.ceil() as usize).saturating_add(1);
         for y in 0..height {
-            for x in 0..width {
-                let px = x as f32 + 0.5;
-                let py = y as f32 + 0.5;
-                // 距最近一条边框有多远（边框上为 0，往窗内变大）
-                let inset = (half_w - (px - half_w).abs()).min(half_h - (py - half_h).abs());
-                if inset < 0.0 || inset >= band {
+            let skip_middle = y >= strip && y + strip < height && strip * 2 < width;
+            let py = y as f32 + 0.5;
+            let mut x = 0usize;
+            while x < width {
+                if skip_middle && x == strip {
+                    x = width - strip;
                     continue;
                 }
-                let t = inset / band;
-                let glow = (1.0 - t).powf(2.0) * INSET_PEAK;
-                let line = (1.0 - inset / core).max(0.0).powf(2.0) * 0.2;
-                let alpha = (glow + line).min(0.8);
-                let index = (y * width + x) * 4;
-                pixels[index] = (b * alpha) as u8;
-                pixels[index + 1] = (g * alpha) as u8;
-                pixels[index + 2] = (r * alpha) as u8;
-                pixels[index + 3] = (alpha * 255.0) as u8;
+                let px = x as f32 + 0.5;
+                // 距最近一条边框有多远（边框上为 0，往窗内变大）
+                let inset = (half_w - (px - half_w).abs()).min(half_h - (py - half_h).abs());
+                if inset >= 0.0 && inset < band {
+                    let t = inset / band;
+                    let glow = (1.0 - t).powf(2.0) * INSET_PEAK;
+                    let line = (1.0 - inset / core).max(0.0).powf(2.0) * 0.2;
+                    let alpha = (glow + line).min(0.8);
+                    let index = (y * width + x) * 4;
+                    pixels[index] = (b * alpha) as u8;
+                    pixels[index + 1] = (g * alpha) as u8;
+                    pixels[index + 2] = (r * alpha) as u8;
+                    pixels[index + 3] = (alpha * 255.0) as u8;
+                }
+                x += 1;
             }
         }
         pixels

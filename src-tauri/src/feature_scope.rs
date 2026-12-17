@@ -12,6 +12,7 @@ use std::sync::Mutex;
 #[derive(Default)]
 pub struct FeatureScopeRegistry {
     active: Mutex<HashMap<String, String>>,
+    host_entries: Mutex<HashMap<String, String>>,
 }
 
 impl FeatureScopeRegistry {
@@ -31,6 +32,24 @@ impl FeatureScopeRegistry {
             .unwrap_or_else(|e| e.into_inner())
             .get(webview_label)
             .cloned()
+    }
+
+    pub fn set_host_entry(&self, webview_label: &str, entry: &str) {
+        let mut entries = self.host_entries.lock().unwrap_or_else(|e| e.into_inner());
+        entries.insert(webview_label.to_string(), entry.to_string());
+    }
+
+    pub fn get_host_entry(&self, webview_label: &str) -> Option<String> {
+        self.host_entries
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(webview_label)
+            .cloned()
+    }
+
+    pub fn clear_host_entry(&self, webview_label: &str) {
+        let mut entries = self.host_entries.lock().unwrap_or_else(|e| e.into_inner());
+        entries.remove(webview_label);
     }
 }
 

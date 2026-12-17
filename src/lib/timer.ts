@@ -41,6 +41,15 @@ export function formatClock(ms: number, alwaysHours = false) {
   return hours > 0 || alwaysHours ? `${String(hours).padStart(2, "0")}:${mm}:${ss}` : `${mm}:${ss}`;
 }
 
+/** 秒表与分圈计时：向下取整，避免 1ms 就跳到 00:01。 */
+export function formatStopwatch(ms: number, alwaysHours = false) {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const { hours, minutes, seconds } = splitSeconds(total);
+  const mm = String(minutes).padStart(2, "0");
+  const ss = String(seconds).padStart(2, "0");
+  return hours > 0 || alwaysHours ? `${String(hours).padStart(2, "0")}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
 export function phaseSeconds(settings: TimerSettings, phase: PomodoroPhase) {
   const minutes =
     phase === "work"

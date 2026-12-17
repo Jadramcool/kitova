@@ -47,8 +47,6 @@ static MAIN_THREAD: OnceLock<ThreadId> = OnceLock::new();
 static HOST_THEME_DARK: AtomicBool = AtomicBool::new(false);
 /// 以窗口 label 为键串行化「查窗口 → 建窗口」的整个临界区。
 static PLUGIN_CREATION_LOCKS: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
-/// Host Shell 当前加载的 entry；窗口可能由旧版本或外部路径创建，URL 是兜底来源。
-static HOST_SHELL_ENTRIES: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
 
 fn current_host_theme() -> &'static str {
     if HOST_THEME_DARK.load(Ordering::Relaxed) {
@@ -85,24 +83,6 @@ fn plugin_creation_lock(label: &str) -> Arc<Mutex<()>> {
         .clone()
 }
 
-fn host_shell_entries() -> &'static Mutex<HashMap<String, String>> {
-    HOST_SHELL_ENTRIES.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-fn remember_host_entry(label: &str, entry: &str) {
-    host_shell_entries()
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .insert(label.to_string(), entry.to_string());
-}
-
-fn forget_host_entry(label: &str) {
-    host_shell_entries()
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .remove(label);
-}
-
 /// 读取当前 Host Shell 的 entry。内存记录是首选；重启 / 外部创建时从
 /// `index.html#/plugin-host?entry=...` 的 fragment 中解析，避免误判为未变化。
 fn host_entry_from_fragment(fragment: &str) -> Option<String> {
@@ -116,12 +96,14 @@ fn host_entry_from_fragment(fragment: &str) -> Option<String> {
         .find_map(|(key, value)| (key == "entry").then_some(value.into_owned()))
 }
 
-fn loaded_host_entry<R: Runtime>(win: &WebviewWindow<R>, label: &str) -> Option<String> {
-    if let Some(entry) = host_shell_entries()
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .get(label)
-        .cloned()
+fn loaded_host_entry<R: Runtime>(
+    app: &AppHandle<R>,
+    win: &WebviewWindow<R>,
+    label: &str,
+) -> Option<String> {
+    if let Some(entry) = app
+        .state::<crate::feature_scope::FeatureScopeRegistry>()
+        .get_host_entry(label)
     {
         return Some(entry);
     }
@@ -137,6 +119,15 @@ fn commit_feature_scope<R: Runtime>(
 ) {
     let scope = app.state::<crate::feature_scope::FeatureScopeRegistry>();
     if let Some(feature_id) = feature.or(action) {
+        scope.set(label, feature_id);
+    } else {
+        scope.clear(label);
+    }
+}
+
+fn restore_feature_scope<R: Runtime>(app: &AppHandle<R>, label: &str, previous: Option<&str>) {
+    let scope = app.state::<crate::feature_scope::FeatureScopeRegistry>();
+    if let Some(feature_id) = previous {
         scope.set(label, feature_id);
     } else {
         scope.clear(label);
@@ -270,10 +261,15 @@ fn open_plugin_window_inner<R: Runtime>(
             restore_plugin_window_presentation(&win, &meta, window);
         }
 
-        if host_chrome {
+        let prev_scope = app
+            .state::<crate::feature_scope::FeatureScopeRegistry>()
+            .get(&label);
+        commit_feature_scope(app, &label, action, feature);
+
+        let result: Result<(), String> = if host_chrome {
             // Host Shell 的 entry 存在 URL fragment 里，navigate 同一个 shell
-            // 页面但换 entry 时会重建 iframe；不判断会把旧 iframe 静默留着。
-            let entry_changed = loaded_host_entry(&win, &label).as_deref() != Some(entry);
+            // 页面但换 entry 时只改 fragment，不触发 WebView2 的 PageLoadEvent::Finished。
+            let entry_changed = loaded_host_entry(app, &win, &label).as_deref() != Some(entry);
             if provider_window || entry_changed {
                 let shell_path = host_shell_path(HostShellSpec {
                     id,
@@ -285,49 +281,57 @@ fn open_plugin_window_inner<R: Runtime>(
                     quick_input,
                     theme: host_theme,
                 });
-                let target = host_shell_navigation_url(app, &shell_path)?;
-                navigate_plugin_page(&win, target, true)?;
+                host_shell_navigation_url(app, &shell_path)
+                    .and_then(|target| navigate_plugin_page(&win, target, provider_window))
             } else {
-                if let Some(feature_id) = action {
-                    dispatch_feature_event(app, &win, "kitova:action", feature_id)?;
-                }
-                if let Some(feature_id) = feature {
-                    dispatch_feature_event(app, &win, "kitova:feature", feature_id)?;
-                }
-                if let Some(input_id) = quick_input {
-                    dispatch_feature_event(app, &win, "kitova:input", input_id)?;
-                }
+                (|| {
+                    if let Some(feature_id) = action {
+                        dispatch_feature_event(app, &win, "kitova:action", feature_id)?;
+                    }
+                    if let Some(feature_id) = feature {
+                        dispatch_feature_event(app, &win, "kitova:feature", feature_id)?;
+                    }
+                    if let Some(input_id) = quick_input {
+                        dispatch_feature_event(app, &win, "kitova:input", input_id)?;
+                    }
+                    Ok(())
+                })()
             }
-            // 只有导航或事件派发全部成功后才提交新的 entry / 权限范围。
-            remember_host_entry(&label, entry);
-            commit_feature_scope(app, &label, action, feature);
         } else {
-            let target = target
-                .as_ref()
-                .ok_or_else(|| "缺少插件内容 URL".to_string())?;
-            let same_entry = !provider_window
-                && win
-                    .url()
-                    .map(|url| url.path() == target.path())
-                    .unwrap_or(false);
-            if same_entry {
-                if let Some(feature_id) = action {
-                    dispatch_feature_event(app, &win, "kitova:action", feature_id)?;
+            (|| {
+                let target = target
+                    .as_ref()
+                    .ok_or_else(|| "缺少插件内容 URL".to_string())?;
+                let same_entry = !provider_window
+                    && win
+                        .url()
+                        .map(|url| url.path() == target.path())
+                        .unwrap_or(false);
+                if same_entry {
+                    if let Some(feature_id) = action {
+                        dispatch_feature_event(app, &win, "kitova:action", feature_id)?;
+                    }
+                    if let Some(feature_id) = feature {
+                        dispatch_feature_event(app, &win, "kitova:feature", feature_id)?;
+                    }
+                    if let Some(input_id) = quick_input {
+                        dispatch_feature_event(app, &win, "kitova:input", input_id)?;
+                    }
+                    Ok(())
+                } else {
+                    crate::launcher_provider::clear_window_provider_lifecycle(app, win.label());
+                    navigate_plugin_page(&win, target.clone(), provider_window)
                 }
-                if let Some(feature_id) = feature {
-                    dispatch_feature_event(app, &win, "kitova:feature", feature_id)?;
-                }
-                if let Some(input_id) = quick_input {
-                    dispatch_feature_event(app, &win, "kitova:input", input_id)?;
-                }
-                // 事件全部派发成功后才切换功能范围，避免半途失败留下错误权限。
-                commit_feature_scope(app, &label, action, feature);
-            } else {
-                crate::launcher_provider::clear_window_provider_lifecycle(app, win.label());
-                navigate_plugin_page(&win, target.clone(), provider_window)?;
-                // navigate 成功后页面会从 URL 读取新的 action / feature；失败时不改 scope。
-                commit_feature_scope(app, &label, action, feature);
-            }
+            })()
+        };
+
+        if let Err(error) = result {
+            restore_feature_scope(app, &label, prev_scope.as_deref());
+            return Err(error);
+        }
+        if host_chrome {
+            app.state::<crate::feature_scope::FeatureScopeRegistry>()
+                .set_host_entry(&label, entry);
         }
         reveal_plugin_window(&win, host_theme);
         return Ok(label);
@@ -377,7 +381,9 @@ fn open_plugin_window_inner<R: Runtime>(
             crate::launcher_provider::observe_page_load_finished(&page_load_label, payload.url());
         }
     });
-    let win = builder
+    // 必须在 build() 之前提交权限范围，避免页面首帧脚本抢跑绕过 Feature 限制。
+    commit_feature_scope(app, &label, action, feature);
+    let win = match builder
         .title(format!("{} v{}", meta.name, meta.version))
         .inner_size(window.width, window.height)
         .min_inner_size(window.min_width, window.min_height)
@@ -389,7 +395,14 @@ fn open_plugin_window_inner<R: Runtime>(
         .data_directory(data_dir)
         .center()
         .build()
-        .map_err(|e| e.to_string())?;
+    {
+        Ok(win) => win,
+        Err(error) => {
+            app.state::<crate::feature_scope::FeatureScopeRegistry>()
+                .clear(&label);
+            return Err(error.to_string());
+        }
+    };
 
     // 插件窗口销毁时，回收其原生 sidecar 进程
     let app2 = app.clone();
@@ -401,17 +414,16 @@ fn open_plugin_window_inner<R: Runtime>(
             crate::launcher_provider::clear_window_provider_lifecycle(&app2, &label2);
             app2.state::<crate::native::NativeManager>()
                 .kill_plugin(&id2);
-            app2.state::<crate::feature_scope::FeatureScopeRegistry>()
-                .clear(&label2);
-            forget_host_entry(&label2);
+            let scope = app2.state::<crate::feature_scope::FeatureScopeRegistry>();
+            scope.clear(&label2);
+            scope.clear_host_entry(&label2);
         }
     });
 
     if host_chrome {
-        remember_host_entry(&label, entry);
+        app.state::<crate::feature_scope::FeatureScopeRegistry>()
+            .set_host_entry(&label, entry);
     }
-    // build 成功后窗口已经存在，此时才提交新的权限范围。
-    commit_feature_scope(app, &label, action, feature);
     Ok(win.label().to_string())
 }
 
@@ -693,9 +705,9 @@ pub fn close_plugin_window<R: Runtime>(app: &AppHandle<R>, id: &str) {
         let _ = win.close();
     }
     app.state::<crate::native::NativeManager>().kill_plugin(id);
-    app.state::<crate::feature_scope::FeatureScopeRegistry>()
-        .clear(&label);
-    forget_host_entry(&label);
+    let scope = app.state::<crate::feature_scope::FeatureScopeRegistry>();
+    scope.clear(&label);
+    scope.clear_host_entry(&label);
     crate::dynamic_features::clear_plugin(app, id);
 }
 
@@ -714,9 +726,9 @@ pub fn close_plugin_all_windows<R: Runtime>(app: &AppHandle<R>, id: &str) -> usi
     let mut closed = 0;
     for label in &labels {
         crate::launcher_provider::clear_window_provider_lifecycle(app, label);
-        app.state::<crate::feature_scope::FeatureScopeRegistry>()
-            .clear(label);
-        forget_host_entry(label);
+        let scope = app.state::<crate::feature_scope::FeatureScopeRegistry>();
+        scope.clear(label);
+        scope.clear_host_entry(label);
         if let Some(win) = app.get_webview_window(label) {
             if win.close().is_ok() {
                 closed += 1;
@@ -810,9 +822,9 @@ pub fn reconcile_plugin_windows_for<R: Runtime>(
             crate::launcher_provider::clear_window_provider_lifecycle(app, &label);
             let _ = win.close();
             app.state::<crate::native::NativeManager>().kill_plugin(&id);
-            app.state::<crate::feature_scope::FeatureScopeRegistry>()
-                .clear(&label);
-            forget_host_entry(&label);
+            let scope = app.state::<crate::feature_scope::FeatureScopeRegistry>();
+            scope.clear(&label);
+            scope.clear_host_entry(&label);
         }
     }
 }

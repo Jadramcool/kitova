@@ -191,6 +191,7 @@ pub fn run<R: Runtime>(
             }
         });
 
+    app.state::<FeatureScopeRegistry>().set(&label, &feature.id);
     let window = match builder
         .title(format!("{} 无头动作", plugin.name))
         .inner_size(ACTION_WINDOW_WIDTH, ACTION_WINDOW_HEIGHT)
@@ -205,23 +206,27 @@ pub fn run<R: Runtime>(
         Ok(window) => window,
         Err(error) => {
             eprintln!("[Kitova] 无头动作建窗失败：{error}");
+            app.state::<FeatureScopeRegistry>().clear(&label);
             crate::launcher_provider::cancel_page_load_wait(page_load);
             return Err(format!("创建无头动作窗口失败: {error}"));
         }
     };
     cleanup.label = Some(label.clone());
-    app.state::<FeatureScopeRegistry>().set(&label, &feature.id);
 
     let destroy_app = app.clone();
     let destroy_label = label.clone();
     let destroy_id = plugin.id.clone();
     let visible_label = format!("plugin-{}", plugin.id);
+    let sub_prefix = format!("plugin-{}:", plugin.id);
     window.on_window_event(move |event| {
         if matches!(event, tauri::WindowEvent::Destroyed) {
             use tauri::Manager as _;
-            // 隐藏动作窗口和可见插件窗口共享同一个 sidecar；只有没有可见窗口时
-            // 才回收，避免动作结束把正在使用的原生进程杀掉。
-            if destroy_app.get_webview_window(&visible_label).is_none() {
+            // 隐藏动作窗口、动态入口窗口与可见插件窗口共享同一个 sidecar；
+            // 仅当同一插件已无其他存活窗口时才回收。
+            let has_other_window = destroy_app.webview_windows().keys().any(|lbl| {
+                lbl != &destroy_label && (lbl == &visible_label || lbl.starts_with(&sub_prefix))
+            });
+            if !has_other_window {
                 destroy_app
                     .state::<crate::native::NativeManager>()
                     .kill_plugin(&destroy_id);

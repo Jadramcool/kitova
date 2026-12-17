@@ -62,8 +62,7 @@ fn snapshot_processes() -> Option<ProcessSnapshot> {
         ProcessRefreshKind::nothing()
             .with_memory()
             .with_cpu()
-            .with_exe(UpdateKind::Always)
-            .with_cmd(UpdateKind::Always),
+            .with_cmd(UpdateKind::OnlyIfNotSet),
     );
     let mut snapshot = ProcessSnapshot {
         children: HashMap::new(),
@@ -71,11 +70,14 @@ fn snapshot_processes() -> Option<ProcessSnapshot> {
         cpu: HashMap::new(),
         cmdlines: HashMap::new(),
     };
+    let mut start_times: HashMap<u32, u64> = HashMap::new();
+    let mut parent_edges: Vec<(u32, u32, u64)> = Vec::new();
     for (pid, process) in system.processes() {
         let pid = pid.as_u32();
+        let start_time = process.start_time();
+        start_times.insert(pid, start_time);
         if let Some(parent) = process.parent() {
-            let parent = parent.as_u32();
-            snapshot.children.entry(parent).or_default().push(pid);
+            parent_edges.push((pid, parent.as_u32(), start_time));
         }
         snapshot.memory.insert(pid, process.memory());
         snapshot.cpu.insert(pid, process.cpu_usage());
@@ -88,6 +90,14 @@ fn snapshot_processes() -> Option<ProcessSnapshot> {
             .replace('/', "\\")
             .to_lowercase();
         snapshot.cmdlines.insert(pid, command);
+    }
+    for (pid, parent, child_start) in parent_edges {
+        if start_times
+            .get(&parent)
+            .is_some_and(|&parent_start| child_start >= parent_start)
+        {
+            snapshot.children.entry(parent).or_default().push(pid);
+        }
     }
     Some(snapshot)
 }
@@ -148,7 +158,13 @@ fn collect_descendants(
 }
 
 #[tauri::command]
-pub fn plugin_runtime_status(app: AppHandle) -> Result<Vec<PluginRuntimeStatus>, String> {
+pub async fn plugin_runtime_status(app: AppHandle) -> Result<Vec<PluginRuntimeStatus>, String> {
+    tauri::async_runtime::spawn_blocking(move || plugin_runtime_status_blocking(&app))
+        .await
+        .map_err(|e| format!("采集插件运行状态失败：{e}"))?
+}
+
+fn plugin_runtime_status_blocking(app: &AppHandle) -> Result<Vec<PluginRuntimeStatus>, String> {
     let plugins = app.state::<PluginRegistry>().list_valid();
     let windows = app.webview_windows();
     let mut windows_by_plugin: HashMap<String, Vec<RuntimeWindow>> = HashMap::new();
@@ -209,7 +225,7 @@ pub fn plugin_runtime_status(app: AppHandle) -> Result<Vec<PluginRuntimeStatus>,
             if let Some(pid) = sidecar_pid {
                 roots.push(pid);
             }
-            let needles = profile_needles(&app, &plugin.id);
+            let needles = profile_needles(app, &plugin.id);
             if !needles.is_empty() {
                 for (pid, command) in &snapshot.cmdlines {
                     if needles.iter().any(|needle| command.contains(needle)) {

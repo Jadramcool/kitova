@@ -35,6 +35,8 @@ export function useUpdater(currentVersion: string) {
   const status = ref(blankStatus(currentVersion));
   let pollTimer: number | undefined;
   let pollInFlight = false;
+  let disposed = false;
+  let requestEpoch = 0;
 
   const busy = computed(
     () =>
@@ -57,16 +59,20 @@ export function useUpdater(currentVersion: string) {
   }
 
   async function refreshStatus() {
-    if (pollInFlight) return;
+    if (disposed || pollInFlight) return;
     pollInFlight = true;
+    const epoch = requestEpoch;
     try {
-      status.value = await api.updaterStatus();
+      const next = await api.updaterStatus();
+      if (disposed || epoch !== requestEpoch) return;
+      status.value = next;
       if (shouldPoll(status.value.stage)) {
         if (pollTimer === undefined) startPolling();
       } else {
         stopPolling();
       }
     } catch (error) {
+      if (disposed || epoch !== requestEpoch) return;
       stopPolling();
       status.value = {
         ...status.value,
@@ -79,12 +85,14 @@ export function useUpdater(currentVersion: string) {
   }
 
   function startPolling() {
+    if (disposed) return;
     stopPolling();
     pollTimer = window.setInterval(() => void refreshStatus(), 250);
   }
 
   async function check() {
     stopPolling();
+    const epoch = ++requestEpoch;
     status.value = {
       ...status.value,
       stage: "checking",
@@ -96,8 +104,11 @@ export function useUpdater(currentVersion: string) {
       error: null,
     };
     try {
-      status.value = await api.updaterCheck();
+      const next = await api.updaterCheck();
+      if (disposed || epoch !== requestEpoch) return;
+      status.value = next;
     } catch (error) {
+      if (disposed || epoch !== requestEpoch) return;
       status.value = {
         ...status.value,
         stage: "error",
@@ -107,16 +118,21 @@ export function useUpdater(currentVersion: string) {
   }
 
   function deferCheck() {
+    requestEpoch += 1;
     stopPolling();
     status.value = blankStatus(status.value.currentVersion);
   }
 
   async function download() {
     stopPolling();
+    const epoch = ++requestEpoch;
     try {
-      status.value = await api.updaterDownload();
+      const next = await api.updaterDownload();
+      if (disposed || epoch !== requestEpoch) return;
+      status.value = next;
       if (shouldPoll(status.value.stage)) startPolling();
     } catch (error) {
+      if (disposed || epoch !== requestEpoch) return;
       status.value = {
         ...status.value,
         stage: "error",
@@ -127,9 +143,13 @@ export function useUpdater(currentVersion: string) {
 
   async function cancel() {
     stopPolling();
+    const epoch = ++requestEpoch;
     try {
-      status.value = await api.updaterCancel();
+      const next = await api.updaterCancel();
+      if (disposed || epoch !== requestEpoch) return;
+      status.value = next;
     } catch (error) {
+      if (disposed || epoch !== requestEpoch) return;
       status.value = {
         ...status.value,
         stage: "error",
@@ -140,14 +160,18 @@ export function useUpdater(currentVersion: string) {
 
   async function install() {
     stopPolling();
+    const epoch = ++requestEpoch;
     status.value = {
       ...status.value,
       stage: "installing",
       error: null,
     };
     try {
-      status.value = await api.updaterInstall();
+      const next = await api.updaterInstall();
+      if (disposed || epoch !== requestEpoch) return;
+      status.value = next;
     } catch (error) {
+      if (disposed || epoch !== requestEpoch) return;
       status.value = {
         ...status.value,
         stage: "error",
@@ -156,7 +180,10 @@ export function useUpdater(currentVersion: string) {
     }
   }
 
-  onBeforeUnmount(stopPolling);
+  onBeforeUnmount(() => {
+    disposed = true;
+    stopPolling();
+  });
 
   return {
     status: readonly(status),

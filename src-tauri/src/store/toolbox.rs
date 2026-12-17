@@ -119,7 +119,9 @@ pub fn load<R: Runtime>(app: &AppHandle<R>) -> ToolboxPrefs {
 }
 
 pub fn save<R: Runtime>(app: &AppHandle<R>, prefs: &ToolboxPrefs) -> Result<(), String> {
-    save_to(&prefs_file(app)?, prefs)
+    let path = prefs_file(app)?;
+    let _guard = write_lock().lock().unwrap_or_else(|e| e.into_inner());
+    save_to(&path, prefs)
 }
 
 /// 偏好文件的读-改-写锁。
@@ -153,30 +155,70 @@ fn update_at<T>(path: &Path, f: impl FnOnce(&mut ToolboxPrefs) -> T) -> Result<T
 
 // 纯文件读写单独拆出来，便于用临时目录直接单测
 
+type ToolboxFileStamp = (u64, u128);
+type ToolboxCacheMap = std::collections::HashMap<PathBuf, (Option<ToolboxFileStamp>, ToolboxPrefs)>;
+
+fn toolbox_cache() -> &'static std::sync::RwLock<ToolboxCacheMap> {
+    static CACHE: OnceLock<std::sync::RwLock<ToolboxCacheMap>> = OnceLock::new();
+    CACHE.get_or_init(|| std::sync::RwLock::new(std::collections::HashMap::new()))
+}
+
+fn toolbox_file_stamp(path: &Path) -> Option<ToolboxFileStamp> {
+    let meta = fs::metadata(path).ok()?;
+    let modified = meta
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_nanos();
+    Some((meta.len(), modified))
+}
+
 fn load_from(path: &Path) -> ToolboxPrefs {
-    let Ok(text) = fs::read_to_string(path) else {
-        return ToolboxPrefs::default();
-    };
-    match serde_json::from_str::<ToolboxPrefs>(&text) {
-        Ok(mut p) => {
-            p.version = PREFS_VERSION;
-            p
-        }
-        Err(e) => {
-            eprintln!(
-                "[Kitova] 工具箱偏好解析失败（按「全部启用」处理）{}: {e}",
-                path.display()
-            );
-            ToolboxPrefs::default()
+    let stamp = toolbox_file_stamp(path);
+    if let Some((cached_stamp, cached_prefs)) = toolbox_cache()
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(path)
+    {
+        if *cached_stamp == stamp {
+            return cached_prefs.clone();
         }
     }
+    let prefs = match fs::read_to_string(path) {
+        Ok(text) => match serde_json::from_str::<ToolboxPrefs>(&text) {
+            Ok(mut p) => {
+                p.version = PREFS_VERSION;
+                p
+            }
+            Err(e) => {
+                eprintln!(
+                    "[Kitova] 工具箱偏好解析失败（按全部启用处理）{}: {e}",
+                    path.display()
+                );
+                ToolboxPrefs::default()
+            }
+        },
+        Err(_) => ToolboxPrefs::default(),
+    };
+    toolbox_cache()
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(path.to_path_buf(), (stamp, prefs.clone()));
+    prefs
 }
 
 fn save_to(path: &Path, prefs: &ToolboxPrefs) -> Result<(), String> {
     let text = serde_json::to_string_pretty(prefs).map_err(|e| e.to_string())?;
     // 原子写：截断的偏好会被当成「全部启用」，用户的开关静默复位
     super::atomic::write(path, text)
-        .map_err(|e| format!("写入工具箱偏好失败 {}: {e}", path.display()))
+        .map_err(|e| format!("写入工具箱偏好失败 {}: {e}", path.display()))?;
+    let stamp = toolbox_file_stamp(path);
+    toolbox_cache()
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(path.to_path_buf(), (stamp, prefs.clone()));
+    Ok(())
 }
 
 #[cfg(test)]

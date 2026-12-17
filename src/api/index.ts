@@ -16,7 +16,7 @@ import type {
 import type { CatalogEntry, FeatureRef, HiddenWindow } from "../types/toolbox";
 import type { ClipboardHistory } from "../types/clipboard";
 import type { QuickInputDescriptor, QuickInputStageInput } from "../types/quickInput";
-import type { QuickNoteStore } from "../types/quickNote";
+import type { QuickNoteSaveResult, QuickNoteStore } from "../types/quickNote";
 import type { TimerSchedule } from "../types/timer";
 import type {
   ScriptLanguage,
@@ -246,7 +246,8 @@ export const api = {
   quickNoteLoad: () => invoke<QuickNoteStore>("quick_note_load"),
 
   /** 原子保存速记全集，返回保存时刻（Unix 毫秒） */
-  quickNoteSave: (store: QuickNoteStore) => invoke<number>("quick_note_save", { store }),
+  quickNoteSave: (store: QuickNoteStore) =>
+    invoke<QuickNoteSaveResult>("quick_note_save", { store }),
 
   /** 调用 Windows 本机语音识别一次；最长等待 15 秒 */
   quickNoteDictate: () => invoke<string>("quick_note_dictate"),

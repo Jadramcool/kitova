@@ -26,7 +26,7 @@ const RUNTIME_PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 
 static RUN_COUNTER: AtomicU64 = AtomicU64::new(1);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Language {
     Python,
     Node,
@@ -305,15 +305,50 @@ fn find_launcher(language: Language) -> Result<(Launcher, String), String> {
     ))
 }
 
+fn cached_launchers() -> &'static Mutex<std::collections::HashMap<Language, Launcher>> {
+    static CACHE: OnceLock<Mutex<std::collections::HashMap<Language, Launcher>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+}
+
+fn resolve_launcher(language: Language) -> Result<Launcher, String> {
+    if let Some(hit) = cached_launchers()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&language)
+        .cloned()
+    {
+        return Ok(hit);
+    }
+    let (launcher, _) = find_launcher(language)?;
+    cached_launchers()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(language, launcher.clone());
+    Ok(launcher)
+}
+
+fn invalidate_launcher(language: Language) {
+    cached_launchers()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&language);
+}
+
 fn runtime_info(language: Language) -> RuntimeInfo {
     match find_launcher(language) {
-        Ok((_, version)) => RuntimeInfo {
-            id: language.id().into(),
-            label: language.label().into(),
-            available: true,
-            version,
-            error: String::new(),
-        },
+        Ok((launcher, version)) => {
+            cached_launchers()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(language, launcher);
+            RuntimeInfo {
+                id: language.id().into(),
+                label: language.label().into(),
+                available: true,
+                version,
+                error: String::new(),
+            }
+        }
         Err(error) => RuntimeInfo {
             id: language.id().into(),
             label: language.label().into(),
@@ -354,13 +389,28 @@ fn write_script(path: &Path, language: Language, code: &str) -> Result<(), Strin
 }
 
 fn append_capped(target: &mut String, line: &str, truncated: &mut bool) {
-    let needed = line.len().saturating_add(1);
-    if target.len().saturating_add(needed) > MAX_OUTPUT_BYTES {
-        *truncated = true;
+    if *truncated {
         return;
     }
-    target.push_str(line);
-    target.push('\n');
+    let needed = line.len().saturating_add(1);
+    if target.len().saturating_add(needed) <= MAX_OUTPUT_BYTES {
+        target.push_str(line);
+        target.push('\n');
+        return;
+    }
+    *truncated = true;
+    let remaining = MAX_OUTPUT_BYTES.saturating_sub(target.len());
+    if remaining == 0 {
+        return;
+    }
+    let mut end = remaining.min(line.len());
+    while end > 0 && !line.is_char_boundary(end) {
+        end -= 1;
+    }
+    target.push_str(&line[..end]);
+    if target.len() < MAX_OUTPUT_BYTES {
+        target.push('\n');
+    }
 }
 
 fn capture_callbacks(
@@ -420,6 +470,7 @@ fn run_blocking(
     let outcome = run_blocking_inner(&runner, language, &code, timeout_ms);
     if let Ok(mut state) = runner.state.lock() {
         state.running = false;
+        state.started_at = None;
         state.outcome = Some(outcome.clone());
     }
     let _ = app.emit_to(TASK_NAME, "script-runner-finished", ());
@@ -432,7 +483,25 @@ fn run_blocking_inner(
     code: &str,
     timeout_ms: u64,
 ) -> Result<ScriptRunResult, String> {
-    let (launcher, _) = find_launcher(language)?;
+    let mut launcher = resolve_launcher(language)?;
+    if runner
+        .state
+        .lock()
+        .map(|state| state.cancelled)
+        .unwrap_or(false)
+    {
+        return Ok(ScriptRunResult {
+            language: language.id().into(),
+            exit_code: None,
+            stdout: String::new(),
+            stderr: String::new(),
+            duration_ms: 0,
+            timed_out: false,
+            cancelled: true,
+            truncated: false,
+            incomplete_output: false,
+        });
+    }
     let run_id = RUN_COUNTER.fetch_add(1, Ordering::Relaxed);
     let dir = temp_script_dir(run_id);
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建临时目录失败：{e}"))?;
@@ -445,8 +514,8 @@ fn run_blocking_inner(
 
     let captured = Arc::new(Mutex::new(Captured::default()));
     let (eof_tx, eof_rx) = mpsc::channel();
-    let (on_line, on_eof) = capture_callbacks(Arc::clone(&captured), eof_tx);
-    let args = run_args(language, &launcher, &script_path);
+    let (on_line, on_eof) = capture_callbacks(Arc::clone(&captured), eof_tx.clone());
+    let mut args = run_args(language, &launcher, &script_path);
     let envs: &[(&str, &str)] = match language {
         Language::Python => &[("PYTHONUTF8", "1"), ("PYTHONIOENCODING", "utf-8")],
         Language::Node | Language::PowerShell => &[("NO_COLOR", "1")],
@@ -461,9 +530,29 @@ fn run_blocking_inner(
         on_line,
         on_eof,
     ) {
-        let _ = std::fs::remove_dir_all(&dir);
-        return Err(error);
+        invalidate_launcher(language);
+        if let Ok(fresh) = resolve_launcher(language) {
+            launcher = fresh;
+            args = run_args(language, &launcher, &script_path);
+            let (on_line2, on_eof2) = capture_callbacks(Arc::clone(&captured), eof_tx.clone());
+            if let Err(retry_err) = runner.tasks.start_with_env(
+                TASK_NAME,
+                Path::new(&launcher.program),
+                &args,
+                &dir,
+                envs,
+                on_line2,
+                on_eof2,
+            ) {
+                let _ = std::fs::remove_dir_all(&dir);
+                return Err(retry_err);
+            }
+        } else {
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err(error);
+        }
     }
+    drop(eof_tx);
     let process = runner
         .tasks
         .get(TASK_NAME)

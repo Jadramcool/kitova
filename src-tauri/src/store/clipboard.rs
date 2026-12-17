@@ -423,7 +423,7 @@ pub fn classify(text: &str) -> ClipKind {
 /// `{...}` / `[...]` 且能被 JSON 解析器整体接受（含尾随空白，不含尾随垃圾）
 fn is_json(text: &str) -> bool {
     let looks_like_json = text.starts_with('{') || text.starts_with('[');
-    looks_like_json && serde_json::from_str::<serde_json::Value>(text).is_ok()
+    looks_like_json && serde_json::from_str::<serde::de::IgnoredAny>(text).is_ok()
 }
 
 fn is_link(text: &str) -> bool {
@@ -641,24 +641,24 @@ fn parse_kind(raw: &str) -> Option<ClipKind> {
     }
 }
 
+#[derive(Deserialize)]
+struct VersionHeader {
+    version: Option<u32>,
+}
+
 fn load_from(path: &Path) -> ClipboardHistory {
     let Ok(raw) = fs::read_to_string(path) else {
         return ClipboardHistory::default();
     };
-    // 先解析成 Value 只为读 version：v1 的结构与 v2 不同，必须先分流再反序列化
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else {
+    let Ok(header) = serde_json::from_str::<VersionHeader>(&raw) else {
         eprintln!(
             "[Kitova] 剪贴板历史解析失败（按空历史处理）{}",
             path.display()
         );
         return ClipboardHistory::default();
     };
-    let version = value
-        .get("version")
-        .and_then(serde_json::Value::as_u64)
-        .and_then(|version| u32::try_from(version).ok());
-    match version {
-        Some(HISTORY_VERSION) => match serde_json::from_value::<ClipboardHistory>(value) {
+    match header.version {
+        Some(HISTORY_VERSION) => match serde_json::from_str::<ClipboardHistory>(&raw) {
             Ok(history) => history,
             Err(e) => {
                 eprintln!(
@@ -668,7 +668,7 @@ fn load_from(path: &Path) -> ClipboardHistory {
                 ClipboardHistory::default()
             }
         },
-        Some(LEGACY_HISTORY_VERSION) => match serde_json::from_value::<LegacyHistory>(value) {
+        Some(LEGACY_HISTORY_VERSION) => match serde_json::from_str::<LegacyHistory>(&raw) {
             Ok(legacy) => legacy.into_current(),
             Err(e) => {
                 eprintln!(
@@ -690,9 +690,9 @@ fn load_from(path: &Path) -> ClipboardHistory {
 }
 
 fn save_to(path: &Path, h: &ClipboardHistory) -> Result<(), String> {
-    let text = serde_json::to_string_pretty(h).map_err(|e| e.to_string())?;
+    let bytes = serde_json::to_vec(h).map_err(|e| e.to_string())?;
     // 原子写：截断的历史会被当成空历史，用户刚复制的几条静默消失
-    super::atomic::write(path, text)
+    super::atomic::write(path, bytes)
         .map_err(|e| format!("写入剪贴板历史失败 {}: {e}", path.display()))
 }
 

@@ -8,7 +8,7 @@ export interface QuickNote {
   title: string;
   /** 正文，不再把标题算进正文 */
   text: string;
-  /** 仅接受 PNG / JPEG / WebP / GIF 的 data URL */
+  /** 仅接受 PNG / JPEG / WebP / GIF 的 data URL 或宿主外置图片 URL */
   images: string[];
   createdAt: number;
   updatedAt: number;
@@ -18,6 +18,11 @@ export interface QuickNoteStore {
   version: number;
   notes: QuickNote[];
   selectedId: string | null;
+}
+
+export interface QuickNoteSaveResult {
+  savedAt: number;
+  noteImages: Record<string, string[]>;
 }
 
 export const EMPTY_QUICK_NOTE_STORE: QuickNoteStore = {

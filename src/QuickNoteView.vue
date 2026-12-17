@@ -82,7 +82,32 @@ interface NoteSummary {
   preview: string;
 }
 
-const noteSummaryCache = new Map<string, NoteSummary>();
+const MAX_NOTES = 200;
+const MAX_TEXT_BYTES = 200 * 1024;
+const MAX_TOTAL_IMAGE_BYTES = 48 * 1024 * 1024;
+const utf8Encoder = new TextEncoder();
+
+function utf8Bytes(text: string): number {
+  return utf8Encoder.encode(text).length;
+}
+
+function totalStoreImageBytes(notes: QuickNote[]): number {
+  let total = 0;
+  for (const n of notes) {
+    for (const img of n.images) total += img.length;
+  }
+  return total;
+}
+
+interface CachedNoteSummary {
+  updatedAt: number;
+  title: string;
+  textLen: number;
+  imgCount: number;
+  summary: NoteSummary;
+}
+
+const noteSummaryCache = new WeakMap<QuickNote, CachedNoteSummary>();
 
 watch(
   [() => selected.value?.id, () => selected.value?.text, viewMode],
@@ -109,9 +134,16 @@ function now() {
 }
 
 function noteSummary(note: QuickNote): NoteSummary {
-  const key = `${note.id.length}:${note.id}:${note.updatedAt}:${note.text.length}:${note.text}`;
-  const cached = noteSummaryCache.get(key);
-  if (cached) return cached;
+  const cached = noteSummaryCache.get(note);
+  if (
+    cached &&
+    cached.updatedAt === note.updatedAt &&
+    cached.title === note.title &&
+    cached.textLen === note.text.length &&
+    cached.imgCount === note.images.length
+  ) {
+    return cached.summary;
+  }
 
   const explicit = note.title.trim();
   const title = explicit
@@ -127,11 +159,13 @@ function noteSummary(note: QuickNote): NoteSummary {
         ? "仅包含标题"
         : "等待输入";
   const summary = { title, preview };
-  noteSummaryCache.set(key, summary);
-  if (noteSummaryCache.size > 240) {
-    noteSummaryCache.clear();
-    noteSummaryCache.set(key, summary);
-  }
+  noteSummaryCache.set(note, {
+    updatedAt: note.updatedAt,
+    title: note.title,
+    textLen: note.text.length,
+    imgCount: note.images.length,
+    summary,
+  });
   return summary;
 }
 
@@ -157,6 +191,9 @@ function formatTime(value: number) {
 }
 
 function touch(note: QuickNote) {
+  if (utf8Bytes(note.text) > MAX_TEXT_BYTES) {
+    dictationError.value = "单条速记正文不能超过 200 KB";
+  }
   note.updatedAt = now();
   store.value.notes = [note, ...store.value.notes.filter((n) => n.id !== note.id)];
   scheduleSave();
@@ -164,6 +201,10 @@ function touch(note: QuickNote) {
 
 function createNote(select = true) {
   if (loadFailed.value || loading.value) return null;
+  if (store.value.notes.length >= MAX_NOTES) {
+    dictationError.value = `最多保存 ${MAX_NOTES} 条速记，请先清理旧速记`;
+    return null;
+  }
   const time = now();
   const note: QuickNote = {
     id: makeId(),
@@ -248,11 +289,12 @@ async function startDictation() {
   dictationError.value = "";
   try {
     const text = await api.quickNoteDictate();
+    if (disposed) return;
     insertDictation(text.trim());
   } catch (error) {
-    dictationError.value = String(error);
+    if (!disposed) dictationError.value = String(error);
   } finally {
-    dictating.value = false;
+    if (!disposed) dictating.value = false;
   }
 }
 
@@ -277,20 +319,42 @@ function readImage(file: File): Promise<string> {
   });
 }
 
+const pendingImageReads = new Set<Promise<void>>();
+
 async function addFiles(files: FileList | File[] | null | undefined) {
   const note = selected.value;
   if (!note || !files?.length) return;
+  const noteId = note.id;
   const images = Array.from(files).filter((file) => file.type.startsWith("image/"));
   if (!images.length) return;
+  const task = (async () => {
+    try {
+      const remaining = Math.max(0, 12 - note.images.length);
+      if (!remaining) throw new Error("单条速记最多附加 12 张贴图");
+      const added = await Promise.all(images.slice(0, remaining).map(readImage));
+      if (disposed) return;
+      const target = store.value.notes.find((n) => n.id === noteId);
+      if (!target) return;
+      if (target.images.length + added.length > 12) {
+        throw new Error("单条速记最多附加 12 张贴图");
+      }
+      const addedBytes = added.reduce((sum, item) => sum + item.length, 0);
+      if (totalStoreImageBytes(store.value.notes) + addedBytes > MAX_TOTAL_IMAGE_BYTES) {
+        throw new Error("全部贴图总大小超过 48 MB 上限");
+      }
+      target.images.push(...added);
+      touch(target);
+    } catch (error) {
+      if (!disposed) {
+        dictationError.value = error instanceof Error ? error.message : String(error);
+      }
+    }
+  })();
+  pendingImageReads.add(task);
   try {
-    const remaining = Math.max(0, 12 - note.images.length);
-    if (!remaining) throw new Error("单条速记最多附加 12 张贴图");
-    const added = await Promise.all(images.slice(0, remaining).map(readImage));
-    note.images.push(...added);
-    touch(note);
-  } catch (error) {
-    saveState.value = "error";
-    saveError.value = String(error);
+    await task;
+  } finally {
+    pendingImageReads.delete(task);
   }
 }
 
@@ -335,7 +399,26 @@ async function drainSave(): Promise<boolean> {
     saveState.value = "saving";
     try {
       const snapshot = snapshotQuickNoteStore(store.value);
-      await api.quickNoteSave(snapshot);
+      const res = await api.quickNoteSave(snapshot);
+      if (res?.noteImages) {
+        for (const snapNote of snapshot.notes) {
+          const nextImages = res.noteImages[snapNote.id];
+          if (!nextImages || nextImages.length !== snapNote.images.length) continue;
+          const liveNote = store.value.notes.find((n) => n.id === snapNote.id);
+          if (!liveNote) continue;
+          for (let i = 0; i < snapNote.images.length; i += 1) {
+            const oldSrc = snapNote.images[i];
+            const newSrc = nextImages[i];
+            if (!oldSrc || !newSrc || oldSrc === newSrc || !oldSrc.startsWith("data:image/")) {
+              continue;
+            }
+            const liveIndex = liveNote.images.indexOf(oldSrc);
+            if (liveIndex !== -1) {
+              liveNote.images[liveIndex] = newSrc;
+            }
+          }
+        }
+      }
       savedRevision = Math.max(savedRevision, revision);
     } catch (error) {
       if (seq === saveSequence && revision === dirtyRevision) {
@@ -413,10 +496,19 @@ async function retryLoad() {
 }
 
 async function onCloseRequested(event: { preventDefault: () => void }) {
-  if (!hasPendingSave()) return;
+  if (!pendingImageReads.size && !hasPendingSave()) return;
   event.preventDefault();
+  if (pendingImageReads.size) {
+    await Promise.allSettled(Array.from(pendingImageReads));
+  }
   const saved = await saveNow();
-  if (saved && !disposed) await win.destroy();
+  if (saved && !disposed) {
+    await win.destroy();
+    return;
+  }
+  if (!disposed && window.confirm("速记保存失败，是否放弃未保存更改并关闭窗口？")) {
+    await win.destroy();
+  }
 }
 
 function requestClose() {
@@ -843,6 +935,7 @@ onBeforeUnmount(() => {
           />
           <MarkdownWysiwyg
             v-else
+            :key="selected.id"
             ref="wysiwyg"
             :model-value="selected.text"
             @image-files="addFiles"
