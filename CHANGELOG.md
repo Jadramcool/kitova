@@ -9,6 +9,8 @@
 
 ## [Unreleased]
 
+## [0.2.0-beta.5] - 2026-12-17
+
 ### 新增
 
 - **无头插件动作（Headless Action）**
@@ -35,10 +37,25 @@
   - 新增亚克力、液态玻璃皮肤，保留默认主题与深浅切换
   - 设置页支持导入 JSON 自定义主题并即时应用，校验并过滤危险的 CSS 令牌
 
+### 优化
+
+- **宿主性能与资源占用**
+  - `runtime_stats`、`dev_metrics` 与剪贴板命令改为 `async fn` + `spawn_blocking` 异步执行，消除主线程/命令线程阻塞
+  - 前台窗口追踪改为 `SetWinEventHook(EVENT_SYSTEM_FOREGROUND)` 事件驱动；`glow` 收窄钩子事件并跳过边框重绘
+  - `system_info` 缓存静态硬件元数据与显示刷新率并保留首次 CPU 基线；`script_runner` 缓存解释器路径；`dynamic_features` 与 `market` 增加磁盘缓存校验
+  - 前端修复主视图 `KeepAlive` 缓存与脏标记按需刷新，定时器统一接入 `visibilitychange` 启停，列表重排读写分离并移除 `.card` 嵌套 `backdrop-filter`
+- **包体拆分与进程树回收**
+  - `ToolIcon` 禁用内联 SVG，改为 88 个独立静态 SVG 资源按需加载（`ToolIcon.js` 123.4 KB → 12.74 kB）
+  - `pinyin-pro` 改为按需懒加载异步分包（`QuickLauncher.js` 328.4 KB → 33.75 kB）
+  - 速记贴图改为外置 `quick-note-images/` 文件与 `quick-note-image://` 协议按需提供，自动迁移旧版内联 Base64 并清理无用贴图
+  - Windows 子进程绑定 `JobHandle`（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`），优先通过 `TerminateJobObject` 回收整棵进程树
+
 ### 修复
 
 - 修正 Windows 下 `plugin://localhost` 与 `http://plugin.localhost` 页面加载匹配
 - 隐藏动作 / 动态后台窗口按插件子窗口身份放行静态资源
+- 加固插件静态资源路径边界校验（拦截 UNC/设备路径与任意 CORS）、功能权限回滚与多窗口 sidecar 回收保护
+- 市场安装增加流式大小限制、短读校验、取消状态清理与全窗口关闭保护；速记损坏文件自动备份，剪贴板黑名单前置并修正去重与统计边界
 
 ## [0.2.0-beta.4] - 2026-12-14
 
