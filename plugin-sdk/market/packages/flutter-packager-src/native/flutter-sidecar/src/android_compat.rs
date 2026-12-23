@@ -63,6 +63,65 @@ struct Thresholds {
     kotlin: Option<Version>,
 }
 
+pub fn append_android_compat_args(
+    args: &mut Vec<String>,
+    sdk: &SdkInfo,
+    project: &Path,
+) -> Vec<String> {
+    if !project.join("android").is_dir() {
+        return Vec::new();
+    }
+    let mut added = Vec::new();
+    if !args
+        .iter()
+        .any(|arg| arg == "--android-skip-build-dependency-validation")
+        && dependency_validation_bypass_reason(sdk, project).is_some()
+    {
+        let flag = "--android-skip-build-dependency-validation".to_string();
+        args.push(flag.clone());
+        added.push(flag);
+    }
+    if !has_kotlin_incremental_arg(args) && should_disable_kotlin_incremental(project) {
+        let flag = "--android-project-arg=kotlin.incremental=false".to_string();
+        args.push(flag.clone());
+        added.push(flag);
+    }
+    added
+}
+
+fn has_kotlin_incremental_arg(args: &[String]) -> bool {
+    let mut index = 0;
+    while index < args.len() {
+        let arg = args[index].as_str();
+        if let Some(value) = arg.strip_prefix("--android-project-arg=") {
+            if value.starts_with("kotlin.incremental=") {
+                return true;
+            }
+        } else if let Some(value) = arg.strip_prefix("-P") {
+            if value.starts_with("kotlin.incremental=") {
+                return true;
+            }
+            if value.is_empty() {
+                if let Some(next) = args.get(index + 1) {
+                    if next.starts_with("kotlin.incremental=") {
+                        return true;
+                    }
+                    index += 1;
+                }
+            }
+        } else if arg == "--android-project-arg" {
+            if let Some(next) = args.get(index + 1) {
+                if next.starts_with("kotlin.incremental=") {
+                    return true;
+                }
+                index += 1;
+            }
+        }
+        index += 1;
+    }
+    false
+}
+
 pub fn should_disable_kotlin_incremental(project: &Path) -> bool {
     let Some(cache) = pub_cache_path() else {
         return false;
@@ -86,7 +145,8 @@ fn pub_cache_path() -> Option<PathBuf> {
 
 fn different_filesystem_roots(left: &Path, right: &Path) -> bool {
     let marker = |path: &Path| {
-        path.components()
+        crate::sdk::clean_windows_path(path.to_path_buf())
+            .components()
             .next()
             .map(|component| component.as_os_str().to_string_lossy().to_ascii_lowercase())
     };
@@ -262,10 +322,61 @@ internal val errorKGPVersion: Version = Version(2, 2, 20)
             Path::new(r"D:\work\app"),
             Path::new(r"C:\Users\demo\AppData\Local\Pub\Cache")
         ));
+        assert!(different_filesystem_roots(
+            Path::new(r"\\?\D:\work\app"),
+            Path::new(r"C:\Users\demo\AppData\Local\Pub\Cache")
+        ));
+        assert!(!different_filesystem_roots(
+            Path::new(r"\\?\D:\work\app"),
+            Path::new(r"D:\pub-cache")
+        ));
         assert!(!different_filesystem_roots(
             Path::new(r"D:\work\app"),
             Path::new(r"D:\pub-cache")
         ));
+    }
+
+    #[test]
+    fn detects_explicit_kotlin_incremental_project_args() {
+        assert!(has_kotlin_incremental_arg(&[
+            "--android-project-arg=kotlin.incremental=true".into()
+        ]));
+        assert!(has_kotlin_incremental_arg(&[
+            "--android-project-arg".into(),
+            "kotlin.incremental=true".into(),
+        ]));
+        assert!(has_kotlin_incremental_arg(&[
+            "-Pkotlin.incremental=true".into()
+        ]));
+        assert!(has_kotlin_incremental_arg(&[
+            "-P".into(),
+            "kotlin.incremental=false".into(),
+        ]));
+        assert!(!has_kotlin_incremental_arg(&[
+            "--dart-define=ENV=dev".into(),
+            "-Pother=1".into(),
+        ]));
+    }
+
+    #[test]
+    fn append_android_compat_args_skips_projects_without_android_dir() {
+        let (root, project, sdk) = fixture("no-android-dir", "3.47.7", true);
+        let mut args = vec!["--debug".into()];
+        let added = append_android_compat_args(&mut args, &sdk, &project);
+        assert!(added.is_empty());
+        assert_eq!(args, vec!["--debug"]);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn append_android_compat_args_respects_explicit_kotlin_incremental_flag() {
+        let (root, project, sdk) = fixture("explicit-kotlin", "3.47.7", true);
+        write_project(&project, "8.14.0", "8.11.1", "2.2.20");
+        let mut args = vec!["--debug".into(), "-Pkotlin.incremental=true".into()];
+        let added = append_android_compat_args(&mut args, &sdk, &project);
+        assert!(added.is_empty());
+        assert!(!args.contains(&"--android-project-arg=kotlin.incremental=false".into()));
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]

@@ -98,6 +98,16 @@ export const api = {
   /** 把主窗口当前解析后的主题同步给全部插件窗口 */
   setHostTheme: (dark: boolean) => invoke<void>("set_host_theme", { dark }),
 
+  /** 把主窗口当前完整外观快照（深浅色、皮肤、背景参数与全量 --kt-* 令牌）同步给宿主与插件 */
+  setHostAppearance: (appearance: {
+    theme: "light" | "dark";
+    skin: string;
+    skinId?: string;
+    tokens: Record<string, string>;
+    backdrop: boolean;
+    opacity: number;
+  }) => invoke<void>("set_host_appearance", { appearance }),
+
   /** 打开插件目录（宿主侧限制仅主窗口可调用） */
   openPluginsDir: () => invoke<void>("open_plugins_dir"),
 

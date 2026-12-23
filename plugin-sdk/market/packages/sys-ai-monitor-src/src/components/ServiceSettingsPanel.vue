@@ -173,9 +173,9 @@ function providerStatusText(source: "deepseek" | "opencode" | "antigravity"): st
         <label class="field">
           <span>套餐</span>
           <select v-model="model.opencode.plan">
-            <option value="go">Go · US0/月</option>
-            <option value="go-plus">Go Plus · US0/月</option>
-            <option value="go-teams">Go Teams · US0/成员/月</option>
+            <option value="go">Go · US$10/月</option>
+            <option value="go-plus">Go Plus · US$40/月</option>
+            <option value="go-teams">Go Teams · US$20/成员/月</option>
           </select>
           <small>套餐名称只用于展示，实时额度直接读取官方 usage 接口。</small>
         </label>
@@ -251,6 +251,28 @@ function providerStatusText(source: "deepseek" | "opencode" | "antigravity"): st
       <label class="field compact">
         <span>手机访问端口</span>
         <input v-model.number="model.lanPort" type="number" min="1024" max="65535" step="1" />
+      </label>
+    </article>
+
+    <article class="common-card weather-card">
+      <div>
+        <h3>桌面副屏天气</h3>
+        <p>天气通过 sidecar 后台缓存获取，留空城市则自动按当前网络 IP 定位。</p>
+      </div>
+      <label class="field compact">
+        <span>天气显示</span>
+        <select v-model="model.weather.enabled">
+          <option :value="true">开启</option>
+          <option :value="false">关闭</option>
+        </select>
+      </label>
+      <label class="field compact">
+        <span>城市（可选）</span>
+        <input
+          v-model="model.weather.city"
+          type="text"
+          placeholder="留空自动定位（如：上海）"
+        />
       </label>
     </article>
   </section>

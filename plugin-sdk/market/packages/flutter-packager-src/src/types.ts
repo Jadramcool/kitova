@@ -1,4 +1,5 @@
 export type PackagerTab = "debug" | "package" | "git";
+export type HostView = "workbench" | "capture";
 export type DebugView = "config" | "session" | "tests";
 export type RepositoryView = "git" | "commands";
 export type RunMode = "debug" | "profile" | "release";
@@ -72,6 +73,7 @@ export interface BuildCommand {
 export type PackagingPlatform = "android" | "ios" | "windows";
 export type AndroidPackageTarget = "apk" | "appbundle";
 export type IosPackageTarget = "ios" | "ipa";
+export type NsisCompressionMode = "fast" | "normal" | "solid";
 
 export interface PackagingEnvironmentProfile {
   flavor: string;
@@ -88,6 +90,9 @@ export interface InstallerConfig {
   androidTarget: AndroidPackageTarget;
   iosTarget: IosPackageTarget;
   createWindowsInstaller: boolean;
+  noPub?: boolean;
+  androidArm64Only?: boolean;
+  windowsNsisCompression?: NsisCompressionMode;
   args: string;
   outputDirectory: string;
   installerOutputDirectory: string;
@@ -345,6 +350,12 @@ export interface PackagerStore {
   roots: string[];
   /** 当前左侧选中的工程根目录。 */
   selectedRoot: string;
+  /** 上次停留的主工作流页签。 */
+  activeTab?: PackagerTab;
+  /** 独立真机抓包模式偏好（不自动开启代理）。 */
+  captureMode?: CaptureMode;
+  capturePort?: number;
+  captureExportRedact?: boolean;
   commandsByProject: Record<string, BuildCommand[]>;
   selectedCommandByProject: Record<string, string>;
   /** 每个工程用于顶部“构建项目”的默认打包预设。 */
@@ -384,11 +395,178 @@ export interface ImportedRootInfo {
   searchText: string;
 }
 
+export type CaptureMode = "auto" | "usb-proxy" | "root-transparent";
+
+export interface CaptureCaInfo {
+  hash: string;
+  subject: string;
+  notAfter: string;
+  sha1: string;
+  pemPath: string;
+  cerPath: string;
+  androidCertPath: string;
+}
+
+export interface CaptureDirtyDevice {
+  serial: string;
+  proxyPort: number;
+  bridgePort: number | null;
+  chainName: string;
+  proxySet: boolean;
+  modifiedAtMs: number;
+}
+
+export interface CaptureStatusResponse {
+  engineRunning: boolean;
+  mode: string;
+  port: number;
+  bridgePort: number | null;
+  serial: string | null;
+  rootMode: string;
+  certOk: boolean;
+  certMessage: string;
+  proxySet: boolean;
+  transparentOn: boolean;
+  transparentMessage: string;
+  flowCount: number;
+  dirtyDevices: CaptureDirtyDevice[];
+  ca: CaptureCaInfo | null;
+  warnings: string[];
+}
+
+export interface CaptureDeviceItem {
+  serial: string;
+  state: string;
+  model: string;
+  network: boolean;
+}
+
+export interface CaptureConnectDeviceResponse {
+  ok: boolean;
+  address: string;
+  message: string;
+  output: string;
+  devices: CaptureDeviceItem[];
+}
+
+export interface CaptureDeviceProbe {
+  serial: string;
+  brand: string;
+  model: string;
+  release: string;
+  sdk: number;
+  rootMode: string;
+  rootMessage: string;
+  hasApexCacerts: boolean;
+  hasSystemCert: boolean;
+  currentProxy: string;
+  hasTransparentChain: boolean;
+  activeReverses: number[];
+}
+
+export interface CaptureHeaderPair {
+  name: string;
+  value: string;
+}
+
+export interface CaptureFlowSummary {
+  id: number;
+  tsMs: number;
+  source: "proxy" | "redir" | string;
+  client: string;
+  serverIp: string;
+  scheme: string;
+  method: string;
+  host: string;
+  port: number;
+  path: string;
+  url: string;
+  httpVersion: string;
+  reqLen: number;
+  reqContentType: string;
+  status: number;
+  reason: string;
+  respLen: number;
+  respContentType: string;
+  durationMs: number;
+  error: string;
+  pending: boolean;
+  searchPreview: string;
+}
+
+export interface CaptureFlowDetailResponse {
+  flow: CaptureFlowSummary;
+  reqHeaders: CaptureHeaderPair[];
+  respHeaders: CaptureHeaderPair[];
+  reqBodyBase64: string;
+  respBodyBase64: string;
+  reqTruncated: boolean;
+  respTruncated: boolean;
+}
+
+export interface CapturePollEvent {
+  seq: number;
+  kind: "upsert" | "remove";
+  id: number;
+  flow?: CaptureFlowSummary;
+}
+
+export interface CapturePollResponse {
+  seq: number;
+  total: number;
+  reset: boolean;
+  events: CapturePollEvent[];
+}
+
+export interface CaptureExportResponse {
+  cancelled?: boolean;
+  path?: string;
+  count?: number;
+  bytes?: number;
+  redacted?: boolean;
+}
+
+export interface CaptureCertPushResponse {
+  ok: boolean;
+  mode: string;
+  message: string;
+}
+
+export interface CaptureCleanupResponse {
+  ok: boolean;
+  clearedProxy: boolean;
+  removedReverses: number[];
+  droppedChain: boolean;
+  message: string;
+}
+
+export interface CaptureProjectHooks {
+  projectPath: string;
+  hasNetworkSecurityConfig: boolean;
+  hasDebugManifestAttr: boolean;
+  hasDartProxyHook: boolean;
+  configPath: string | null;
+}
+
 export interface PackageResponse {
   releaseDir: string;
   exePath: string;
+  version?: string;
   installers: InstallerFile[];
   newest: InstallerFile | null;
+}
+
+export interface RefreshArtifactsResponse {
+  path: string;
+  name: string;
+  version: string;
+  description: string;
+  releaseDir: string | null;
+  exePath: string | null;
+  installerScript: string | null;
+  installerKind: "inno" | "nsis" | "custom" | "none";
+  installers: InstallerFile[];
+  artifacts: InstallerFile[];
 }
 
 export type PackageJobState = "running" | "succeeded" | "failed" | "cancelled";

@@ -2,10 +2,10 @@
   "$schema": "../../../schema/plugin.schema.json",
   "id": "sys-ai-monitor",
   "name": "系统与 AI 监控",
-  "version": "1.4.0",
+  "version": "1.6.0",
   "apiVersion": 1,
   "minHostVersion": "0.2.0",
-  "description": "实时监控 CPU、GPU、内存、网络与磁盘，聚合 DeepSeek、OpenCode Go、Antigravity 配额，并提供安全的手机局域网视图",
+  "description": "实时监控 CPU、GPU、内存、网络、磁盘与后台进程占用，聚合 DeepSeek、OpenCode Go、Antigravity 配额，并提供带大时钟、天气、正在播放音乐与 OLED 防烧屏的手机横屏副屏",
   "entry": "index.html",
   "permissions": [
     "storage",
@@ -19,11 +19,14 @@
     "minHeight": 640,
     "decorations": false,
     "chrome": "host",
+    "themeSync": "follow-host",
     "resizable": true
   },
   "native": {
     "command": "native/sys-ai-sidecar.exe",
-    "args": []
+    "args": [],
+    "keepAlive": true,
+    "autostart": true
   },
   "features": [
     {

@@ -21,41 +21,65 @@ pub struct NativeConfig {
     pub command: String,
     #[serde(default)]
     pub args: Vec<String>,
+    /// 窗口销毁后允许 sidecar 在后台保活（需由 sidecar `background_status` 确认）
+    #[serde(default)]
+    pub keep_alive: bool,
+    /// 宿主启动时在后台拉起 sidecar 并调用 `background_start`（隐含 `keep_alive`）
+    #[serde(default)]
+    pub autostart: bool,
+}
+
+impl NativeConfig {
+    /// 是否允许在没有可见插件窗口时继续保留原生 sidecar。
+    pub fn supports_keep_alive(&self) -> bool {
+        self.keep_alive || self.autostart
+    }
 }
 
 /// 后台启动器 provider 配置（可选）。
 ///
-/// provider 入口与插件主入口分离：完整插件窗口未打开时，宿主仍可用同一
-/// `plugin-{id}` WebView label 加载该页面，让插件注册快捷面板 provider。
+/// 支持两种模式：
+/// - `native: true`：宿主直接调用插件原生 sidecar 执行查询与激活，不创建隐藏 WebView2；
+/// - `entry`：完整插件窗口未打开时，宿主用同一 `plugin-{id}` WebView 加载该页面。
 #[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct LauncherProviderConfig {
-    /// provider 页面入口（相对插件目录）。
-    pub entry: String,
+    /// provider 页面入口（相对插件目录；`native: true` 时可省略）。
+    #[serde(default)]
+    pub entry: Option<String>,
+    /// 是否由原生 sidecar 直接提供快捷面板查询与激活（零后台 WebView）。
+    #[serde(default)]
+    pub native: bool,
 }
 
 impl LauncherProviderConfig {
-    /// provider 入口必须是插件目录内的相对 HTML/资源路径。
+    /// 校验 provider 配置：必须声明 `native: true` 或合法的相对 `entry` 路径。
     pub fn validate(&self) -> Result<(), String> {
-        let entry = self.entry.trim();
-        if entry.is_empty() {
-            return Err("launcherProvider.entry 不能为空".to_string());
+        if let Some(raw_entry) = self.entry.as_deref() {
+            let entry = raw_entry.trim();
+            if entry.is_empty() {
+                return Err("launcherProvider.entry 不能为空".to_string());
+            }
+            if entry != raw_entry {
+                return Err("launcherProvider.entry 不能包含首尾空白".to_string());
+            }
+            if entry.len() > 2048 {
+                return Err("launcherProvider.entry 不能超过 2048 字节".to_string());
+            }
+            let path = Path::new(entry);
+            if path.is_absolute()
+                || path
+                    .components()
+                    .any(|part| !matches!(part, Component::Normal(_)))
+            {
+                return Err("launcherProvider.entry 必须是插件目录内的相对路径".to_string());
+            }
+            return Ok(());
         }
-        if entry != self.entry {
-            return Err("launcherProvider.entry 不能包含首尾空白".to_string());
+        if self.native {
+            return Ok(());
         }
-        if entry.len() > 2048 {
-            return Err("launcherProvider.entry 不能超过 2048 字节".to_string());
-        }
-        let path = Path::new(entry);
-        if path.is_absolute()
-            || path
-                .components()
-                .any(|part| !matches!(part, Component::Normal(_)))
-        {
-            return Err("launcherProvider.entry 必须是插件目录内的相对路径".to_string());
-        }
-        Ok(())
+        Err("launcherProvider 必须启用 native 或声明 entry".to_string())
     }
 }
 
@@ -116,8 +140,35 @@ pub struct PluginWindowConfig {
     /// 无系统标题栏为 custom。
     #[serde(default)]
     pub chrome: Option<PluginWindowChrome>,
+    /// 主程序主题与皮肤同步策略：mode-only / follow-host / custom。
+    /// 缺省按 `mode-only` 兼容旧清单。
+    #[serde(default)]
+    pub theme_sync: Option<PluginThemeSync>,
     #[serde(default)]
     pub resizable: Option<bool>,
+}
+
+/// 插件窗口主题同步策略。
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PluginThemeSync {
+    /// 仅同步深浅色（light / dark），默认以兼容旧插件。
+    #[default]
+    ModeOnly,
+    /// 完整同步深浅色、皮肤、透明背景参数与全量 `--kt-*` 令牌。
+    FollowHost,
+    /// 宿主不自动注入样式，仅提供只读 `window.KitovaTheme` API 供按需使用。
+    Custom,
+}
+
+impl PluginThemeSync {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ModeOnly => "mode-only",
+            Self::FollowHost => "follow-host",
+            Self::Custom => "custom",
+        }
+    }
 }
 
 /// 插件窗口外壳模式。
@@ -141,6 +192,7 @@ pub struct ResolvedPluginWindow {
     pub min_height: f64,
     pub decorations: bool,
     pub chrome: PluginWindowChrome,
+    pub theme_sync: PluginThemeSync,
     pub resizable: bool,
 }
 
@@ -168,6 +220,7 @@ impl PluginWindowConfig {
             min_height,
             decorations,
             chrome,
+            theme_sync: self.theme_sync.unwrap_or_default(),
             resizable: self.resizable.unwrap_or(true),
         }
     }
@@ -459,14 +512,51 @@ mod tests {
     }
 
     #[test]
+    fn native_config_parses_background_flags_with_defaults() {
+        let minimal: PluginManifest = serde_json::from_str(
+            r#"{"id":"a","name":"A","version":"0.1.0","native":{"command":"bin/app.exe"}}"#,
+        )
+        .unwrap();
+        let native_min = minimal.native.unwrap();
+        assert!(!native_min.keep_alive);
+        assert!(!native_min.autostart);
+        assert!(!native_min.supports_keep_alive());
+
+        let bg: PluginManifest = serde_json::from_str(
+            r#"{"id":"a","name":"A","version":"0.1.0","native":{"command":"bin/app.exe","keepAlive":true,"autostart":true}}"#,
+        )
+        .unwrap();
+        let native_bg = bg.native.unwrap();
+        assert!(native_bg.keep_alive);
+        assert!(native_bg.autostart);
+        assert!(native_bg.supports_keep_alive());
+    }
+
+    #[test]
     fn manifest_parses_launcher_provider_and_validates_relative_entry() {
         let m: PluginManifest = serde_json::from_str(
             r#"{"id":"a","name":"A","version":"0.1.0","permissions":["launcher:provide"],"launcherProvider":{"entry":"provider/page.html"}}"#,
         )
         .unwrap();
         let provider = m.launcher_provider.unwrap();
-        assert_eq!(provider.entry, "provider/page.html");
+        assert_eq!(provider.entry.as_deref(), Some("provider/page.html"));
+        assert!(!provider.native);
         assert!(provider.validate().is_ok());
+
+        let native_only: PluginManifest = serde_json::from_str(
+            r#"{"id":"a","name":"A","version":"0.1.0","permissions":["native","launcher:provide"],"native":{"command":"bin/app.exe"},"launcherProvider":{"native":true}}"#,
+        )
+        .unwrap();
+        let native_provider = native_only.launcher_provider.unwrap();
+        assert!(native_provider.native);
+        assert_eq!(native_provider.entry, None);
+        assert!(native_provider.validate().is_ok());
+
+        let empty = LauncherProviderConfig {
+            entry: None,
+            native: false,
+        };
+        assert!(empty.validate().is_err());
 
         for entry in [
             "",
@@ -477,7 +567,8 @@ mod tests {
             " provider.html ",
         ] {
             let config = LauncherProviderConfig {
-                entry: entry.to_string(),
+                entry: Some(entry.to_string()),
+                native: false,
             };
             assert!(
                 config.validate().is_err(),

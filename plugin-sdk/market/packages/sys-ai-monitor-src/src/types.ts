@@ -22,6 +22,29 @@ export interface AntigravitySettings {
   command: string;
 }
 
+export type ProcessLayoutMode = "split" | "merged";
+
+export type OledProtectionMode = "standard" | "strict";
+
+export interface WeatherSettings {
+  enabled: boolean;
+  city: string;
+}
+
+export interface MobileDisplaySettings {
+  processLayout: ProcessLayoutMode;
+  showWeather: boolean;
+  showMedia: boolean;
+  oledProtection: OledProtectionMode;
+}
+
+export interface LanSettings {
+  autoStart: boolean;
+  keepAliveOnClose: boolean;
+  rememberToken: boolean;
+  savedToken: string;
+}
+
 export interface AppSettings {
   version: 1;
   refreshIntervalSeconds: number;
@@ -29,6 +52,9 @@ export interface AppSettings {
   deepseek: DeepSeekSettings;
   opencode: OpenCodeSettings;
   antigravity: AntigravitySettings;
+  weather: WeatherSettings;
+  mobile: MobileDisplaySettings;
+  lan: LanSettings;
 }
 
 export interface CpuSnapshot {
@@ -39,6 +65,7 @@ export interface CpuSnapshot {
   physicalCores: number;
   logicalCores: number;
   temperatureC: number | null;
+  powerWatts: number | null;
   perCorePercent: number[];
 }
 
@@ -46,6 +73,8 @@ export interface GpuSnapshot {
   name: string;
   vendor: string;
   usagePercent: number | null;
+  temperatureC: number | null;
+  powerWatts: number | null;
   totalMemoryBytes: number | null;
   usedMemoryBytes: number | null;
   memoryUsagePercent: number | null;
@@ -85,6 +114,21 @@ export interface HostSnapshot {
   uptimeSeconds: number;
 }
 
+export interface ProcessSummary {
+  name: string;
+  displayName: string;
+  cpuPercent: number;
+  memoryBytes: number;
+  memoryPercent: number;
+  processCount: number;
+}
+
+export interface ProcessesSnapshot {
+  totalProcesses: number;
+  topCpu: ProcessSummary[];
+  topMemory: ProcessSummary[];
+}
+
 export interface HardwareSnapshot {
   sampledAtMs: number;
   sampleDurationMs: number;
@@ -94,6 +138,41 @@ export interface HardwareSnapshot {
   gpus: GpuSnapshot[];
   network: NetworkSnapshot;
   disks: DiskSnapshot[];
+  processes: ProcessesSnapshot;
+}
+
+export interface WeatherSnapshot {
+  state: string;
+  city: string;
+  temperatureC: number | null;
+  feelsLikeC: number | null;
+  tempMinC: number | null;
+  tempMaxC: number | null;
+  humidityPercent: number | null;
+  windSpeedKmh: number | null;
+  precipitationProbability: number | null;
+  condition: string;
+  icon: string;
+  isDay: boolean;
+  message: string | null;
+  updatedAtMs: number | null;
+}
+
+export interface MediaSnapshot {
+  available: boolean;
+  status: string;
+  title: string;
+  artist: string;
+  album: string;
+  sourceApp: string;
+  positionSeconds: number | null;
+  durationSeconds: number | null;
+  updatedAtMs: number | null;
+}
+
+export interface CompanionSnapshot {
+  weather: WeatherSnapshot;
+  media: MediaSnapshot;
 }
 
 export interface ProviderSnapshotBase {

@@ -2,12 +2,13 @@
   "$schema": "../../../schema/plugin.schema.json",
   "id": "local-search",
   "name": "本地搜索",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "apiVersion": 1,
-  "description": "Everything 驱动的本地文件搜索工作台，支持分类、预览、打开定位与快捷面板实时结果 provider",
+  "minHostVersion": "0.2.0",
+  "description": "Everything 驱动的本地文件搜索工作台，支持分类、预览、打开定位与原生 Sidecar 快捷面板实时搜索",
   "entry": "index.html",
   "launcherProvider": {
-    "entry": "provider.html"
+    "native": true
   },
   "permissions": [
     "native",
@@ -22,11 +23,13 @@
     "minHeight": 640,
     "decorations": false,
     "chrome": "custom",
+    "themeSync": "follow-host",
     "resizable": true
   },
   "native": {
     "command": "native/local-search-sidecar.exe",
-    "args": []
+    "args": [],
+    "keepAlive": true
   },
   "features": [
     {

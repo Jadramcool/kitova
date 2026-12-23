@@ -96,6 +96,9 @@ const coreOpacity = (value: number) => String(0.16 + Math.min(1, Math.max(0, val
               <span v-if="snapshot?.cpu.temperatureC !== null && snapshot?.cpu.temperatureC !== undefined">
                 {{ Math.round(snapshot.cpu.temperatureC) }}°C
               </span>
+              <span v-if="snapshot?.cpu.powerWatts !== null && snapshot?.cpu.powerWatts !== undefined">
+                {{ Math.round(snapshot.cpu.powerWatts) }}W
+              </span>
               <span>{{ snapshot?.cpu.logicalCores || "—" }} 线程</span>
             </div>
           </div>
@@ -134,6 +137,12 @@ const coreOpacity = (value: number) => String(0.16 + Math.min(1, Math.max(0, val
             <SparklineChart :values="gpuHistory" tone="gpu" label="GPU 使用率趋势" :max-value="100" />
             <div class="metric-chips">
               <span>{{ formatPercent(primaryGpu.memoryUsagePercent) }} VRAM</span>
+              <span v-if="primaryGpu.temperatureC !== null && primaryGpu.temperatureC !== undefined">
+                {{ Math.round(primaryGpu.temperatureC) }}°C
+              </span>
+              <span v-if="primaryGpu.powerWatts !== null && primaryGpu.powerWatts !== undefined">
+                {{ Math.round(primaryGpu.powerWatts) }}W
+              </span>
               <span v-if="primaryGpu.usedMemoryBytes !== null">
                 {{ formatBytes(primaryGpu.usedMemoryBytes) }}
               </span>

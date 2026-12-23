@@ -14,7 +14,8 @@
 //! 本质就是「打开（或聚焦）插件窗口，并告诉它跑哪个功能」。
 
 use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
-use std::collections::{HashMap, HashSet};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::ThreadId;
@@ -23,7 +24,8 @@ use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 use crate::core::plugin::{
-    is_authorized, plugin_id_from_label, valid_plugin_id, PluginWindowChrome, ResolvedPluginWindow,
+    is_authorized, plugin_id_from_label, valid_plugin_id, PluginThemeSync, PluginWindowChrome,
+    ResolvedPluginWindow,
 };
 use crate::registry::PluginRegistry;
 
@@ -42,11 +44,218 @@ const PLUGIN_PAGE_LOAD_TIMEOUT: Duration = Duration::from_secs(5);
 
 // ---------------- 主线程守卫（防止「命令里建窗口」把界面卡死） ----------------
 
+const MAX_THEME_TOKENS: usize = 256;
+const MAX_THEME_TOKEN_VALUE_LEN: usize = 512;
+const MAX_THEME_TOKENS_BYTES: usize = 64 * 1024;
+const STANDALONE_OPACITY_MIN: u32 = 35;
+const STANDALONE_OPACITY_MAX: u32 = 100;
+
+/// 宿主前端上报的完整外观快照。
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostAppearancePayload {
+    pub theme: String,
+    #[serde(default)]
+    pub skin: String,
+    #[serde(default)]
+    pub skin_id: Option<String>,
+    #[serde(default)]
+    pub tokens: BTreeMap<String, String>,
+    #[serde(default = "default_true")]
+    pub backdrop: bool,
+    #[serde(default = "default_opacity")]
+    pub opacity: u32,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_opacity() -> u32 {
+    100
+}
+
+#[derive(Debug, Clone)]
+struct HostAppearanceState {
+    dark: bool,
+    skin: String,
+    skin_id: Option<String>,
+    tokens: BTreeMap<String, String>,
+    backdrop: bool,
+    opacity: u32,
+}
+
+impl Default for HostAppearanceState {
+    fn default() -> Self {
+        Self {
+            dark: false,
+            skin: "default".to_string(),
+            skin_id: None,
+            tokens: BTreeMap::new(),
+            backdrop: true,
+            opacity: 100,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PluginThemeSnapshot {
+    theme: &'static str,
+    policy: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    skin: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    skin_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tokens: Option<BTreeMap<String, String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    backdrop: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    opacity: Option<u32>,
+}
+
 /// 主线程 ID：宿主启动时（`setup` 钩子里）登记
 static MAIN_THREAD: OnceLock<ThreadId> = OnceLock::new();
 static HOST_THEME_DARK: AtomicBool = AtomicBool::new(false);
+static HOST_APPEARANCE: OnceLock<Mutex<HostAppearanceState>> = OnceLock::new();
+static PLUGIN_THEME_POLICIES: OnceLock<Mutex<HashMap<String, PluginThemeSync>>> = OnceLock::new();
 /// 以窗口 label 为键串行化「查窗口 → 建窗口」的整个临界区。
 static PLUGIN_CREATION_LOCKS: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
+
+fn host_appearance() -> &'static Mutex<HostAppearanceState> {
+    HOST_APPEARANCE.get_or_init(|| Mutex::new(HostAppearanceState::default()))
+}
+
+fn plugin_theme_policies() -> &'static Mutex<HashMap<String, PluginThemeSync>> {
+    PLUGIN_THEME_POLICIES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn valid_token_key(key: &str) -> bool {
+    let Some(rest) = key.strip_prefix("--kt-") else {
+        return false;
+    };
+    !rest.is_empty()
+        && rest
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+}
+
+fn safe_token_value(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() || trimmed.len() > MAX_THEME_TOKEN_VALUE_LEN {
+        return None;
+    }
+    if trimmed.contains([';', '{', '}', '<', '>']) {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.contains("url(") || lower.contains("expression(") || lower.contains("@import") {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
+fn sanitize_skin(skin: &str) -> String {
+    match skin.trim().to_ascii_lowercase().as_str() {
+        "acrylic" => "acrylic",
+        "liquid-glass" => "liquid-glass",
+        "custom" => "custom",
+        _ => "default",
+    }
+    .to_string()
+}
+
+fn sanitize_skin_id(skin_id: Option<&str>) -> Option<String> {
+    let raw = skin_id?.trim().to_ascii_lowercase();
+    if raw.is_empty() || raw.len() > 48 {
+        return None;
+    }
+    let bytes = raw.as_bytes();
+    if !(bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit()) {
+        return None;
+    }
+    if !bytes
+        .iter()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-' || *b == b'_')
+    {
+        return None;
+    }
+    Some(raw)
+}
+
+fn sanitize_tokens(raw: BTreeMap<String, String>) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    let mut total_bytes = 0usize;
+    for (key, value) in raw {
+        if out.len() >= MAX_THEME_TOKENS {
+            break;
+        }
+        let normalized = key.trim().to_ascii_lowercase();
+        if !valid_token_key(&normalized) {
+            continue;
+        }
+        let Some(safe) = safe_token_value(&value) else {
+            continue;
+        };
+        let entry_bytes = normalized.len() + safe.len();
+        if total_bytes + entry_bytes > MAX_THEME_TOKENS_BYTES {
+            break;
+        }
+        total_bytes += entry_bytes;
+        out.insert(normalized, safe);
+    }
+    out
+}
+
+fn snapshot_for_policy(
+    state: &HostAppearanceState,
+    policy: PluginThemeSync,
+) -> PluginThemeSnapshot {
+    let theme = if state.dark { "dark" } else { "light" };
+    match policy {
+        PluginThemeSync::ModeOnly => PluginThemeSnapshot {
+            theme,
+            policy: policy.as_str(),
+            skin: None,
+            skin_id: None,
+            tokens: None,
+            backdrop: None,
+            opacity: None,
+        },
+        PluginThemeSync::FollowHost | PluginThemeSync::Custom => PluginThemeSnapshot {
+            theme,
+            policy: policy.as_str(),
+            skin: Some(state.skin.clone()),
+            skin_id: state.skin_id.clone(),
+            tokens: Some(state.tokens.clone()),
+            backdrop: Some(state.backdrop),
+            opacity: Some(state.opacity),
+        },
+    }
+}
+
+fn initial_snapshot_for_window(
+    state: &HostAppearanceState,
+    host_chrome: bool,
+    policy: PluginThemeSync,
+) -> PluginThemeSnapshot {
+    let effective_policy = if host_chrome {
+        PluginThemeSync::FollowHost
+    } else {
+        policy
+    };
+    snapshot_for_policy(state, effective_policy)
+}
+
+fn current_appearance_state() -> HostAppearanceState {
+    let mut state = host_appearance()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone();
+    state.dark = HOST_THEME_DARK.load(Ordering::Relaxed);
+    state
+}
 
 fn current_host_theme() -> &'static str {
     if HOST_THEME_DARK.load(Ordering::Relaxed) {
@@ -54,6 +263,29 @@ fn current_host_theme() -> &'static str {
     } else {
         "light"
     }
+}
+
+fn record_window_theme_policy(label: &str, policy: PluginThemeSync) {
+    plugin_theme_policies()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(label.to_string(), policy);
+}
+
+fn window_theme_policy(label: &str) -> PluginThemeSync {
+    plugin_theme_policies()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(label)
+        .copied()
+        .unwrap_or(PluginThemeSync::ModeOnly)
+}
+
+fn clear_window_theme_policy(label: &str) {
+    plugin_theme_policies()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .remove(label);
 }
 
 fn native_theme(theme: &str) -> tauri::Theme {
@@ -154,7 +386,7 @@ pub(crate) fn assert_off_main_thread(what: &str, main: Option<ThreadId>) {
 /// 继续跑事件循环，在主线程里调用会自己等自己。命令层请照着 [`open_plugin`] /
 /// `toolbox::run::run_feature` 用 `async` + `spawn_blocking`。
 pub fn open_plugin_window<R: Runtime>(app: &AppHandle<R>, id: &str) -> Result<String, String> {
-    open_plugin_window_inner(app, id, None, None, None, None)
+    open_plugin_window_inner(app, id, None, None, None, None, None)
 }
 
 /// 打开（或聚焦）插件窗口，并可顺带让它执行一个功能（`action` = 功能 ID）。
@@ -170,7 +402,7 @@ pub fn open_plugin_window_with_action<R: Runtime>(
     action: Option<&str>,
     quick_input: Option<&str>,
 ) -> Result<String, String> {
-    open_plugin_window_inner(app, id, None, action, None, quick_input)
+    open_plugin_window_inner(app, id, None, action, None, quick_input, None)
 }
 
 /// 打开一个 `module` 功能。
@@ -184,7 +416,26 @@ pub fn open_plugin_window_for_module<R: Runtime>(
     entry: &str,
     quick_input: Option<&str>,
 ) -> Result<String, String> {
-    open_plugin_window_inner(app, id, Some(entry), None, Some(feature_id), quick_input)
+    open_plugin_window_inner(
+        app,
+        id,
+        Some(entry),
+        None,
+        Some(feature_id),
+        quick_input,
+        None,
+    )
+}
+
+/// 从原生快捷搜索激活结果打开插件窗口，并把初始查询词透传给插件页面。
+pub fn open_plugin_window_with_query<R: Runtime>(
+    app: &AppHandle<R>,
+    id: &str,
+    entry: Option<&str>,
+    feature_id: Option<&str>,
+    initial_query: Option<&str>,
+) -> Result<String, String> {
+    open_plugin_window_inner(app, id, entry, None, feature_id, None, initial_query)
 }
 
 fn open_plugin_window_inner<R: Runtime>(
@@ -194,6 +445,7 @@ fn open_plugin_window_inner<R: Runtime>(
     action: Option<&str>,
     feature: Option<&str>,
     quick_input: Option<&str>,
+    initial_query: Option<&str>,
 ) -> Result<String, String> {
     assert_off_main_thread("打开插件窗口", main_thread_id());
     if !valid_plugin_id(id) {
@@ -226,20 +478,24 @@ fn open_plugin_window_inner<R: Runtime>(
     let entry = entry.unwrap_or(&meta.entry);
     let window = meta.window.clone().unwrap_or_default().resolved();
     let host_chrome = window.chrome == PluginWindowChrome::Host;
-    let host_theme = current_host_theme();
+    let appearance = current_appearance_state();
+    let host_theme = if appearance.dark { "dark" } else { "light" };
     let target = if host_chrome {
         None
     } else {
-        Some(plugin_url(
+        Some(plugin_url_with_skin(
             id,
             entry,
             action,
             feature,
             quick_input,
+            initial_query,
             host_theme,
+            (window.theme_sync == PluginThemeSync::FollowHost).then_some(appearance.skin.as_str()),
         )?)
     };
     let label = format!("plugin-{id}");
+    record_window_theme_policy(&label, window.theme_sync);
 
     // 并发打开同一插件时，get_webview_window → build 必须整体串行；否则两个
     // worker 都会看到“不存在”，随后一个 build 成功、另一个因 label 冲突失败。
@@ -279,7 +535,10 @@ fn open_plugin_window_inner<R: Runtime>(
                     action,
                     feature,
                     quick_input,
+                    initial_query,
                     theme: host_theme,
+                    skin: &appearance.skin,
+                    theme_sync: window.theme_sync,
                 });
                 host_shell_navigation_url(app, &shell_path)
                     .and_then(|target| navigate_plugin_page(&win, target, provider_window))
@@ -293,6 +552,9 @@ fn open_plugin_window_inner<R: Runtime>(
                     }
                     if let Some(input_id) = quick_input {
                         dispatch_feature_event(app, &win, "kitova:input", input_id)?;
+                    }
+                    if let Some(query_text) = initial_query {
+                        dispatch_open_query_event(&win, query_text)?;
                     }
                     Ok(())
                 })()
@@ -316,6 +578,9 @@ fn open_plugin_window_inner<R: Runtime>(
                     }
                     if let Some(input_id) = quick_input {
                         dispatch_feature_event(app, &win, "kitova:input", input_id)?;
+                    }
+                    if let Some(query_text) = initial_query {
+                        dispatch_open_query_event(&win, query_text)?;
                     }
                     Ok(())
                 } else {
@@ -350,7 +615,10 @@ fn open_plugin_window_inner<R: Runtime>(
                 action,
                 feature,
                 quick_input,
+                initial_query,
                 theme: host_theme,
+                skin: &appearance.skin,
+                theme_sync: window.theme_sync,
             })
             .into(),
         )
@@ -358,7 +626,9 @@ fn open_plugin_window_inner<R: Runtime>(
         WebviewUrl::External(target.ok_or_else(|| "缺少插件内容 URL".to_string())?)
     };
 
-    let builder = WebviewWindowBuilder::new(app, &label, webview_url);
+    let initial_snapshot = initial_snapshot_for_window(&appearance, host_chrome, window.theme_sync);
+    let builder = WebviewWindowBuilder::new(app, &label, webview_url)
+        .initialization_script(initial_theme_script(&initial_snapshot));
     // 图片工具箱需要浏览器原生 FileList 才能拖入并立即预览；
     // Tauri 默认的原生拖放处理器会先行拦截，Windows WebView2 下 drop 事件拿不到文件。
     // 只对这个插件释放 HTML5 拖放，其他插件（例如二维码）继续使用原生 path 事件。
@@ -404,16 +674,16 @@ fn open_plugin_window_inner<R: Runtime>(
         }
     };
 
-    // 插件窗口销毁时，回收其原生 sidecar 进程
+    // 插件窗口销毁时，按插件声明决定回收还是保活原生 sidecar 进程
     let app2 = app.clone();
     let id2 = id.to_string();
     let label2 = label.clone();
     win.on_window_event(move |event| {
         if matches!(event, tauri::WindowEvent::Destroyed) {
             use tauri::Manager as _;
+            clear_window_theme_policy(&label2);
             crate::launcher_provider::clear_window_provider_lifecycle(&app2, &label2);
-            app2.state::<crate::native::NativeManager>()
-                .kill_plugin(&id2);
+            crate::native::handle_window_destroyed(app2.clone(), id2.clone(), label2.clone());
             let scope = app2.state::<crate::feature_scope::FeatureScopeRegistry>();
             scope.clear(&label2);
             scope.clear_host_entry(&label2);
@@ -439,7 +709,10 @@ struct HostShellSpec<'a> {
     action: Option<&'a str>,
     feature: Option<&'a str>,
     quick_input: Option<&'a str>,
+    initial_query: Option<&'a str>,
     theme: &'a str,
+    skin: &'a str,
+    theme_sync: PluginThemeSync,
 }
 
 /// 宿主 Shell 页面路径。插件内容由 Shell 内部的跨域 iframe 加载。
@@ -456,6 +729,14 @@ fn host_shell_path(spec: HostShellSpec<'_>) -> String {
             utf8_percent_encode(spec.entry, NON_ALPHANUMERIC)
         ),
         format!("kt_theme={}", spec.theme),
+        format!(
+            "kt_skin={}",
+            utf8_percent_encode(spec.skin, NON_ALPHANUMERIC)
+        ),
+        format!(
+            "kt_theme_sync={}",
+            utf8_percent_encode(spec.theme_sync.as_str(), NON_ALPHANUMERIC)
+        ),
     ];
     if let Some(feature_id) = spec.feature {
         query.push(format!(
@@ -473,6 +754,12 @@ fn host_shell_path(spec: HostShellSpec<'_>) -> String {
         query.push(format!(
             "kt_input={}",
             utf8_percent_encode(input_id, NON_ALPHANUMERIC)
+        ));
+    }
+    if let Some(initial_query) = spec.initial_query {
+        query.push(format!(
+            "kt_query={}",
+            utf8_percent_encode(initial_query, NON_ALPHANUMERIC)
         ));
     }
     format!("index.html#/plugin-host?{}", query.join("&"))
@@ -536,7 +823,31 @@ fn plugin_url(
     action: Option<&str>,
     feature: Option<&str>,
     quick_input: Option<&str>,
+    initial_query: Option<&str>,
     theme: &str,
+) -> Result<tauri::Url, String> {
+    plugin_url_with_skin(
+        id,
+        entry,
+        action,
+        feature,
+        quick_input,
+        initial_query,
+        theme,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn plugin_url_with_skin(
+    id: &str,
+    entry: &str,
+    action: Option<&str>,
+    feature: Option<&str>,
+    quick_input: Option<&str>,
+    initial_query: Option<&str>,
+    theme: &str,
+    skin: Option<&str>,
 ) -> Result<tauri::Url, String> {
     // Windows 会把 plugin://localhost/... 映射成 http://plugin.localhost/...；
     // host 必须保持 localhost，Tauri 才会把窗口 IPC 判定为 local 并应用插件 ACL。
@@ -546,6 +857,12 @@ fn plugin_url(
         utf8_percent_encode(entry, PATH_SEGMENT)
     );
     let mut query: Vec<String> = vec![format!("kt_theme={theme}")];
+    if let Some(skin_name) = skin {
+        query.push(format!(
+            "kt_skin={}",
+            utf8_percent_encode(skin_name, NON_ALPHANUMERIC)
+        ));
+    }
     if let Some(feature_id) = feature {
         query.push(format!(
             "kt_feature={}",
@@ -562,6 +879,12 @@ fn plugin_url(
         query.push(format!(
             "kt_input={}",
             utf8_percent_encode(input_id, NON_ALPHANUMERIC)
+        ));
+    }
+    if let Some(initial_query) = initial_query {
+        query.push(format!(
+            "kt_query={}",
+            utf8_percent_encode(initial_query, NON_ALPHANUMERIC)
         ));
     }
     url.push('?');
@@ -585,6 +908,7 @@ pub(crate) fn headless_action_url(
         Some(action),
         None,
         quick_input,
+        None,
         current_host_theme(),
     )?;
     let mut joined = format!(
@@ -600,10 +924,19 @@ pub(crate) fn headless_action_url(
     tauri::Url::parse(&joined).map_err(|error| error.to_string())
 }
 
-fn dispatch_plugin_theme<R: Runtime>(win: &WebviewWindow<R>, theme: &str) -> Result<(), String> {
-    let detail = serde_json::json!({ "theme": theme }).to_string();
-    let js =
-        format!("window.dispatchEvent(new CustomEvent('kitova:theme', {{ detail: {detail} }}))");
+fn initial_theme_script(snapshot: &PluginThemeSnapshot) -> String {
+    let serialized = serde_json::to_string(snapshot).unwrap_or_else(|_| "{}".to_string());
+    format!("window.__KITOVA_INITIAL_THEME__ = {serialized};")
+}
+
+fn dispatch_plugin_snapshot<R: Runtime>(
+    win: &WebviewWindow<R>,
+    snapshot: &PluginThemeSnapshot,
+) -> Result<(), String> {
+    let detail = serde_json::to_string(snapshot).map_err(|e| format!("序列化主题快照失败: {e}"))?;
+    let js = format!(
+        "window.__KITOVA_INITIAL_THEME__ = {detail}; window.dispatchEvent(new CustomEvent('kitova:theme', {{ detail: {detail} }}))"
+    );
     win.eval(&js)
         .map_err(|e| format!("同步插件窗口主题失败: {e}"))
 }
@@ -613,7 +946,20 @@ fn reveal_plugin_window<R: Runtime>(win: &WebviewWindow<R>, theme: &str) {
     let _ = win.show();
     let _ = win.set_focus();
     let _ = win.set_theme(Some(native_theme(theme)));
-    let _ = dispatch_plugin_theme(win, theme);
+    let state = current_appearance_state();
+    let policy = window_theme_policy(win.label());
+    let is_host_shell = win
+        .url()
+        .ok()
+        .and_then(|url| url.fragment().map(|f| f.starts_with("/plugin-host")))
+        .unwrap_or(false);
+    let effective_policy = if is_host_shell {
+        PluginThemeSync::FollowHost
+    } else {
+        policy
+    };
+    let snapshot = snapshot_for_policy(&state, effective_policy);
+    let _ = dispatch_plugin_snapshot(win, &snapshot);
 }
 
 fn restore_plugin_window_presentation<R: Runtime>(
@@ -651,16 +997,67 @@ fn navigate_plugin_page<R: Runtime>(
     crate::launcher_provider::wait_for_page_load(wait, PLUGIN_PAGE_LOAD_TIMEOUT)
 }
 
-#[tauri::command]
-pub fn set_host_theme(app: AppHandle, dark: bool) {
-    HOST_THEME_DARK.store(dark, Ordering::Relaxed);
-    let theme = current_host_theme();
+fn broadcast_appearance(app: &AppHandle, state: &HostAppearanceState) {
+    let theme = if state.dark { "dark" } else { "light" };
     for (label, win) in app.webview_windows() {
         if label.starts_with("plugin-") {
             let _ = win.set_theme(Some(native_theme(theme)));
-            let _ = dispatch_plugin_theme(&win, theme);
+            let is_host_shell = win
+                .url()
+                .ok()
+                .and_then(|url| url.fragment().map(|f| f.starts_with("/plugin-host")))
+                .unwrap_or(false);
+            let policy = if is_host_shell {
+                PluginThemeSync::FollowHost
+            } else {
+                window_theme_policy(&label)
+            };
+            let snapshot = snapshot_for_policy(state, policy);
+            let _ = dispatch_plugin_snapshot(&win, &snapshot);
         }
     }
+}
+
+#[tauri::command]
+pub fn set_host_theme(app: AppHandle, dark: bool) {
+    HOST_THEME_DARK.store(dark, Ordering::Relaxed);
+    let state = {
+        let mut guard = host_appearance()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        guard.dark = dark;
+        guard.clone()
+    };
+    broadcast_appearance(&app, &state);
+}
+
+#[tauri::command]
+pub fn set_host_appearance(app: AppHandle, appearance: HostAppearancePayload) {
+    let dark = appearance.theme == "dark";
+    HOST_THEME_DARK.store(dark, Ordering::Relaxed);
+    let skin = sanitize_skin(&appearance.skin);
+    let skin_id = if skin == "custom" {
+        sanitize_skin_id(appearance.skin_id.as_deref())
+    } else {
+        None
+    };
+    let tokens = sanitize_tokens(appearance.tokens);
+    let opacity = appearance
+        .opacity
+        .clamp(STANDALONE_OPACITY_MIN, STANDALONE_OPACITY_MAX);
+    let state = {
+        let mut guard = host_appearance()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        guard.dark = dark;
+        guard.skin = skin;
+        guard.skin_id = skin_id;
+        guard.tokens = tokens;
+        guard.backdrop = appearance.backdrop;
+        guard.opacity = opacity;
+        guard.clone()
+    };
+    broadcast_appearance(&app, &state);
 }
 
 /// 让已打开的插件窗口切换到某个 action / feature。
@@ -669,6 +1066,18 @@ pub fn set_host_theme(app: AppHandle, dark: bool) {
 /// 插件正在编辑的内容与滚动位置全丢。ID 用 `serde_json` 序列化，避免拼出可执行代码。
 fn feature_event_changes_scope(event: &str) -> bool {
     matches!(event, "kitova:action" | "kitova:feature")
+}
+
+fn dispatch_open_query_event<R: Runtime>(
+    win: &WebviewWindow<R>,
+    query: &str,
+) -> Result<(), String> {
+    let detail = serde_json::json!({ "query": query }).to_string();
+    let js = format!(
+        "window.dispatchEvent(new CustomEvent('kitova:open-query', {{ detail: {detail} }}))"
+    );
+    win.eval(&js)
+        .map_err(|e| format!("通知插件填充搜索词失败: {e}"))
 }
 
 fn dispatch_feature_event<R: Runtime>(
@@ -827,6 +1236,7 @@ pub fn reconcile_plugin_windows_for<R: Runtime>(
             scope.clear_host_entry(&label);
         }
     }
+    crate::native::reconcile_background_sidecars(app, affected_ids);
 }
 
 // ---------------- Tauri commands ----------------
@@ -843,6 +1253,65 @@ pub async fn open_plugin(app: AppHandle, id: String) -> Result<String, String> {
         .map_err(|e| format!("任务调度失败: {e}"))?
 }
 
+fn open_native_activation_window(
+    app: &AppHandle,
+    plugin_id: &str,
+    feature_id: Option<&str>,
+    initial_query: Option<&str>,
+) -> Result<(), String> {
+    let meta = app
+        .state::<PluginRegistry>()
+        .get(plugin_id)
+        .ok_or_else(|| format!("未找到插件 '{plugin_id}'"))?;
+    let (resolved_feature, entry) = match feature_id {
+        Some(fid) => {
+            let feature = meta
+                .features
+                .iter()
+                .find(|item| item.id == fid)
+                .ok_or_else(|| format!("插件 '{plugin_id}' 未声明功能 '{fid}'"))?;
+            let entry = feature.entry.clone();
+            (Some(feature.id.clone()), entry)
+        }
+        None => (None, None),
+    };
+    open_plugin_window_with_query(
+        app,
+        plugin_id,
+        entry.as_deref(),
+        resolved_feature.as_deref(),
+        initial_query,
+    )
+    .map(|_| ())
+}
+
+#[tauri::command]
+pub async fn launcher_activate_result(
+    app: AppHandle,
+    window: WebviewWindow,
+    key: String,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        match crate::launcher_provider::launcher_activate_result_dispatch(&app, &window, &key)? {
+            None | Some((_, crate::launcher_provider::NativeActivationAction::Handled)) => Ok(()),
+            Some((
+                plugin_id,
+                crate::launcher_provider::NativeActivationAction::OpenWindow {
+                    feature_id,
+                    initial_query,
+                },
+            )) => open_native_activation_window(
+                &app,
+                &plugin_id,
+                feature_id.as_deref(),
+                initial_query.as_deref(),
+            ),
+        }
+    })
+    .await
+    .map_err(|error| format!("任务调度失败: {error}"))?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -855,6 +1324,7 @@ mod tests {
             Some("run"),
             Some("module-a"),
             Some("qi-42"),
+            None,
             "dark",
         )
         .unwrap();
@@ -869,9 +1339,24 @@ mod tests {
 
     #[test]
     fn plain_plugin_url_still_carries_window_theme() {
-        let url = plugin_url("hello", "index.html", None, None, None, "light").unwrap();
+        let url = plugin_url("hello", "index.html", None, None, None, None, "light").unwrap();
         assert_eq!(url.path(), "/hello/index.html");
         assert_eq!(url.query(), Some("kt_theme=light"));
+
+        let with_query = plugin_url(
+            "hello",
+            "index.html",
+            None,
+            None,
+            None,
+            Some("report 2026"),
+            "dark",
+        )
+        .unwrap();
+        assert!(with_query
+            .query()
+            .unwrap()
+            .contains("kt_query=report%202026"));
     }
 
     #[test]
@@ -897,7 +1382,10 @@ mod tests {
             action: Some("run"),
             feature: Some("module-a"),
             quick_input: Some("qi-42"),
+            initial_query: None,
             theme: "dark",
+            skin: "liquid-glass",
+            theme_sync: PluginThemeSync::FollowHost,
         });
         assert!(path.starts_with("index.html#/plugin-host?"));
         assert!(path.contains("id=hello"));
@@ -907,6 +1395,71 @@ mod tests {
         assert!(path.contains("kt_action=run"));
         assert!(path.contains("kt_input=qi%2D42"));
         assert!(path.contains("kt_theme=dark"));
+        assert!(path.contains("kt_skin=liquid%2Dglass"));
+        assert!(path.contains("kt_theme_sync=follow%2Dhost"));
+    }
+
+    #[test]
+    fn sanitizes_theme_tokens_and_respects_policy_projection() {
+        let mut raw = BTreeMap::new();
+        raw.insert("--kt-bg".to_string(), "#101820".to_string());
+        raw.insert("--kt-accent".to_string(), "url(https://evil)".to_string());
+        raw.insert("--other-var".to_string(), "red".to_string());
+        raw.insert(
+            "--kt-surface".to_string(),
+            "rgba(0,0,0,0.5);bad".to_string(),
+        );
+        let tokens = sanitize_tokens(raw);
+        assert_eq!(tokens.len(), 1);
+        assert_eq!(tokens.get("--kt-bg").map(String::as_str), Some("#101820"));
+
+        let state = HostAppearanceState {
+            dark: true,
+            skin: "liquid-glass".to_string(),
+            skin_id: None,
+            tokens,
+            backdrop: true,
+            opacity: 82,
+        };
+        let mode_only = snapshot_for_policy(&state, PluginThemeSync::ModeOnly);
+        assert_eq!(mode_only.theme, "dark");
+        assert!(mode_only.skin.is_none());
+        assert!(mode_only.tokens.is_none());
+        assert!(mode_only.backdrop.is_none());
+        assert!(mode_only.opacity.is_none());
+
+        let follow = snapshot_for_policy(&state, PluginThemeSync::FollowHost);
+        assert_eq!(follow.theme, "dark");
+        assert_eq!(follow.skin.as_deref(), Some("liquid-glass"));
+        assert_eq!(follow.backdrop, Some(true));
+        assert_eq!(follow.opacity, Some(82));
+        assert_eq!(
+            follow
+                .tokens
+                .as_ref()
+                .and_then(|m| m.get("--kt-bg"))
+                .map(String::as_str),
+            Some("#101820")
+        );
+
+        let host_shell = initial_snapshot_for_window(&state, true, PluginThemeSync::ModeOnly);
+        assert_eq!(host_shell.policy, "follow-host");
+        assert_eq!(host_shell.skin.as_deref(), Some("liquid-glass"));
+        assert_eq!(host_shell.opacity, Some(82));
+        assert_eq!(
+            host_shell
+                .tokens
+                .as_ref()
+                .and_then(|m| m.get("--kt-bg"))
+                .map(String::as_str),
+            Some("#101820")
+        );
+
+        let native_mode_only =
+            initial_snapshot_for_window(&state, false, PluginThemeSync::ModeOnly);
+        assert_eq!(native_mode_only.policy, "mode-only");
+        assert!(native_mode_only.skin.is_none());
+        assert!(native_mode_only.tokens.is_none());
     }
 
     #[test]

@@ -187,6 +187,7 @@ pub fn grant_plugin(app: AppHandle, id: String) -> Result<Vec<String>, String> {
     auth::save_auth(&app, &auth_map)?;
     registry.set_granted(&id, meta.permissions.clone());
     crate::dynamic_features::spawn_ensure_window(app.clone(), id.clone());
+    crate::native::spawn_background_sidecar(app.clone(), id.clone());
 
     // 授权后热键可能变化，立即刷新注册
     if let Err(e) = crate::service::hotkey::register_all(&app) {
@@ -215,6 +216,7 @@ pub fn set_plugin_enabled(app: AppHandle, id: String, enabled: bool) -> Result<(
         close_plugin_runtime(&app, &id);
     } else {
         crate::dynamic_features::spawn_ensure_window(app.clone(), id.clone());
+        crate::native::spawn_background_sidecar(app.clone(), id.clone());
     }
     if let Err(e) = crate::service::hotkey::register_all(&app) {
         eprintln!("[Kitova] 插件启用状态变更后热键刷新失败: {e}");
@@ -1085,16 +1087,166 @@ const CHROME_BRIDGE_JS: &str = r#"/* Kitova Chrome + Window + Launcher Provider�
     return Promise.resolve();
   }
 
+    var themeHandlers = [];
+    var appliedThemeTokens = [];
+    var currentThemeSnapshot = normalizeThemeSnapshot(window.__KITOVA_INITIAL_THEME__);
+
+    function isSafeThemeTokenKey(key) {
+      return typeof key === "string" && /^--kt-[a-z0-9-]+$/.test(key);
+    }
+
+    function isSafeThemeTokenValue(value) {
+      if (typeof value !== "string") return false;
+      var trimmed = value.trim();
+      if (!trimmed || trimmed.length > 512) return false;
+      if (/[;{}<>]/.test(trimmed)) return false;
+      var lower = trimmed.toLowerCase();
+      return lower.indexOf("url(") < 0 && lower.indexOf("expression(") < 0 && lower.indexOf("@import") < 0;
+    }
+
+    function normalizeThemeSnapshot(raw) {
+      if (!raw || typeof raw !== "object") return null;
+      var theme = raw.theme === "dark" || raw.theme === "light" ? raw.theme : null;
+      if (!theme) return null;
+      var policy = raw.policy === "follow-host" || raw.policy === "custom" ? raw.policy : "mode-only";
+      var snapshot = { theme: theme, policy: policy };
+      if (raw.skin === "default" || raw.skin === "acrylic" || raw.skin === "liquid-glass" || raw.skin === "custom") {
+        snapshot.skin = raw.skin;
+      }
+      if (typeof raw.skinId === "string" && raw.skinId) {
+        snapshot.skinId = raw.skinId;
+      }
+      if (typeof raw.backdrop === "boolean") {
+        snapshot.backdrop = raw.backdrop;
+      }
+      if (typeof raw.opacity === "number" && isFinite(raw.opacity)) {
+        snapshot.opacity = Math.min(100, Math.max(35, Math.round(raw.opacity)));
+      }
+      if (raw.tokens && typeof raw.tokens === "object" && !Array.isArray(raw.tokens)) {
+        var tokens = {};
+        var count = 0;
+        Object.keys(raw.tokens).forEach(function (key) {
+          if (count >= 256) return;
+          var normalizedKey = key.trim().toLowerCase();
+          var val = raw.tokens[key];
+          if (isSafeThemeTokenKey(normalizedKey) && isSafeThemeTokenValue(val)) {
+            tokens[normalizedKey] = val.trim();
+            count += 1;
+          }
+        });
+        snapshot.tokens = tokens;
+      }
+      return snapshot;
+    }
+
+    function cloneThemeSnapshot(snapshot) {
+      if (!snapshot) return null;
+      var copy = Object.assign({}, snapshot);
+      if (snapshot.tokens) copy.tokens = Object.assign({}, snapshot.tokens);
+      return copy;
+    }
+
+    function clearHostTheme(target) {
+      var el = target || document.documentElement;
+      if (!el) return;
+      for (var i = 0; i < appliedThemeTokens.length; i++) {
+        el.style.removeProperty(appliedThemeTokens[i]);
+      }
+      appliedThemeTokens = [];
+      delete el.dataset.skinId;
+      delete el.dataset.skin;
+      delete el.dataset.standaloneBackdrop;
+    }
+
+    function applyHostTheme(target, snapshot) {
+      var el = target || document.documentElement;
+      var data = snapshot || currentThemeSnapshot;
+      if (!el || !data) return;
+      clearHostTheme(el);
+      el.dataset.theme = data.theme;
+      el.style.colorScheme = data.theme;
+      if (data.skin) el.dataset.skin = data.skin;
+      if (data.skin === "custom" && data.skinId) el.dataset.skinId = data.skinId;
+      if (typeof data.backdrop === "boolean") {
+        el.dataset.standaloneBackdrop = data.backdrop ? "on" : "off";
+      }
+      if (typeof data.opacity === "number") {
+        el.style.setProperty("--kt-standalone-opacity", String(data.opacity / 100));
+        appliedThemeTokens.push("--kt-standalone-opacity");
+      }
+      if (data.tokens) {
+        Object.keys(data.tokens).forEach(function (key) {
+          el.style.setProperty(key, data.tokens[key]);
+          if (appliedThemeTokens.indexOf(key) < 0) appliedThemeTokens.push(key);
+        });
+      }
+    }
+
+    function handleThemeSnapshot(raw, shouldDispatch) {
+      var snapshot = normalizeThemeSnapshot(raw);
+      if (!snapshot) return;
+      currentThemeSnapshot = snapshot;
+      if (snapshot.policy === "follow-host") {
+        applyHostTheme(document.documentElement, snapshot);
+      }
+      for (var i = 0; i < themeHandlers.length; i++) {
+        try {
+          themeHandlers[i](cloneThemeSnapshot(snapshot));
+        } catch (e) {
+          console.error("[Kitova] 主题回调执行失败:", e);
+        }
+      }
+      if (shouldDispatch) {
+        window.dispatchEvent(
+          new CustomEvent("kitova:theme", { detail: cloneThemeSnapshot(snapshot) }),
+        );
+      }
+    }
+
+    window.KitovaTheme = {
+      get: function () {
+        return cloneThemeSnapshot(currentThemeSnapshot);
+      },
+      onChange: function (handler) {
+        if (typeof handler !== "function") return function () {};
+        themeHandlers.push(handler);
+        return function () {
+          var index = themeHandlers.indexOf(handler);
+          if (index >= 0) themeHandlers.splice(index, 1);
+        };
+      },
+      apply: function (target) {
+        applyHostTheme(target, currentThemeSnapshot);
+      },
+      clear: function (target) {
+        clearHostTheme(target);
+      },
+    };
+
+    if (currentThemeSnapshot && currentThemeSnapshot.policy === "follow-host") {
+      applyHostTheme(document.documentElement, currentThemeSnapshot);
+    }
+
+    window.addEventListener("kitova:theme", function (event) {
+      var detail = event && event.detail;
+      if (!detail || typeof detail !== "object") return;
+      var incoming = normalizeThemeSnapshot(detail);
+      if (!incoming) return;
+      currentThemeSnapshot = incoming;
+      if (incoming.policy === "follow-host") {
+        applyHostTheme(document.documentElement, incoming);
+      }
+    });
+
   window.addEventListener("message", function (event) {
     var data = event && event.data;
     if (event.source !== window.parent || !data || data.source !== "kitova-host") return;
     // 主题消息不携带 id，必须在通用 id 守卫之前处理，否则会被静默丢弃。
     if (data.type === "theme") {
-      var theme = data.payload && data.payload.theme;
+      var themePayload = data.payload || {};
+      var theme = themePayload.theme;
       if (theme === "light" || theme === "dark") {
-        window.dispatchEvent(
-          new CustomEvent("kitova:theme", { detail: { theme: theme } }),
-        );
+        handleThemeSnapshot(themePayload, true);
       }
       return;
     }
@@ -1136,6 +1288,12 @@ const CHROME_BRIDGE_JS: &str = r#"/* Kitova Chrome + Window + Launcher Provider�
     }
     if (data.type === "launcher-activate") {
       deliverLauncherActivation(data.payload);
+      return;
+    }
+    if (data.type === "open-query" && data.payload && typeof data.payload.query === "string") {
+      window.dispatchEvent(
+        new CustomEvent("kitova:open-query", { detail: { query: data.payload.query } }),
+      );
       return;
     }
 

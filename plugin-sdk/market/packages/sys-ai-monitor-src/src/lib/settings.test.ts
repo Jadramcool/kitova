@@ -17,6 +17,27 @@ describe("settings normalization", () => {
     expect(settings.deepseek.apiKey).toBe("sk-test");
     expect(settings.deepseek.monthlyBudget).toBe(20);
     expect(settings.opencode.plan).toBe("go");
+    expect(settings.weather.enabled).toBe(true);
+    expect(settings.mobile.processLayout).toBe("split");
+  });
+
+  it("normalizes weather and mobile companion settings safely", () => {
+    const settings = normalizeSettings({
+      weather: { enabled: false, city: "  上海  " },
+      mobile: {
+        processLayout: "merged",
+        showWeather: false,
+        showMedia: true,
+        oledProtection: "invalid",
+      },
+    });
+    expect(settings.weather).toEqual({ enabled: false, city: "上海" });
+    expect(settings.mobile).toEqual({
+      processLayout: "merged",
+      showWeather: false,
+      showMedia: true,
+      oledProtection: "standard",
+    });
   });
 
   it("validates numeric boundaries", () => {
@@ -30,10 +51,29 @@ describe("settings normalization", () => {
     const settings = normalizeSettings({
       deepseek: { apiKey: "sk-secret" },
       opencode: { apiKey: "oc_sk_secret" },
+      lan: { savedToken: "lan-token-secret" },
     });
     const serialized = settingsWithoutSecrets(settings);
     expect(serialized).not.toContain("sk-secret");
     expect(serialized).not.toContain("oc_sk_secret");
+    expect(serialized).not.toContain("lan-token-secret");
     expect(serialized).toContain("configured");
+  });
+
+  it("normalizes background lan settings with safe defaults", () => {
+    const settings = normalizeSettings({
+      lan: {
+        autoStart: true,
+        keepAliveOnClose: false,
+        rememberToken: true,
+        savedToken: "  abc123token  ",
+      },
+    });
+    expect(settings.lan).toEqual({
+      autoStart: true,
+      keepAliveOnClose: false,
+      rememberToken: true,
+      savedToken: "abc123token",
+    });
   });
 });

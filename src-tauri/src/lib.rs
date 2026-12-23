@@ -105,6 +105,7 @@ pub fn run() {
             plugin_manager::plugin_runtime_close,
             plugin_window::open_plugin,
             plugin_window::set_host_theme,
+            plugin_window::set_host_appearance,
             plugin_manager::open_plugins_dir,
             plugin_manager::grant_plugin,
             plugin_manager::set_plugin_enabled,
@@ -124,7 +125,7 @@ pub fn run() {
             launcher_provider::launcher_query_response,
             launcher_provider::launcher_query_error,
             launcher_provider::launcher_query,
-            launcher_provider::launcher_activate_result,
+            plugin_window::launcher_activate_result,
             launcher_provider::launcher_clear,
             store::config::get_config,
             store::config::set_config,
@@ -206,6 +207,7 @@ pub fn run() {
             }
             launcher_provider::start_background_providers(app.handle().clone());
             dynamic_features::start_background_features(app.handle().clone());
+            native::start_background_sidecars(app.handle().clone());
 
             // 启动后台服务（失败不影响宿主启动）
             let services: [&dyn Service; 2] = [
@@ -244,7 +246,9 @@ pub fn run() {
             }
 
             plugin_manager::start_plugins_watcher(app.handle().clone());
-            if !minimized {
+            if minimized {
+                launcher::warm_icons_from_disk(app.handle().clone());
+            } else {
                 launcher::warm_cache(app.handle().clone());
             }
             Ok(())

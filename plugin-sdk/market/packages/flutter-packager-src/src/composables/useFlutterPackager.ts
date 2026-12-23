@@ -11,9 +11,11 @@ import type {
 import {
   defaultInstallerConfig,
   defaultStore,
+  generateTimestampBuildNumber,
   normalizeInstallerConfig,
   normalizeRootPath,
   normalizeStore,
+  resolveEffectiveVersion,
   rootDisplayName,
   rootPathKey,
 } from "../lib/model";
@@ -54,6 +56,8 @@ export function useFlutterPackager() {
   const selectedPath = ref("");
   const search = ref("");
   const activeTab = ref<PackagerTab>("debug");
+  /** Non-persistent per-project buildNumber overrides; never written to disk or pubspec.yaml. */
+  const buildNumberOverrideByProject = reactive<Record<string, string>>({});
   const scanning = ref(false);
   const notice = ref("");
   const noticeTone = ref<NoticeTone>("muted");
@@ -92,12 +96,13 @@ export function useFlutterPackager() {
     getSelectedProject: () => selectedProject.value,
     getProjects: () => projects.value,
     refreshProject: (path) => refreshProject(path),
+    refreshArtifacts: (path) => refreshArtifacts(path),
     notify: showNotice,
     openPackagingTab: () => setTab("package"),
   });
   const artifactsState = useFlutterArtifacts({
     getProject: () => selectedProject.value,
-    refreshProject: (path) => refreshProject(path),
+    refreshProject: (path) => refreshArtifacts(path),
     notify: showNotice,
     revealPath: (path) => reveal(path),
   });
@@ -109,7 +114,7 @@ export function useFlutterPackager() {
     getProject: () => selectedProject.value,
     notify: showNotice,
     onDevicesChanged: async (preferredDeviceId) => {
-      await sessions.loadDevices(true);
+      await sessions.loadDevices(true, true);
       const preferred = preferredDeviceId
         ? sessions.devices.value.find((device) => device.id === preferredDeviceId)
         : null;
@@ -194,6 +199,34 @@ export function useFlutterPackager() {
   );
   const installers = computed(() => selectedProject.value?.installers ?? []);
   const artifacts = computed(() => selectedProject.value?.artifacts ?? []);
+  const buildNumberOverride = computed({
+    get() {
+      const project = selectedProject.value;
+      return project ? (buildNumberOverrideByProject[project.path] ?? "") : "";
+    },
+    set(value: string) {
+      const project = selectedProject.value;
+      if (!project) return;
+      const cleaned = value.trim();
+      if (cleaned) buildNumberOverrideByProject[project.path] = cleaned;
+      else delete buildNumberOverrideByProject[project.path];
+    },
+  });
+  const effectiveProjectVersion = computed(() => {
+    const project = selectedProject.value;
+    if (!project) return "";
+    return resolveEffectiveVersion(project.version, buildNumberOverride.value);
+  });
+
+  function generateBuildNumber(): string {
+    const value = generateTimestampBuildNumber();
+    buildNumberOverride.value = value;
+    return value;
+  }
+
+  function resetBuildNumberOverride(): void {
+    buildNumberOverride.value = "";
+  }
   function showNotice(message: string, tone: NoticeTone = "muted", timeout = 3600) {
     notice.value = message;
     noticeTone.value = tone;
@@ -399,10 +432,45 @@ export function useFlutterPackager() {
     }
   }
 
+  async function refreshArtifacts(path: string): Promise<FlutterProject | null> {
+    try {
+      const target = normalizeRootPath(path);
+      const data = await api.refreshArtifacts(target);
+      for (const [rootKey, list] of Object.entries(rootProjects)) {
+        const index = list.findIndex(
+          (project) => rootPathKey(project.path) === rootPathKey(target),
+        );
+        if (index < 0) continue;
+        const updated: FlutterProject = {
+          ...list[index],
+          name: data.name,
+          version: data.version,
+          description: data.description,
+          releaseDir: data.releaseDir,
+          exePath: data.exePath,
+          installerScript: data.installerScript,
+          installerKind: data.installerKind,
+          installers: data.installers,
+          artifacts: data.artifacts,
+        };
+        const next = [...list];
+        next[index] = updated;
+        rootProjects[rootKey] = next;
+        ensureProjectState(updated);
+        return updated;
+      }
+      return refreshProject(target);
+    } catch (error) {
+      showNotice(`刷新产物失败：${errorMessage(error)}`, "err", 8000);
+      return null;
+    }
+  }
+
   function setTab(tab: PackagerTab) {
     activeTab.value = tab;
+    store.activeTab = tab;
     if (tab === "debug") {
-      void sessions.loadDevices();
+      void sessions.loadDevices(true);
       sessions.startPolling();
       tasks.startPolling();
     }
@@ -458,20 +526,25 @@ export function useFlutterPackager() {
     for (const key of Object.keys(rootProjects)) delete rootProjects[key];
     for (const key of Object.keys(rootErrors)) delete rootErrors[key];
     selectedPath.value = "";
+    activeTab.value = store.activeTab ?? "debug";
     if (!store.roots.some((root) => rootPathKey(root) === rootPathKey(store.selectedRoot))) {
       store.selectedRoot = store.roots[0] ?? "";
     }
     if (store.selectedRoot) {
       await scanRoots([store.selectedRoot], store.selectedRoot, false);
     }
-    await Promise.all([
+    // Kick off non-critical startup queries in the background so the restored
+    // tab and project become interactive immediately. Only probe Flutter devices
+    // up front when the user lands on the debug tab.
+    void Promise.all([
       sessions.refreshSessions(),
       tasks.refreshTasks(),
       sdks.discover(),
-      sessions.loadDevices(true),
-    ]);
-    sessions.startPolling();
-    tasks.startPolling();
+      activeTab.value === "debug" ? sessions.loadDevices(true) : Promise.resolve(),
+    ]).finally(() => {
+      sessions.startPolling();
+      tasks.startPolling();
+    });
   }
 
   watch(
@@ -533,10 +606,15 @@ export function useFlutterPackager() {
     commitMessage: git.commitMessage,
     notice,
     noticeTone,
+    showNotice,
     commands: commandsState.commands,
     selectedCommand: commandsState.selectedCommand,
     defaultBuildCommand: commandsState.defaultCommand,
     installerConfig,
+    buildNumberOverride,
+    effectiveProjectVersion,
+    generateBuildNumber,
+    resetBuildNumberOverride,
     installers,
     artifacts,
     dirtyProjects,
@@ -545,6 +623,7 @@ export function useFlutterPackager() {
     chooseRoot,
     refreshProjects,
     refreshProject,
+    refreshArtifacts,
     selectProject,
     selectRoot,
     switchProject,

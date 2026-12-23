@@ -111,6 +111,7 @@ struct RuntimeState {
 pub struct Session {
     id: String,
     config: SessionConfig,
+    sdk_root: PathBuf,
     sdk_path: String,
     sdk_source: String,
     sdk_version: String,
@@ -144,7 +145,7 @@ impl SessionManager {
     }
 
     pub fn start(&self, config: SessionConfig) -> Result<SessionSnapshot, String> {
-        let project = PathBuf::from(&config.project_path);
+        let project = crate::sdk::clean_windows_path(PathBuf::from(&config.project_path));
         if !project.is_dir() {
             return Err(format!("项目目录不存在：{}", project.display()));
         }
@@ -173,6 +174,7 @@ impl SessionManager {
                 program: Some(program.to_string_lossy().into_owned()),
                 ..config
             },
+            sdk_root: sdk.root.clone(),
             sdk_path: sdk.project_path(),
             sdk_source: sdk.source,
             sdk_version: sdk.version,
@@ -515,6 +517,13 @@ fn run_controller(
     Ok(())
 }
 
+fn is_non_android_device(device_id: &str) -> bool {
+    matches!(
+        device_id.trim().to_ascii_lowercase().as_str(),
+        "windows" | "macos" | "linux" | "chrome" | "edge" | "web-server"
+    )
+}
+
 fn launch_arguments(session: &Session) -> Result<Value, String> {
     let mut tool_args = vec!["-d".to_string(), session.config.device_id.clone()];
     tool_args.push(match session.config.mode.as_str() {
@@ -523,6 +532,32 @@ fn launch_arguments(session: &Session) -> Result<Value, String> {
         _ => "--debug".into(),
     });
     tool_args.extend(session.config.args.clone());
+    if session.config.attach_uri.is_none()
+        && session.config.run_via_flutter.unwrap_or(true)
+        && session.config.custom_tool.is_none()
+        && !is_non_android_device(&session.config.device_id)
+    {
+        let sdk = crate::sdk::SdkInfo {
+            root: session.sdk_root.clone(),
+            source: session.sdk_source.clone(),
+            version: session.sdk_version.clone(),
+        };
+        let added = crate::android_compat::append_android_compat_args(
+            &mut tool_args,
+            &sdk,
+            Path::new(&session.config.project_path),
+        );
+        if !added.is_empty() {
+            let _ = push_output(
+                session,
+                "system",
+                &format!(
+                    "[android-compat] 已自动附加 Android 兼容参数：{}",
+                    added.join(" ")
+                ),
+            );
+        }
+    }
     let mut args = json!({
         "name": Path::new(&session.config.project_path)
             .file_name()
@@ -745,6 +780,7 @@ fn resolve_program(project: &Path, requested: Option<&str>) -> Result<PathBuf, S
     }
     absolute
         .canonicalize()
+        .map(crate::sdk::clean_windows_path)
         .map_err(|error| format!("运行入口无效：{error}"))
 }
 
@@ -886,4 +922,46 @@ pub fn clear_network_profile(params: Value) -> Result<Value, String> {
 
 pub fn cleanup() {
     manager().shutdown();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classifies_non_android_devices() {
+        for id in [
+            "windows",
+            "Windows",
+            "macos",
+            "linux",
+            "chrome",
+            "edge",
+            "web-server",
+        ] {
+            assert!(is_non_android_device(id), "expected non-android: {id}");
+        }
+        for id in [
+            "PJZ110",
+            "emulator-5554",
+            "192.168.1.20:5555",
+            "adb-abc._adb-tls-connect._tcp",
+        ] {
+            assert!(!is_non_android_device(id), "expected android-capable: {id}");
+        }
+    }
+
+    #[test]
+    fn resolve_program_strips_windows_verbatim_prefix() {
+        let root = std::env::temp_dir().join(format!(
+            "kitova-session-program-test-{}",
+            std::process::id()
+        ));
+        let main_dart = root.join("lib/main.dart");
+        std::fs::create_dir_all(main_dart.parent().unwrap()).unwrap();
+        std::fs::write(&main_dart, "void main() {}\n").unwrap();
+        let resolved = resolve_program(&root, None).unwrap();
+        assert!(!resolved.to_string_lossy().starts_with(r"\\?\"));
+        let _ = std::fs::remove_dir_all(root);
+    }
 }

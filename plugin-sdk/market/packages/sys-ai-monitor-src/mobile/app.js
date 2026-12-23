@@ -1,33 +1,86 @@
 const token = new URLSearchParams(window.location.search).get("token") || "";
-const elements = {
-  hostLine: document.getElementById("host-line"),
-  clock: document.getElementById("clock"),
-  connection: document.getElementById("connection-pill"),
-  updated: document.getElementById("updated-line"),
-  uptime: document.getElementById("uptime"),
-  latency: document.getElementById("sample-latency"),
-  error: document.getElementById("error-banner"),
-  resources: document.getElementById("resource-grid"),
-  services: document.getElementById("service-stack"),
-  providerCount: document.getElementById("provider-count"),
-  fullscreenButton: document.getElementById("fullscreen-button"),
+const RING_RADIUS = 32;
+const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
+
+const el = {
+  clockHm: document.getElementById("clock-hm"),
+  clockSec: document.getElementById("clock-sec"),
+  dateLabel: document.getElementById("date-label"),
+  hostLabel: document.getElementById("host-label"),
+  weatherBlock: document.getElementById("weather-block"),
+  weatherIcon: document.getElementById("weather-icon"),
+  weatherTemp: document.getElementById("weather-temp"),
+  weatherMeta: document.getElementById("weather-meta"),
+  mediaStrip: document.getElementById("media-strip"),
+  mediaTitle: document.getElementById("media-title"),
+  mediaSub: document.getElementById("media-sub"),
+  mediaTime: document.getElementById("media-time"),
+  mediaProgressTrack: document.getElementById("media-progress-track"),
+  mediaProgressFill: document.getElementById("media-progress-fill"),
+  hardwareStrip: document.getElementById("hardware-strip"),
+  connDot: document.getElementById("conn-dot"),
+  aiList: document.getElementById("ai-list"),
+  processZone: document.getElementById("process-zone"),
+  hudOverlay: document.getElementById("hud-overlay"),
+  btnFullscreen: document.getElementById("btn-fullscreen"),
+  lblFullscreen: document.getElementById("lbl-fullscreen"),
+  btnLayout: document.getElementById("btn-layout"),
+  lblLayout: document.getElementById("lbl-layout"),
+  btnOled: document.getElementById("btn-oled"),
+  lblOled: document.getElementById("lbl-oled"),
+  hudWakelog: document.getElementById("hud-wakelock"),
+  errorBanner: document.getElementById("error-banner"),
 };
 
-const history = {
-  cpu: [],
-  gpu: [],
-  memory: [],
+const state = {
+  polling: false,
+  lastSuccessAt: 0,
+  lastPayload: null,
+  layoutOverride: localStorage.getItem("sysai_proc_layout") || "",
+  oledOverride: localStorage.getItem("sysai_oled_mode") || "",
+  mergedTab: localStorage.getItem("sysai_merged_tab") || "cpu",
+  aiMeterIndex: {
+    opencode: 0,
+    antigravity: 0,
+  },
+  wakeLock: null,
+  hudTimer: null,
+  dimTimer: null,
+  restTimer: null,
+  shiftIndex: 0,
+  fullscreenBusy: false,
 };
 
-const icons = {
-  cpu: '<svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 1v5M15 1v5M9 18v5M15 18v5M1 9h5M1 15h5M18 9h5M18 15h5"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/></svg>',
-  gpu: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="12" r="3"/><path d="M14 9h4M14 12h4M14 15h3M6 2v3M10 2v3M14 2v3M18 2v3M6 19v3M10 19v3M14 19v3M18 19v3"/></svg>',
-  memory: '<svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="10" rx="2"/><path d="M7 7V4M11 7V4M15 7V4M19 7V4M7 17v3M11 17v3M15 17v3M19 17v3M7 11h10M7 14h6"/></svg>',
-  network: '<svg viewBox="0 0 24 24"><circle cx="9" cy="18" r="2"/><circle cx="18" cy="15" r="2"/><circle cx="9" cy="5" r="2"/><path d="M9 7v9M11 17l5-1.5M11 6.5l5 7"/></svg>',
+const WEATHER_ICONS = {
+  sun: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>',
+  moon: '<svg viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79Z"/></svg>',
+  "partly-sun": '<svg viewBox="0 0 24 24"><path d="M12 2v2M4.93 4.93l1.41 1.41M2 12h2M6.34 17.66l-1.41 1.41M17.65 16.65A4.5 4.5 0 0 0 17 8h-1.26A6 6 0 1 0 6 14.5"/><path d="M8 19h9a3 3 0 0 0 0-6h-1.26A4.5 4.5 0 1 0 8 19Z"/></svg>',
+  "partly-moon": '<svg viewBox="0 0 24 24"><path d="M17.5 19H8a4 4 0 0 1-.8-7.92A5.5 5.5 0 0 1 17.8 11.5 3.5 3.5 0 0 1 17.5 19Z"/></svg>',
+  cloud: '<svg viewBox="0 0 24 24"><path d="M17.5 19H7a4.5 4.5 0 0 1-.4-8.98A6 6 0 0 1 18.2 11a4 4 0 0 1-.7 8Z"/></svg>',
+  fog: '<svg viewBox="0 0 24 24"><path d="M4 10h16M4 14h16M6 18h12M7 7a5 5 0 0 1 10 0"/></svg>',
+  rain: '<svg viewBox="0 0 24 24"><path d="M17.5 16H7a4.5 4.5 0 0 1-.4-8.98A6 6 0 0 1 18.2 8a4 4 0 0 1-.7 8Z"/><path d="M8 19v2M12 19v2M16 19v2"/></svg>',
+  snow: '<svg viewBox="0 0 24 24"><path d="M17.5 16H7a4.5 4.5 0 0 1-.4-8.98A6 6 0 0 1 18.2 8a4 4 0 0 1-.7 8Z"/><path d="M8 20h.01M12 20h.01M16 20h.01"/></svg>',
+  storm: '<svg viewBox="0 0 24 24"><path d="M17.5 15H7a4.5 4.5 0 0 1-.4-8.98A6 6 0 0 1 18.2 7a4 4 0 0 1-.7 8Z"/><path d="M13 15l-2 4h3l-2 3"/></svg>',
 };
 
-let polling = false;
-let lastSuccessAt = 0;
+const OLED_SHIFT_PATTERN = [
+  [0, 0],
+  [2, -1],
+  [4, 1],
+  [5, -2],
+  [3, 3],
+  [1, 4],
+  [-2, 3],
+  [-4, 2],
+  [-5, 0],
+  [-4, -2],
+  [-2, -4],
+  [0, -3],
+  [3, -3],
+  [4, 0],
+  [1, 2],
+  [-1, -1],
+];
 
 function escapeHtml(value) {
   return String(value ?? "")
@@ -39,403 +92,517 @@ function escapeHtml(value) {
 }
 
 function clamp(value) {
-  const number = Number(value);
-  if (!Number.isFinite(number)) return 0;
-  return Math.min(100, Math.max(0, number));
+  const num = Number(value);
+  if (!Number.isFinite(num)) return 0;
+  return Math.min(100, Math.max(0, num));
 }
 
-function formatPercent(value, digits) {
-  const precision = Number.isInteger(digits) ? digits : 0;
-  return clamp(value).toFixed(precision) + "%";
+function formatPercent(value, digits = 0) {
+  return clamp(value).toFixed(digits) + "%";
 }
 
-function formatBytes(value, digits) {
-  const number = Number(value);
-  if (!Number.isFinite(number) || number < 0) return "—";
+function formatBytes(value, digits = 1) {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num < 0) return "—";
   const units = ["B", "KB", "MB", "GB", "TB"];
-  let amount = number;
+  let amount = num;
   let unit = 0;
   while (amount >= 1024 && unit < units.length - 1) {
     amount /= 1024;
     unit += 1;
   }
-  const precision = amount >= 100 || unit === 0 ? 0 : Number.isInteger(digits) ? digits : 1;
-  return amount.toFixed(precision) + " " + units[unit];
+  const precision = amount >= 100 || unit === 0 ? 0 : digits;
+  return amount.toFixed(precision) + units[unit];
 }
 
-function formatRate(value) {
-  return formatBytes(value, 1) + "/s";
+function formatCompactRate(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num <= 0) return "0B/s";
+  const units = ["B/s", "K/s", "M/s", "G/s"];
+  let amount = num;
+  let unit = 0;
+  while (amount >= 1024 && unit < units.length - 1) {
+    amount /= 1024;
+    unit += 1;
+  }
+  const precision = amount >= 10 || unit === 0 ? 0 : 1;
+  return amount.toFixed(precision) + units[unit];
 }
 
-function formatFrequency(mhz) {
-  const value = Number(mhz);
-  if (!Number.isFinite(value) || value <= 0) return "—";
-  return value >= 1000 ? (value / 1000).toFixed(2) + " GHz" : Math.round(value) + " MHz";
+function formatDuration(seconds) {
+  const total = Number(seconds);
+  if (!Number.isFinite(total) || total < 0) return "";
+  const mins = Math.floor(total / 60);
+  const secs = Math.floor(total % 60);
+  return String(mins).padStart(2, "0") + ":" + String(secs).padStart(2, "0");
+}
+
+function formatCompactReset(value) {
+  if (!value) return "";
+  const target = Date.parse(value);
+  if (!Number.isFinite(target)) return "";
+  const deltaMins = Math.max(0, Math.round((target - Date.now()) / 60_000));
+  if (deltaMins <= 1) return "即将重置";
+  if (deltaMins < 60) return deltaMins + "m";
+  const hours = Math.round(deltaMins / 60);
+  if (hours < 48) return hours + "h";
+  return Math.round(hours / 24) + "d";
 }
 
 function formatCurrency(value, currency) {
-  const number = Number(value);
-  if (!Number.isFinite(number)) return "—";
-  try {
-    return new Intl.NumberFormat(currency === "CNY" ? "zh-CN" : "en-US", {
-      style: "currency",
-      currency: currency || "USD",
-      maximumFractionDigits: 2,
-    }).format(number);
-  } catch {
-    return (currency || "USD") + " " + number.toFixed(2);
+  const num = Number(value);
+  if (!Number.isFinite(num)) return "—";
+  const symbol = currency === "CNY" ? "¥" : "$";
+  return symbol + num.toFixed(2);
+}
+
+function formatTempPower(tempC, powerW) {
+  const hasTemp = tempC !== null && tempC !== undefined && Number.isFinite(Number(tempC));
+  const hasPower = powerW !== null && powerW !== undefined && Number.isFinite(Number(powerW));
+  const tempText = hasTemp ? Math.round(Number(tempC)) + "°C" : "--°C";
+  const powerText = hasPower ? Math.round(Number(powerW)) + "W" : "--W";
+  return tempText + " · " + powerText;
+}
+
+function applyDynamicStyles(root) {
+  root.querySelectorAll("[data-bar-width]").forEach((node) => {
+    node.style.width = node.getAttribute("data-bar-width") || "0%";
+  });
+  root.querySelectorAll("[data-ring-offset]").forEach((node) => {
+    node.style.strokeDashoffset = node.getAttribute("data-ring-offset") || "0";
+  });
+}
+
+function updateClock() {
+  const now = new Date();
+  const hh = String(now.getHours()).padStart(2, "0");
+  const mm = String(now.getMinutes()).padStart(2, "0");
+  const ss = String(now.getSeconds()).padStart(2, "0");
+  const weekdays = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"];
+  el.clockHm.textContent = hh + ":" + mm;
+  el.clockSec.textContent = ss;
+  el.dateLabel.textContent =
+    now.getMonth() + 1 + "月" + now.getDate() + "日 · " + weekdays[now.getDay()];
+}
+
+function renderWeather(weather, display) {
+  if (display && display.showWeather === false) {
+    el.weatherBlock.hidden = true;
+    return;
+  }
+  if (!weather || weather.state === "disabled") {
+    el.weatherBlock.hidden = true;
+    return;
+  }
+  el.weatherBlock.hidden = false;
+  if (weather.state !== "ready") {
+    el.weatherIcon.innerHTML = WEATHER_ICONS.cloud;
+    el.weatherTemp.textContent = "--°";
+    el.weatherMeta.textContent = weather.message || "同步中";
+    return;
+  }
+  el.weatherIcon.innerHTML = WEATHER_ICONS[weather.icon] || WEATHER_ICONS.cloud;
+  el.weatherTemp.textContent =
+    weather.temperatureC !== null && weather.temperatureC !== undefined
+      ? Math.round(weather.temperatureC) + "°"
+      : "--°";
+  const parts = [];
+  if (weather.city) parts.push(weather.city);
+  if (weather.condition) parts.push(weather.condition);
+  el.weatherMeta.textContent = parts.join(" · ");
+}
+
+function renderMedia(media, display) {
+  if (display && display.showMedia === false) {
+    el.mediaStrip.hidden = true;
+    return;
+  }
+  el.mediaStrip.hidden = false;
+  const eq = el.mediaStrip.querySelector(".media-eq");
+  if (!media || !media.available) {
+    eq.className = "media-eq idle";
+    el.mediaTitle.textContent = "未在播放媒体";
+    el.mediaSub.textContent = "Windows 媒体会话待机";
+    el.mediaTime.textContent = "";
+    el.mediaProgressTrack.hidden = true;
+    return;
+  }
+
+  const isPlaying = media.status === "playing";
+  eq.className = "media-eq " + (isPlaying ? "playing" : "paused");
+  el.mediaTitle.textContent = media.title || "未知曲目";
+  const subParts = [];
+  if (media.artist) subParts.push(media.artist);
+  if (media.sourceApp) subParts.push(media.sourceApp);
+  if (!isPlaying) subParts.push("已暂停");
+  el.mediaSub.textContent = subParts.join(" · ") || "正在播放";
+
+  if (media.durationSeconds && media.durationSeconds > 0 && media.positionSeconds !== null) {
+    el.mediaTime.textContent =
+      formatDuration(media.positionSeconds) + " / " + formatDuration(media.durationSeconds);
+    const pct = clamp((media.positionSeconds / media.durationSeconds) * 100);
+    el.mediaProgressTrack.hidden = false;
+    el.mediaProgressFill.style.width = pct.toFixed(1) + "%";
+  } else {
+    el.mediaTime.textContent = "";
+    el.mediaProgressTrack.hidden = true;
   }
 }
 
-function formatTime(timestamp) {
-  if (!timestamp) return "—";
-  return new Intl.DateTimeFormat("zh-CN", {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  }).format(new Date(timestamp));
-}
-
-function formatUptime(seconds) {
-  const value = Number(seconds);
-  if (!Number.isFinite(value) || value <= 0) return "运行 —";
-  const days = Math.floor(value / 86400);
-  const hours = Math.floor((value % 86400) / 3600);
-  const minutes = Math.floor((value % 3600) / 60);
-  if (days) return "运行 " + days + "天 " + hours + "小时";
-  if (hours) return "运行 " + hours + "小时 " + minutes + "分";
-  return "运行 " + minutes + "分钟";
-}
-
-function ringSvg(value, className) {
-  const percent = clamp(value);
-  const radius = 27;
-  const circumference = 2 * Math.PI * radius;
-  const offset = circumference * (1 - percent / 100);
+function ringSlotHtml(kind, label, valueText, percent, subText, compactVal = false, warn = false) {
+  const pct = clamp(percent);
+  const offset = RING_CIRCUMFERENCE * (1 - pct / 100);
   return (
-    '<svg class="' +
-    (className || "service-ring") +
-    '" viewBox="0 0 64 64" aria-hidden="true">' +
-    '<circle class="ring-track" cx="32" cy="32" r="' +
-    radius +
-    '"/>' +
-    '<circle class="ring-value" cx="32" cy="32" r="' +
-    radius +
+    '<div class="ring-slot ' +
+    kind +
+    (warn ? " warn" : "") +
+    '"><div class="gauge-box"><svg class="gauge-svg" viewBox="0 0 80 80" aria-hidden="true">' +
+    '<circle class="gauge-track" cx="40" cy="40" r="' +
+    RING_RADIUS +
+    '"/><circle class="gauge-arc" cx="40" cy="40" r="' +
+    RING_RADIUS +
     '" stroke-dasharray="' +
-    circumference.toFixed(3) +
-    '" stroke-dashoffset="' +
-    offset.toFixed(3) +
-    '" transform="rotate(-90 32 32)"/>' +
-    '<text class="ring-label" x="32" y="35">' +
-    formatPercent(percent) +
-    "</text></svg>"
-  );
-}
-
-function sparkline(values, maxValue) {
-  const source = values.length ? values.slice(-32) : [0, 0];
-  const width = 180;
-  const height = 44;
-  const padding = 3;
-  const observedMax = Math.max(1, ...source.map((value) => Number(value) || 0));
-  const max = Number.isFinite(maxValue) && maxValue > 0 ? maxValue : observedMax * 1.18;
-  const points = source.map((value, index) => {
-    const x = padding + (index / Math.max(1, source.length - 1)) * (width - padding * 2);
-    const y = height - padding - (Number(value) / max) * (height - padding * 2);
-    return [x, y];
-  });
-  const line = points
-    .map((point, index) => (index === 0 ? "M" : "L") + point[0].toFixed(1) + " " + point[1].toFixed(1))
-    .join(" ");
-  const first = points[0];
-  const last = points[points.length - 1];
-  const area = line + " L" + last[0].toFixed(1) + " " + height + " L" + first[0].toFixed(1) + " " + height + " Z";
-  return (
-    '<svg class="sparkline" viewBox="0 0 180 44" preserveAspectRatio="none" aria-hidden="true">' +
-    '<path class="spark-area" d="' +
-    area +
-    '"/><path class="spark-line" d="' +
-    line +
-    '"/></svg>'
-  );
-}
-
-function resourceCard(kind, title, subtitle, value, subline, values, maxValue) {
-  const visual =
-    kind === "memory"
-      ? '<div class="card-progress" aria-label="内存使用率"><span style="width:' +
-        formatPercent(parseFloat(value)) +
-        '"></span></div>'
-      : sparkline(values, maxValue);
-  return (
-    '<article class="resource-card ' +
-    kind +
+    RING_CIRCUMFERENCE.toFixed(2) +
+    '" data-ring-offset="' +
+    offset.toFixed(2) +
+    '"/></svg><div class="gauge-center"><span class="gauge-val' +
+    (compactVal ? " compact" : "") +
     '">' +
-    '<div class="card-top"><span class="card-icon">' +
-    icons[kind] +
-    '</span><div class="card-title"><strong>' +
-    escapeHtml(title) +
-    "</strong><span>" +
-    escapeHtml(subtitle) +
-    "</span></div></div>" +
-    '<div class="metric-row"><div class="metric-copy"><div class="metric-value">' +
-    escapeHtml(value) +
-    '</div><div class="metric-sub">' +
-    subline +
-    "</div></div></div>" +
-    visual +
-    "</article>"
-  );
-}
-
-function renderResources(hardware) {
-  const cpu = hardware.cpu || {};
-  const memory = hardware.memory || {};
-  const gpus = Array.isArray(hardware.gpus) ? hardware.gpus : [];
-  const gpu = gpus[0] || null;
-  const network = hardware.network || {};
-  const disks = Array.isArray(hardware.disks) ? hardware.disks : [];
-  const disk = disks[0] || null;
-
-  history.cpu.push(Number(cpu.usagePercent) || 0);
-  history.gpu.push(Number(gpu?.usagePercent) || 0);
-  history.memory.push(Number(memory.usagePercent) || 0);
-  Object.keys(history).forEach((key) => {
-    history[key] = history[key].slice(-32);
-  });
-
-  const cpuSub =
-    "<span>" +
-    formatFrequency(cpu.frequencyMhz) +
-    "</span><span>" +
-    (cpu.temperatureC ? Math.round(cpu.temperatureC) + "°C" : cpu.logicalCores + " 线程") +
-    "</span>";
-  const gpuSub = gpu
-    ? "<span>" +
-      (gpu.memoryUsagePercent !== null ? formatPercent(gpu.memoryUsagePercent) + " VRAM" : "利用率") +
-      "</span><span>" +
-      formatBytes(gpu.usedMemoryBytes) +
-      "</span>"
-    : "<span>驱动未暴露 GPU 指标</span>";
-  const memorySub =
-    "<span>" +
-    formatBytes(memory.usedBytes) +
-    " / " +
-    formatBytes(memory.totalBytes) +
-    "</span><span>" +
-    formatPercent(memory.usagePercent) +
-    " 使用中</span>";
-
-  elements.resources.innerHTML =
-    resourceCard("cpu", "CPU", cpu.brand || "处理器", formatPercent(cpu.usagePercent), cpuSub, history.cpu, 100) +
-    resourceCard(
-      "gpu",
-      "GPU",
-      gpu?.name || "未检测到 GPU",
-      gpu?.usagePercent !== null && gpu?.usagePercent !== undefined ? formatPercent(gpu.usagePercent) : "—",
-      gpuSub,
-      history.gpu,
-      100,
-    ) +
-    resourceCard("memory", "RAM", "物理内存", formatPercent(memory.usagePercent), memorySub, history.memory, 100) +
-    '<article class="resource-card network"><div class="card-top"><span class="card-icon">' +
-    icons.network +
-    '</span><div class="card-title"><strong>NET</strong><span>网络与磁盘</span></div></div>' +
-    '<div class="rate-stack"><div class="rate-line"><i>↓</i><strong>' +
-    escapeHtml(formatRate(network.receivedBytesPerSecond)) +
-    '</strong><span>下载</span></div><div class="rate-line"><i>↑</i><strong>' +
-    escapeHtml(formatRate(network.transmittedBytesPerSecond)) +
-    '</strong><span>上传</span></div></div>' +
-    '<div class="disk-line"><span>' +
-    escapeHtml(disk ? disk.name : "磁盘") +
-    "</span><strong>" +
-    formatPercent(disk?.usagePercent) +
-    '</strong><div class="card-progress"><span style="width:' +
-    formatPercent(disk?.usagePercent) +
-    '"></span></div></div></article>';
-}
-
-function providerStateDot(provider) {
-  const state = provider?.state || "error";
-  const label =
-    state === "connected" ? "在线" : state === "unconfigured" ? "待配置" : state === "disabled" ? "停用" : "异常";
-  return '<span class="provider-state ' + state + '" title="' + label + '" aria-label="' + label + '"></span>';
-}
-
-function serviceEmpty(message) {
-  const text = message?.includes("未配置") || message?.includes("尚未配置") ? "未配置" : "暂无数据";
-  return '<div class="service-empty"><strong>' + escapeHtml(text) + "</strong></div>";
-}
-
-function compactProgress(value, label) {
-  const percent = clamp(value);
-  return (
-    '<div class="service-progress" role="progressbar" aria-label="' +
+    escapeHtml(valueText) +
+    '</span><span class="gauge-label">' +
     escapeHtml(label) +
-    '" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' +
-    percent.toFixed(0) +
-    '" style="--progress:' +
-    formatPercent(percent, 1) +
-    '"><span></span></div>'
+    '</span></div></div><div class="ring-sub">' +
+    escapeHtml(subText) +
+    "</div></div>"
   );
 }
 
-function deepseekCard(provider) {
-  const connected = provider?.state === "connected";
-  const body = connected
-    ? '<div class="service-main"><div class="service-main-copy"><div class="service-value">' +
-      escapeHtml(formatCurrency(provider.totalBalance, provider.currency)) +
-      "</div></div>" +
-      ringSvg(provider.balanceRatio || 0) +
-      "</div>"
-    : serviceEmpty(provider?.message);
-  return (
-    '<article class="service-card deepseek"><div class="service-head"><span class="service-icon">DS</span>' +
-    '<div class="service-heading-copy"><strong>DeepSeek</strong></div>' +
-    providerStateDot(provider) +
-    "</div>" +
-    body +
-    "</article>"
-  );
+function renderHardware(hardware) {
+  const cpu = hardware.cpu || {};
+  const gpu = Array.isArray(hardware.gpus) ? hardware.gpus[0] || null : null;
+  const mem = hardware.memory || {};
+  const net = hardware.network || {};
+
+  const cpuPct = clamp(cpu.usagePercent);
+  const gpuPct = gpu?.usagePercent !== null && gpu?.usagePercent !== undefined ? clamp(gpu.usagePercent) : 0;
+  const gpuText = gpu?.usagePercent !== null && gpu?.usagePercent !== undefined ? formatPercent(gpuPct) : "—";
+  const ramPct = clamp(mem.usagePercent);
+
+  const downRate = Number(net.receivedBytesPerSecond) || 0;
+  const upRate = Number(net.transmittedBytesPerSecond) || 0;
+  const totalRate = downRate + upRate;
+  const netPct = totalRate > 0 ? Math.min(100, (Math.log10(totalRate + 1024) / 8) * 100) : 0;
+
+  const cpuSub = formatTempPower(cpu.temperatureC, cpu.powerWatts);
+  const gpuSub = gpu ? formatTempPower(gpu.temperatureC, gpu.powerWatts) : "--°C · --W";
+  const ramSub = formatBytes(mem.usedBytes, 1) + "/" + formatBytes(mem.totalBytes, 0);
+  const netSub = "↓" + formatCompactRate(downRate) + " ↑" + formatCompactRate(upRate);
+
+  el.hardwareStrip.innerHTML =
+    ringSlotHtml("cpu", "CPU", formatPercent(cpuPct), cpuPct, cpuSub, false, cpuPct >= 88) +
+    ringSlotHtml("gpu", "GPU", gpuText, gpuPct, gpuSub, false, gpuPct >= 88) +
+    ringSlotHtml("ram", "RAM", formatPercent(ramPct), ramPct, ramSub, false, ramPct >= 88) +
+    ringSlotHtml("net", "NET", formatCompactRate(totalRate), netPct, netSub, true, false);
+
+  applyDynamicStyles(el.hardwareStrip);
 }
 
-function meterServiceCard(kind, mark, title, provider, mode) {
-  const meters = Array.isArray(provider?.meters) ? provider.meters : [];
-  const primary =
-    mode === "opencode" ? meters.find((meter) => meter.key === "monthly") || meters[0] : meters[0];
-  const connected = provider?.state === "connected" && primary;
-  const value = connected ? formatPercent(primary.remainingPercent) : "—";
-  const body = connected
-    ? '<div class="service-main"><div class="service-main-copy"><div class="service-value">' +
-      value +
-      ' <small>剩余</small></div></div></div>' +
-      compactProgress(primary.remainingPercent, title + "剩余额度")
-    : serviceEmpty(provider?.message);
-  return (
-    '<article class="service-card ' +
-    kind +
-    '"><div class="service-head"><span class="service-icon">' +
-    mark +
-    '</span><div class="service-heading-copy"><strong>' +
-    escapeHtml(title) +
-    "</strong></div>" +
-    providerStateDot(provider) +
-    "</div>" +
-    body +
-    "</article>"
-  );
-}
-
-function renderServices(ai) {
-  if (!ai) {
-    elements.services.innerHTML = serviceEmpty("AI 服务尚未刷新");
-      return;
+function meterPriority(meter) {
+  const key = String(meter?.key || "").toLowerCase();
+  const label = String(meter?.label || "").toLowerCase();
+  const joined = key + " " + label;
+  if (
+    joined.includes("rolling") ||
+    joined.includes("5h") ||
+    joined.includes("5小时") ||
+    joined.includes("5 小时") ||
+    joined.includes("fivehour") ||
+    joined.includes("5-hour")
+  ) {
+    return 0;
   }
-  elements.services.innerHTML =
-    deepseekCard(ai.deepseek) +
-    meterServiceCard("opencode", "OC", "OpenCode", ai.opencode, "opencode") +
-    meterServiceCard("antigravity", "AG", "Anti-gravity", ai.antigravity, "antigravity");
+  if (joined.includes("daily") || joined.includes("每日")) return 1;
+  if (joined.includes("weekly") || joined.includes("每周") || joined.includes("week")) return 2;
+  if (joined.includes("monthly") || joined.includes("每月") || joined.includes("month")) return 3;
+  return 4;
 }
 
-function setConnection(state, label) {
-  elements.connection.classList.remove("online", "error");
-  if (state === "online") elements.connection.classList.add("online");
-  if (state === "error") elements.connection.classList.add("error");
-  const text = elements.connection.querySelector("span");
-  if (text) text.textContent = label;
+function sortMetersByPriority(meters) {
+  if (!Array.isArray(meters)) return [];
+  return [...meters].sort((a, b) => meterPriority(a) - meterPriority(b));
 }
 
-function showError(message) {
-  const text = message || "";
-  elements.error.hidden = !text;
-  elements.error.textContent = text;
+function shortWindowLabel(label) {
+  return String(label || "")
+    .replaceAll(" ", "")
+    .replace(/^.*·/, "")
+    .trim();
+}
+
+function barToneClass(remainingPercent) {
+  if (remainingPercent <= 15) return " critical";
+  if (remainingPercent <= 30) return " low";
+  return "";
+}
+
+function pipsHtml(count, activeIndex) {
+  if (count <= 1) return "";
+  let html = '<span class="ai-pips" aria-hidden="true">';
+  for (let i = 0; i < count; i += 1) {
+    html += '<i class="' + (i === activeIndex ? "active" : "") + '"></i>';
+  }
+  return html + "</span>";
+}
+
+function aiRowHtml(kind, name, provider, valueText, barPercent, windowTag, subText, count, activeIndex) {
+  const st = provider?.state || "error";
+  const pct = clamp(barPercent);
+  const tone = st === "connected" ? barToneClass(pct) : "";
+  const switchable = count > 1 ? ' data-switchable="true"' : "";
+  return (
+    '<div class="ai-row" data-ai-provider="' +
+    kind +
+    '"' +
+    switchable +
+    '><div class="ai-name"><span class="ai-dot ' +
+    st +
+    '"></span><strong>' +
+    escapeHtml(name) +
+    "</strong>" +
+    (windowTag ? '<span class="ai-window">' + escapeHtml(windowTag) + "</span>" : "") +
+    pipsHtml(count, activeIndex) +
+    '</div><div class="ai-bar ' +
+    kind +
+    tone +
+    '"><span data-bar-width="' +
+    pct.toFixed(1) +
+    '%"></span></div><div class="ai-val">' +
+    escapeHtml(valueText) +
+    (subText ? "<small>" + escapeHtml(subText) + "</small>" : "") +
+    "</div></div>"
+  );
+}
+
+function renderAi(ai) {
+  if (!ai) {
+    el.aiList.innerHTML = '<div class="proc-empty">AI 服务等待刷新</div>';
+    return;
+  }
+
+  const ds = ai.deepseek;
+  const dsVal = ds?.state === "connected" ? formatCurrency(ds.totalBalance, ds.currency) : "未配置";
+  const dsPct = ds?.state === "connected" ? (ds.balanceRatio ?? (ds.totalBalance > 0 ? 100 : 0)) : 0;
+
+  const oc = ai.opencode;
+  const ocMeters = sortMetersByPriority(oc?.meters);
+  const ocIdx = ocMeters.length ? state.aiMeterIndex.opencode % ocMeters.length : 0;
+  const ocPrimary = ocMeters[ocIdx] || null;
+  const ocConnected = oc?.state === "connected" && ocPrimary;
+  const ocVal = ocConnected ? formatPercent(ocPrimary.remainingPercent) : "未配置";
+  const ocPct = ocConnected ? ocPrimary.remainingPercent : 0;
+  const ocTag = ocConnected ? shortWindowLabel(ocPrimary.label) : "";
+  const ocSub = ocConnected ? formatCompactReset(ocPrimary.resetsAt) : "";
+
+  const ag = ai.antigravity;
+  const agMeters = sortMetersByPriority(ag?.meters);
+  const agIdx = agMeters.length ? state.aiMeterIndex.antigravity % agMeters.length : 0;
+  const agPrimary = agMeters[agIdx] || null;
+  const agConnected = ag?.state === "connected" && agPrimary;
+  const agVal = agConnected ? formatPercent(agPrimary.remainingPercent) : "未检测";
+  const agPct = agConnected ? agPrimary.remainingPercent : 0;
+  const agTag = agConnected ? shortWindowLabel(agPrimary.label) : "";
+  const agSub = agConnected ? formatCompactReset(agPrimary.resetsAt) : "";
+
+  el.aiList.innerHTML =
+    aiRowHtml("deepseek", "DeepSeek", ds, dsVal, dsPct, "", "", 1, 0) +
+    aiRowHtml("opencode", "OpenCode", oc, ocVal, ocPct, ocTag, ocSub, ocMeters.length, ocIdx) +
+    aiRowHtml(
+      "antigravity",
+      "Antigravity",
+      ag,
+      agVal,
+      agPct,
+      agTag,
+      agSub,
+      agMeters.length,
+      agIdx,
+    );
+
+  applyDynamicStyles(el.aiList);
+}
+
+function effectiveProcessLayout(display) {
+  if (window.innerWidth < 680) return "merged";
+  return state.layoutOverride || display?.processLayout || "split";
+}
+
+function processRowsHtml(items, mode) {
+  if (!Array.isArray(items) || !items.length) {
+    return '<div class="proc-empty">采样中…</div>';
+  }
+  return items
+    .slice(0, 5)
+    .map((item) => {
+      const val =
+        mode === "cpu" ? formatPercent(item.cpuPercent, 1) : formatBytes(item.memoryBytes, 1);
+      const bar = mode === "cpu" ? clamp(item.cpuPercent) : clamp(item.memoryPercent);
+      const count = item.processCount > 1 ? " ×" + item.processCount : "";
+      return (
+        '<div class="proc-row"><span class="proc-name">' +
+        escapeHtml(item.displayName + count) +
+        '</span><span class="proc-val">' +
+        escapeHtml(val) +
+        '</span><div class="proc-bar ' +
+        mode +
+        '"><span data-bar-width="' +
+        bar.toFixed(1) +
+        '%"></span></div></div>'
+      );
+    })
+    .join("");
+}
+
+function renderProcesses(hardware, display) {
+  const layout = effectiveProcessLayout(display);
+  const procs = hardware?.processes || { topCpu: [], topMemory: [] };
+  el.processZone.className = "process-zone " + layout;
+
+  if (layout === "merged") {
+    const mode = state.mergedTab === "mem" ? "mem" : "cpu";
+    const items = mode === "cpu" ? procs.topCpu : procs.topMemory;
+    el.processZone.innerHTML =
+      '<div class="proc-col"><header class="proc-head"><span class="zone-title">后台进程占用</span>' +
+      '<div class="proc-tabs" role="tablist"><button class="proc-tab' +
+      (mode === "cpu" ? " active" : "") +
+      '" data-proc-tab="cpu" type="button">CPU</button><button class="proc-tab' +
+      (mode === "mem" ? " active" : "") +
+      '" data-proc-tab="mem" type="button">内存</button></div></header>' +
+      '<div class="proc-list">' +
+      processRowsHtml(items, mode) +
+      "</div></div>";
+  } else {
+    el.processZone.innerHTML =
+      '<div class="proc-col"><header class="proc-head"><span class="zone-title">CPU 占用</span></header>' +
+      '<div class="proc-list">' +
+      processRowsHtml(procs.topCpu, "cpu") +
+      "</div></div>" +
+      '<div class="proc-col"><header class="proc-head"><span class="zone-title">内存占用</span></header>' +
+      '<div class="proc-list">' +
+      processRowsHtml(procs.topMemory, "mem") +
+      "</div></div>";
+  }
+
+  applyDynamicStyles(el.processZone);
+  syncHudLabels(display);
+}
+
+function effectiveOledMode(display) {
+  return state.oledOverride || display?.oledProtection || "standard";
+}
+
+function applyOledMode(display) {
+  const mode = effectiveOledMode(display);
+  document.body.classList.toggle("oled-strict", mode === "strict");
+}
+
+function syncHudLabels(display) {
+  const layout = effectiveProcessLayout(display);
+  el.lblLayout.textContent = layout === "merged" ? "单卡榜" : "双列榜";
+  const oled = effectiveOledMode(display);
+  el.lblOled.textContent = "防烧屏: " + (oled === "strict" ? "强效" : "标准");
+  el.hudWakelog.textContent = state.wakeLock ? "常亮中" : "自动息屏";
 }
 
 function renderSnapshot(payload) {
-  const hardware = payload.hardware;
-  lastSuccessAt = Date.now();
+  state.lastPayload = payload;
+  state.lastSuccessAt = Date.now();
   document.body.classList.remove("stale");
-  showError("");
-  setConnection("online", "已连接");
-  elements.hostLine.textContent = hardware.host.hostName;
-  if (elements.updated) {
-    elements.updated.textContent = formatTime(hardware.sampledAtMs) + " · " + hardware.sampleDurationMs + " ms";
-  }
-  if (elements.uptime) elements.uptime.textContent = formatUptime(hardware.host.uptimeSeconds);
-  if (elements.latency) elements.latency.textContent = "采样 " + hardware.sampleDurationMs + " ms";
-  renderResources(hardware);
-  renderServices(payload.ai);
+  el.errorBanner.hidden = true;
+  el.connDot.className = "conn-dot online";
+  el.hostLabel.textContent = payload.hardware?.host?.hostName || "本机";
+
+  applyOledMode(payload.display);
+  renderWeather(payload.weather, payload.display);
+  renderMedia(payload.media, payload.display);
+  renderHardware(payload.hardware || {});
+  renderAi(payload.ai);
+  renderProcesses(payload.hardware, payload.display);
 }
 
 async function poll() {
-  if (polling || document.hidden) return;
+  if (state.polling || document.hidden) return;
   if (!token) {
-    setConnection("error", "缺少令牌");
-    showError("访问地址缺少 token，请重新扫描电脑端二维码。");
+    el.connDot.className = "conn-dot error";
+    el.errorBanner.hidden = false;
+    el.errorBanner.textContent = "访问地址缺少 token，请重新扫描电脑端二维码。";
     return;
   }
-  polling = true;
+  state.polling = true;
   try {
     const response = await fetch("/api/snapshot?token=" + encodeURIComponent(token), {
       cache: "no-store",
       headers: { Accept: "application/json" },
     });
     if (!response.ok) {
-      throw new Error(response.status === 401 ? "访问令牌无效或已失效，请重新扫码。" : "电脑端返回 HTTP " + response.status);
+      throw new Error(
+        response.status === 401 ? "访问令牌已失效，请重新扫码。" : "HTTP " + response.status,
+      );
     }
     renderSnapshot(await response.json());
   } catch (error) {
-    setConnection("error", "已断开");
-    showError(error instanceof Error ? error.message : String(error));
-    if (!lastSuccessAt || Date.now() - lastSuccessAt > 5000) {
+    el.connDot.className = "conn-dot error";
+    el.errorBanner.hidden = false;
+    el.errorBanner.textContent = error instanceof Error ? error.message : String(error);
+    if (!state.lastSuccessAt || Date.now() - state.lastSuccessAt > 5000) {
       document.body.classList.add("stale");
     }
   } finally {
-    polling = false;
+    state.polling = false;
   }
 }
 
-function updateClock() {
-  if (!elements.clock) return;
-  elements.clock.textContent = new Intl.DateTimeFormat("zh-CN", {
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).format(new Date());
-}
-
-const OLED_SHIFT_PATTERN = [
-  [0, 0], [1, -1], [-1, 1], [2, 1], [-2, -1], [1, 2], [-1, -2], [0, 0],
-];
-let oledShiftIndex = 0;
-let oledDimTimer;
-let oledRestTimer;
-
 function applyOledShift() {
-  const shift = OLED_SHIFT_PATTERN[oledShiftIndex % OLED_SHIFT_PATTERN.length];
+  const shift = OLED_SHIFT_PATTERN[state.shiftIndex % OLED_SHIFT_PATTERN.length];
   document.documentElement.style.setProperty("--oled-shift-x", shift[0] + "px");
   document.documentElement.style.setProperty("--oled-shift-y", shift[1] + "px");
-  oledShiftIndex += 1;
+  state.shiftIndex += 1;
 }
 
 function scheduleOledDim() {
-  window.clearTimeout(oledDimTimer);
-  window.clearTimeout(oledRestTimer);
+  window.clearTimeout(state.dimTimer);
+  window.clearTimeout(state.restTimer);
   document.body.classList.remove("oled-dim", "oled-rest");
-  oledDimTimer = window.setTimeout(() => document.body.classList.add("oled-dim"), 60_000);
-  oledRestTimer = window.setTimeout(() => {
-    document.body.classList.add("oled-dim", "oled-rest");
-  }, 240_000);
+  const strict = document.body.classList.contains("oled-strict");
+  state.dimTimer = window.setTimeout(
+    () => document.body.classList.add("oled-dim"),
+    strict ? 30_000 : 60_000,
+  );
+  state.restTimer = window.setTimeout(
+    () => document.body.classList.add("oled-dim", "oled-rest"),
+    strict ? 90_000 : 180_000,
+  );
 }
 
-function startOledCare() {
-  document.documentElement.dataset.oledCare = "active";
-  applyOledShift();
-  window.setInterval(applyOledShift, 45_000);
-  for (const eventName of ["pointerdown", "touchstart", "keydown"]) {
-    document.addEventListener(eventName, scheduleOledDim, { passive: true });
+async function requestWakeLock() {
+  if (!("wakeLock" in navigator) || document.hidden) return;
+  try {
+    state.wakeLock = await navigator.wakeLock.request("screen");
+    state.wakeLock.addEventListener("release", () => {
+      state.wakeLock = null;
+      syncHudLabels(state.lastPayload?.display);
+    });
+    syncHudLabels(state.lastPayload?.display);
+  } catch {
+    state.wakeLock = null;
   }
-  scheduleOledDim();
+}
+
+function showHud() {
+  el.hudOverlay.hidden = false;
+  window.clearTimeout(state.hudTimer);
+  state.hudTimer = window.setTimeout(() => {
+    el.hudOverlay.hidden = true;
+  }, 4000);
 }
 
 function fullscreenElement() {
@@ -444,33 +611,28 @@ function fullscreenElement() {
 
 function syncFullscreenButton() {
   const active = !!fullscreenElement();
-  elements.fullscreenButton.classList.toggle("active", active);
-  elements.fullscreenButton.setAttribute("aria-pressed", String(active));
-  elements.fullscreenButton.setAttribute("aria-label", active ? "退出全屏" : "一键全屏");
-  const label = elements.fullscreenButton.querySelector("span");
-  if (label) label.textContent = active ? "退出" : "全屏";
+  el.btnFullscreen.setAttribute("aria-pressed", String(active));
+  el.lblFullscreen.textContent = active ? "退出全屏" : "全屏";
 }
 
-async function toggleFullscreen() {
-  try {
-    if (fullscreenElement()) {
-      const exit = document.exitFullscreen || document.webkitExitFullscreen;
-      if (exit) await exit.call(document);
-    } else {
-      const root = document.documentElement;
-      const request = root.requestFullscreen || root.webkitRequestFullscreen;
-      if (!request) {
-        throw new Error("当前浏览器不支持一键全屏");
-      }
-      await request.call(root);
-      await requestLandscapeLock();
-    }
-  } catch (error) {
-    showError(error instanceof Error ? error.message : String(error));
-    window.setTimeout(() => showError(""), 4000);
-  } finally {
-    syncFullscreenButton();
-  }
+function waitMs(ms) {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+function waitForViewportSettle(timeoutMs) {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      window.removeEventListener("orientationchange", finish);
+      window.removeEventListener("resize", finish);
+      resolve();
+    };
+    window.addEventListener("orientationchange", finish, { once: true });
+    window.addEventListener("resize", finish, { once: true });
+    window.setTimeout(finish, timeoutMs);
+  });
 }
 
 async function requestLandscapeLock() {
@@ -479,22 +641,140 @@ async function requestLandscapeLock() {
       await screen.orientation.lock("landscape-primary");
     }
   } catch {
-    // CSS 横屏布局是 iOS Safari 和不支持方向锁浏览器的兜底。
+    // CSS portrait-to-landscape 90deg rotation acts as fallback.
   }
 }
 
+async function toggleFullscreen() {
+  if (state.fullscreenBusy) return;
+  state.fullscreenBusy = true;
+  el.hudOverlay.hidden = true;
+  document.body.classList.add("fs-transition");
+  await waitMs(90);
+
+  try {
+    if (fullscreenElement()) {
+      try {
+        screen.orientation?.unlock?.();
+      } catch {
+        // Ignore unlock errors on unsupported browsers.
+      }
+      const exit = document.exitFullscreen || document.webkitExitFullscreen;
+      if (exit) await exit.call(document);
+      await waitForViewportSettle(180);
+    } else {
+      const root = document.documentElement;
+      const req = root.requestFullscreen || root.webkitRequestFullscreen;
+      if (req) await req.call(root);
+      await requestLandscapeLock();
+      await waitForViewportSettle(200);
+    }
+  } catch {
+    // Ignore unsupported fullscreen errors silently in companion mode.
+  } finally {
+    syncFullscreenButton();
+    document.body.classList.remove("fs-transition");
+    state.fullscreenBusy = false;
+  }
+}
+
+document.addEventListener("click", (event) => {
+  const target = event.target;
+  if (target instanceof Element) {
+    const aiRow = target.closest("[data-ai-provider]");
+    if (aiRow) {
+      const provider = aiRow.getAttribute("data-ai-provider");
+      if (provider === "opencode" || provider === "antigravity") {
+        const meters = state.lastPayload?.ai?.[provider]?.meters;
+        if (Array.isArray(meters) && meters.length > 1) {
+          state.aiMeterIndex[provider] = (state.aiMeterIndex[provider] + 1) % meters.length;
+          renderAi(state.lastPayload.ai);
+          return;
+        }
+      }
+    }
+
+    const tabBtn = target.closest("[data-proc-tab]");
+    if (tabBtn) {
+      state.mergedTab = tabBtn.getAttribute("data-proc-tab") || "cpu";
+      localStorage.setItem("sysai_merged_tab", state.mergedTab);
+      if (state.lastPayload) {
+        renderProcesses(state.lastPayload.hardware, state.lastPayload.display);
+      }
+      return;
+    }
+    if (target.closest("#hud-pill")) {
+      showHud();
+      return;
+    }
+  }
+  if (el.hudOverlay.hidden) {
+    showHud();
+  } else {
+    el.hudOverlay.hidden = true;
+  }
+});
+
+el.btnFullscreen.addEventListener("click", (event) => {
+  event.stopPropagation();
+  void toggleFullscreen();
+});
+
+el.btnLayout.addEventListener("click", () => {
+  const current = effectiveProcessLayout(state.lastPayload?.display);
+  const next = current === "split" ? "merged" : "split";
+  state.layoutOverride = next;
+  localStorage.setItem("sysai_proc_layout", next);
+  if (state.lastPayload) {
+    renderProcesses(state.lastPayload.hardware, state.lastPayload.display);
+  }
+  showHud();
+});
+
+el.btnOled.addEventListener("click", () => {
+  const current = effectiveOledMode(state.lastPayload?.display);
+  const next = current === "standard" ? "strict" : "standard";
+  state.oledOverride = next;
+  localStorage.setItem("sysai_oled_mode", next);
+  applyOledMode(state.lastPayload?.display);
+  scheduleOledDim();
+  syncHudLabels(state.lastPayload?.display);
+  showHud();
+});
+
+for (const name of ["pointerdown", "touchstart", "keydown"]) {
+  document.addEventListener(
+    name,
+    () => {
+      scheduleOledDim();
+      void requestWakeLock();
+    },
+    { passive: true },
+  );
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) {
+    void poll();
+    void requestWakeLock();
+  }
+});
+
+document.addEventListener("fullscreenchange", syncFullscreenButton);
+document.addEventListener("webkitfullscreenchange", syncFullscreenButton);
+window.addEventListener("resize", () => {
+  if (state.lastPayload) {
+    renderProcesses(state.lastPayload.hardware, state.lastPayload.display);
+  }
+});
+
 updateClock();
-startOledCare();
-void requestLandscapeLock();
-document.addEventListener("pointerdown", () => void requestLandscapeLock(), { once: true });
+applyOledShift();
+scheduleOledDim();
+syncFullscreenButton();
+syncHudLabels(null);
+void requestWakeLock();
 void poll();
 window.setInterval(updateClock, 1000);
 window.setInterval(poll, 1000);
-document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) void poll();
-});
-window.addEventListener("online", () => void poll());
-elements.fullscreenButton.addEventListener("click", () => void toggleFullscreen());
-document.addEventListener("fullscreenchange", syncFullscreenButton);
-document.addEventListener("webkitfullscreenchange", syncFullscreenButton);
-syncFullscreenButton();
+window.setInterval(applyOledShift, 30_000);

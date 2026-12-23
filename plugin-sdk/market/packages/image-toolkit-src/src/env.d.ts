@@ -15,6 +15,16 @@ interface KitovaChromeState {
   footerTone?: "ok" | "err" | "muted";
 }
 
+interface KitovaThemeSnapshot {
+  theme: "light" | "dark";
+  policy: "mode-only" | "follow-host" | "custom";
+  skin?: "default" | "acrylic" | "liquid-glass" | "custom";
+  skinId?: string;
+  tokens?: Record<string, string>;
+  backdrop?: boolean;
+  opacity?: number;
+}
+
 interface Window {
   __TAURI__?: {
     core: {
@@ -25,6 +35,12 @@ interface Window {
     setState(state: KitovaChromeState): void;
     onTab(handler: (id: string) => void): void;
     requestClose(): void;
+  };
+  KitovaTheme?: {
+    get(): KitovaThemeSnapshot | null;
+    onChange(handler: (snapshot: KitovaThemeSnapshot) => void): () => void;
+    apply(target?: HTMLElement): void;
+    clear(target?: HTMLElement): void;
   };
   KitovaAction?: {
     onRun(handler: (featureId: string) => void | Promise<void>): void;

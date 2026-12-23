@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, shallowRef, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from "vue";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import CommandsTab from "./components/CommandsTab.vue";
 import GitTab from "./components/GitTab.vue";
+import CaptureWorkspace from "./components/workbench/CaptureWorkspace.vue";
 import PackagingWorkspace from "./components/workbench/PackagingWorkspace.vue";
 import ProjectWorkspace from "./components/workbench/ProjectWorkspace.vue";
 import SessionWorkspace from "./components/workbench/SessionWorkspace.vue";
@@ -10,14 +11,21 @@ import TestWorkspace from "./components/workbench/TestWorkspace.vue";
 import WorkbenchSidebar from "./components/workbench/WorkbenchSidebar.vue";
 import WorkflowBar from "./components/workbench/WorkflowBar.vue";
 import { useCompletedBuildSync } from "./composables/useCompletedBuildSync";
+import { useDeviceCapture } from "./composables/useDeviceCapture";
 import { useFlutterPackager } from "./composables/useFlutterPackager";
-import { packagingArgs, packagingArtifactPrefix, packagingTarget } from "./lib/model";
+import {
+  packagingArgs,
+  packagingArtifactPrefix,
+  packagingTarget,
+  resolveEffectiveVersion,
+} from "./lib/model";
 import {
   resolvePrimaryAction,
   type WorkspaceAction,
 } from "./lib/workbenchActions";
 import type {
   DebugView,
+  HostView,
   PackagerTab,
   RepositoryView,
   SessionSnapshot,
@@ -26,6 +34,17 @@ import type {
 
 const win = getCurrentWindow();
 const kit = useFlutterPackager();
+const hostView = shallowRef<HostView>("workbench");
+const captureMounted = shallowRef(false);
+const captureWorkspaceRef = useTemplateRef<InstanceType<typeof CaptureWorkspace>>("captureWorkspaceRef");
+const capture = useDeviceCapture({
+  notify: kit.showNotice,
+  onPreferencesChange: (prefs) => {
+    kit.store.captureMode = prefs.mode;
+    kit.store.capturePort = prefs.port;
+    kit.store.captureExportRedact = prefs.exportRedact;
+  },
+});
 const completedBuildSync = useCompletedBuildSync({
   getTasks: () => kit.tasks.tasks.value,
   refreshProject: kit.refreshProject,
@@ -34,6 +53,20 @@ const completedBuildSync = useCompletedBuildSync({
 
 const debugView = shallowRef<DebugView>("config");
 const repositoryView = shallowRef<RepositoryView>("git");
+// Lazily mount heavy workflow panels on first visit and keep them alive with v-show.
+const mountedTabs = ref<Record<PackagerTab, boolean>>({
+  debug: false,
+  package: false,
+  git: false,
+});
+
+watch(
+  kit.activeTab,
+  (tab) => {
+    mountedTabs.value[tab] = true;
+  },
+  { immediate: true },
+);
 
 function normalizePath(path: string): string {
   return path.trim().replace(/\\/g, "/").replace(/\/+$/, "").toLocaleLowerCase();
@@ -215,30 +248,84 @@ const footerTone = computed<"ok" | "err" | "muted">(() => {
   return selectedProject.value ? "ok" : "muted";
 });
 
+function setHostView(view: HostView): void {
+  if (view !== "workbench" && view !== "capture") return;
+  hostView.value = view;
+  if (view === "capture") {
+    if (!captureMounted.value) {
+      captureMounted.value = true;
+      void capture.activate();
+    } else {
+      void capture.refreshStatus();
+    }
+  }
+  syncChrome();
+}
+
+const chromeBadge = computed(() => {
+  if (capture.hasDirty.value) return "代理残留 · 需恢复";
+  if (capture.running.value) return `抓包中 · ${capture.flows.value.length} 条`;
+  return hostView.value === "capture" ? "独立抓包模式" : "本地开发工具";
+});
+
+const captureFooterStatus = computed(() => {
+  if (capture.hasDirty.value) {
+    return `${capture.dirtyDevices.value.length} 台设备有代理残留，请及时恢复网络`;
+  }
+  if (capture.running.value) {
+    return capture.status.value?.transparentOn
+      ? `Root 透明抓包运行中 · :${capture.status.value.port}`
+      : `USB 代理抓包运行中 · :${capture.status.value?.port ?? capture.port.value}`;
+  }
+  return capture.selectedSerial.value ? `抓包就绪 · ${capture.selectedSerial.value}` : "抓包待机";
+});
+
 function syncChrome(): void {
+  const isCapture = hostView.value === "capture";
   window.KitovaChrome?.setState({
     title: "Flutter 调试工作台",
-    badge: "本地开发工具",
-    tabs: [],
-    activeTab: "",
-    footerItems: [
-      { keys: ["Ctrl", "1/2/3"], label: "切换工作流" },
-      { keys: ["F5"], label: "启动 / 继续调试" },
-      { keys: ["Shift", "F5"], label: "停止调试" },
-      { keys: ["Ctrl", "R"], label: "热重载" },
-      { keys: ["Ctrl", "Shift", "B"], label: "打开打包" },
+    badge: chromeBadge.value,
+    tabs: [
+      { id: "workbench", label: "工作台" },
+      { id: "capture", label: "抓包" },
     ],
-    footerStatus: footerStatus.value,
-    footerTone: footerTone.value,
+    activeTab: hostView.value,
+    footerItems: isCapture
+      ? [
+          { keys: ["F5"], label: "开始 / 停止抓包" },
+          { keys: ["Ctrl", "K"], label: "搜索" },
+          { keys: ["Ctrl", "E"], label: "导出 HAR" },
+          { keys: ["Ctrl", "L"], label: "清空" },
+        ]
+      : [
+          { keys: ["Ctrl", "1/2/3"], label: "切换工作流" },
+          { keys: ["F5"], label: "启动 / 继续调试" },
+          { keys: ["Shift", "F5"], label: "停止调试" },
+          { keys: ["Ctrl", "R"], label: "热重载" },
+          { keys: ["Ctrl", "Shift", "B"], label: "打开打包" },
+        ],
+    footerStatus: isCapture ? captureFooterStatus.value : footerStatus.value,
+    footerTone: isCapture
+      ? capture.hasDirty.value
+        ? "err"
+        : capture.running.value
+          ? "ok"
+          : "muted"
+      : footerTone.value,
   });
 }
 
 watch(
   [
+    hostView,
     kit.activeTab,
     kit.selectedProject,
     kit.packaging,
     kit.scanning,
+    capture.running,
+    capture.hasDirty,
+    () => capture.flows.value.length,
+    capture.selectedSerial,
     () => kit.importedRoots.value.length,
     () => kit.sessions.runningSessions.value.length,
     () => kit.tasks.runningTasks.value.length,
@@ -346,31 +433,43 @@ async function startPackaging(): Promise<void> {
   ) {
     return;
   }
+  const buildNumberOverride = kit.buildNumberOverride.value.trim();
+  if (buildNumberOverride && !/^\d+$/.test(buildNumberOverride)) {
+    kit.showNotice("构建号（buildNumber）只能包含纯数字", "err", 5000);
+    return;
+  }
   kit.resetPackagingJob();
   const sdkPath = kit.store.sdkPathByProject[project.path] || null;
-  const refreshed = await kit.refreshProject(project.path);
+  const refreshed = await kit.refreshArtifacts(project.path);
   if (!refreshed || !refreshed.version.trim()) return;
+  const effectiveVersion = resolveEffectiveVersion(refreshed.version, buildNumberOverride);
   const snapshot = await kit.tasks.startBuild({
     projectPath: project.path,
     sdkPath,
     target: packagingTarget(config),
-    args: packagingArgs(config, refreshed.version),
+    args: packagingArgs(config, effectiveVersion),
     outputDirectory: config.outputDirectory.trim(),
     artifactPrefix: packagingArtifactPrefix(config),
+    buildNumber: buildNumberOverride || null,
   });
   if (
     snapshot &&
     config.platform === "windows" &&
     config.createWindowsInstaller
   ) {
-    completedBuildSync.trackPackagingTask(snapshot, project.path, config);
+    completedBuildSync.trackPackagingTask(
+      snapshot,
+      project.path,
+      config,
+      buildNumberOverride || null,
+    );
   }
   kit.setTab("package");
 }
 
 async function refreshPackagingArtifacts(): Promise<void> {
   const project = selectedProject.value;
-  if (project) await kit.refreshProject(project.path);
+  if (project) await kit.refreshArtifacts(project.path);
 }
 
 function clearPackagingOutput(): void {
@@ -415,6 +514,24 @@ async function handleSessionAction(action: string): Promise<void> {
 
 function onKeydown(event: KeyboardEvent): void {
   const command = event.ctrlKey || event.metaKey;
+  if (hostView.value === "capture") {
+    if (event.key === "F5") {
+      event.preventDefault();
+      void capture.toggleCapture();
+    } else if (command && event.key.toLocaleLowerCase() === "k") {
+      event.preventDefault();
+      captureWorkspaceRef.value?.focusSearch();
+    } else if (command && event.key.toLocaleLowerCase() === "e") {
+      event.preventDefault();
+      captureWorkspaceRef.value?.triggerQuickExport();
+    } else if (command && event.key.toLocaleLowerCase() === "l") {
+      event.preventDefault();
+      void capture.clearFlows();
+    } else if (event.key === "Escape") {
+      closeWindow();
+    }
+    return;
+  }
   if (command && ["1", "2", "3"].includes(event.key)) {
     event.preventDefault();
     openWorkflow(event.key === "1" ? "debug" : event.key === "2" ? "package" : "git");
@@ -445,13 +562,28 @@ function onKeydown(event: KeyboardEvent): void {
   }
 }
 
+let chromeMounted = true;
+
 onMounted(() => {
   window.addEventListener("keydown", onKeydown);
+  window.KitovaChrome?.onTab((id) => {
+    if (!chromeMounted) return;
+    if (id === "workbench" || id === "capture") setHostView(id);
+  });
   syncChrome();
-  void kit.hydrate().then(syncChrome);
+  void kit.hydrate().then(() => {
+    capture.applyPreferences({
+      mode: kit.store.captureMode,
+      port: kit.store.capturePort,
+      exportRedact: kit.store.captureExportRedact,
+    });
+    void capture.refreshStatus();
+    syncChrome();
+  });
 });
 
 onBeforeUnmount(() => {
+  chromeMounted = false;
   window.removeEventListener("keydown", onKeydown);
 });
 </script>
@@ -459,6 +591,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="flutter-packager">
     <WorkflowBar
+      v-show="hostView === 'workbench'"
       :active-workflow="kit.activeTab.value"
       :project-name="selectedName"
       :project-path="selectedProject?.path || kit.activeRootPath.value"
@@ -472,7 +605,7 @@ onBeforeUnmount(() => {
       @refresh="refreshCurrent"
     />
 
-    <div class="workbench-shell">
+    <div v-show="hostView === 'workbench'" class="workbench-shell">
       <WorkbenchSidebar
         v-model:search="kit.search.value"
         :roots="kit.importedRoots.value"
@@ -497,7 +630,11 @@ onBeforeUnmount(() => {
       <main class="workspace-stage">
         <div class="workspace-content">
           <template v-if="selectedProject && selectedProject.kind !== 'workspace'">
-            <section v-if="kit.activeTab.value === 'debug'" class="workflow-workspace">
+            <section
+              v-if="mountedTabs.debug"
+              v-show="kit.activeTab.value === 'debug'"
+              class="workflow-workspace"
+            >
               <nav class="workflow-tabs" role="tablist" aria-label="调试视图">
                 <button
                   type="button"
@@ -652,7 +789,8 @@ onBeforeUnmount(() => {
             </section>
 
             <PackagingWorkspace
-              v-else-if="kit.activeTab.value === 'package'"
+              v-if="mountedTabs.package"
+              v-show="kit.activeTab.value === 'package'"
               :project="selectedProject"
               :config="kit.installerConfig.value"
               :active-task="activePackageTask"
@@ -665,12 +803,21 @@ onBeforeUnmount(() => {
               :artifact-busy-path="kit.artifactBusyPath.value"
               :sdk-path="kit.store.sdkPathByProject[selectedProject.path] ?? ''"
               :project-version="selectedProject.version"
+              :build-number-override="kit.buildNumberOverride.value"
               :sdks="kit.sdks.available.value"
               :adding-sdk="kit.sdks.adding.value"
               @update:sdk-path="kit.store.sdkPathByProject[selectedProject.path] = $event"
+              @update:build-number-override="kit.buildNumberOverride.value = $event"
+              @generate-build-number="kit.generateBuildNumber"
+              @reset-build-number="kit.resetBuildNumberOverride"
               @add-sdk="kit.sdks.add"
               @update-config="kit.updateInstallerConfig"
-              @package-windows="kit.packageInstaller({ config: kit.installerConfig.value })"
+              @package-windows="
+                kit.packageInstaller({
+                  config: kit.installerConfig.value,
+                  buildNumber: kit.buildNumberOverride.value.trim() || null,
+                })
+              "
               @refresh-artifacts="refreshPackagingArtifacts"
               @archive-artifact="kit.archiveArtifacts([$event])"
               @archive-artifacts="kit.archiveArtifacts"
@@ -683,7 +830,11 @@ onBeforeUnmount(() => {
               @clear-logs="clearPackagingOutput"
             />
 
-            <section v-else class="workflow-workspace">
+            <section
+              v-if="mountedTabs.git"
+              v-show="kit.activeTab.value === 'git'"
+              class="workflow-workspace"
+            >
               <nav class="workflow-tabs" role="tablist" aria-label="仓库工具">
                 <button
                   type="button"
@@ -781,6 +932,63 @@ onBeforeUnmount(() => {
       </main>
     </div>
 
+    <CaptureWorkspace
+      v-if="captureMounted"
+      v-show="hostView === 'capture'"
+      ref="captureWorkspaceRef"
+      :mode="capture.mode.value"
+      :port="capture.port.value"
+      :export-redact="capture.exportRedact.value"
+      :devices="capture.devices.value"
+      :recent-tcp-devices="capture.recentTcpDevices.value"
+      :connecting-address="capture.connectingAddress.value"
+      :connect-error="capture.connectError.value"
+      :selected-serial="capture.selectedSerial.value"
+      :devices-loading="capture.devicesLoading.value"
+      :probe="capture.probe.value"
+      :probing="capture.probing.value"
+      :status="capture.status.value"
+      :busy="capture.busy.value"
+      :error="capture.error.value"
+      :flows="capture.flows.value"
+      :selected-id="capture.selectedId.value"
+      :detail="capture.detail.value"
+      :detail-loading="capture.detailLoading.value"
+      :detail-error="capture.detailError.value"
+      :paused="capture.paused.value"
+      :pending-new-count="capture.pendingNewCount.value"
+      :poll-error="capture.pollError.value"
+      :ca-info="capture.caInfo.value"
+      :cert-busy="capture.certBusy.value"
+      :cert-message="capture.certMessage.value"
+      :dirty-devices="capture.dirtyDevices.value"
+      :diag-path="capture.diagPath.value"
+      :diag-content="capture.diagContent.value"
+      :projects="kit.projects.value"
+      :project-hooks="capture.projectHooks.value"
+      :running="capture.running.value"
+      @set-mode="capture.setMode"
+      @set-port="capture.setPort"
+      @set-export-redact="capture.setExportRedact"
+      @refresh-devices="() => capture.loadDevices({ autoReconnect: true })"
+      @connect-device="(address) => capture.connectDevice(address)"
+      @remove-recent-tcp-device="capture.removeRecentTcpDevice"
+      @select-device="capture.selectDevice"
+      @probe-device="capture.probeSelectedDevice"
+      @toggle-capture="capture.toggleCapture"
+      @toggle-paused="capture.togglePaused"
+      @remove-flow="capture.removeFlowLocal"
+      @select-flow="capture.selectFlow"
+      @clear-flows="capture.clearFlows"
+      @export-flows="(format, ids) => capture.exportFlows(format, ids)"
+      @load-cert="capture.loadCert"
+      @push-cert="capture.pushCert"
+      @cleanup-device="capture.cleanupDevice"
+      @load-diag-log="capture.loadDiagLog"
+      @check-project-hooks="capture.checkProjectHooks"
+      @copy-text="kit.copyText"
+    />
+
     <transition name="toast-fade">
       <div
         v-if="kit.notice.value"
@@ -799,6 +1007,55 @@ onBeforeUnmount(() => {
 html,
 body {
   overflow: hidden;
+  background: transparent;
+}
+
+html[data-skin="acrylic"] .flutter-packager {
+  background:
+    radial-gradient(1100px 680px at 10% -10%, rgba(90, 170, 255, 0.2), transparent 60%),
+    radial-gradient(900px 600px at 100% 15%, rgba(110, 220, 214, 0.16), transparent 55%),
+    color-mix(
+      in srgb,
+      var(--kt-bg) calc(var(--kt-standalone-opacity, 1) * 100%),
+      transparent
+    );
+}
+
+html[data-skin="acrylic"] .flutter-packager .workflow-bar,
+html[data-skin="acrylic"] .flutter-packager .workbench-sidebar,
+html[data-skin="acrylic"] .flutter-packager .config-panel,
+html[data-skin="acrylic"] .flutter-packager .task-panel,
+html[data-skin="acrylic"] .flutter-packager .workflow-workspace {
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+}
+
+html[data-skin="liquid-glass"] .flutter-packager {
+  background:
+    var(--kt-lg-mesh, none),
+    color-mix(
+      in srgb,
+      var(--kt-bg) calc(var(--kt-standalone-opacity, 1) * 100%),
+      transparent
+    );
+}
+
+html[data-skin="liquid-glass"] .flutter-packager .workflow-bar,
+html[data-skin="liquid-glass"] .flutter-packager .workbench-sidebar,
+html[data-skin="liquid-glass"] .flutter-packager .config-panel,
+html[data-skin="liquid-glass"] .flutter-packager .task-panel {
+  backdrop-filter: blur(22px) saturate(160%);
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
+  border-color: var(--kt-lg-card-border, var(--kt-border));
+  box-shadow: var(--kt-lg-rim-shadow, none), var(--kt-shadow-card, none);
+}
+
+html[data-skin="custom"] .flutter-packager {
+  background: color-mix(
+    in srgb,
+    var(--kt-bg) calc(var(--kt-standalone-opacity, 1) * 100%),
+    transparent
+  );
 }
 </style>
 

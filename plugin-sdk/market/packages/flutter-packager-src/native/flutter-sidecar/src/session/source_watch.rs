@@ -9,7 +9,8 @@ pub(super) fn config_auto_hot_reload(session: &Session) -> bool {
 
 pub(super) fn watch_sources(session: &Arc<Session>) {
     let project = PathBuf::from(&session.config.project_path);
-    let mut last = source_fingerprint(&project);
+    let roots = source_roots(&project);
+    let mut last = source_fingerprint(&roots);
     thread::sleep(Duration::from_millis(800));
     loop {
         let snapshot = session.snapshot();
@@ -20,7 +21,7 @@ pub(super) fn watch_sources(session: &Arc<Session>) {
             thread::sleep(Duration::from_millis(800));
             continue;
         }
-        let next = source_fingerprint(&project);
+        let next = source_fingerprint(&roots);
         if next == last {
             thread::sleep(Duration::from_millis(900));
             continue;
@@ -28,7 +29,7 @@ pub(super) fn watch_sources(session: &Arc<Session>) {
 
         // Coalesce editor write batches before compiling.
         thread::sleep(Duration::from_millis(600));
-        last = source_fingerprint(&project);
+        last = source_fingerprint(&roots);
         if session.snapshot().state != "running" {
             continue;
         }
@@ -59,11 +60,11 @@ pub(super) fn watch_sources(session: &Arc<Session>) {
     }
 }
 
-fn source_fingerprint(project: &Path) -> u64 {
+fn source_fingerprint(roots: &[PathBuf]) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     let mut count = 0_usize;
-    'roots: for root in source_roots(project) {
-        for entry in walkdir::WalkDir::new(&root)
+    'roots: for root in roots {
+        for entry in walkdir::WalkDir::new(root)
             .max_depth(32)
             .follow_links(false)
             .into_iter()
@@ -114,7 +115,12 @@ fn source_fingerprint(project: &Path) -> u64 {
 }
 
 fn source_roots(project: &Path) -> Vec<PathBuf> {
-    let mut roots = vec![project.to_path_buf()];
+    let primary = project.join("lib");
+    let mut roots = vec![if primary.is_dir() {
+        primary
+    } else {
+        project.to_path_buf()
+    }];
     let config_path = project.join(".dart_tool/package_config.json");
     let Ok(text) = std::fs::read_to_string(&config_path) else {
         return roots;
@@ -136,8 +142,10 @@ fn source_roots(project: &Path) -> Vec<PathBuf> {
         if lower.contains("pub-cache") || lower.contains("pub\\cache") || lower.contains("hosted") {
             continue;
         }
-        if !roots.iter().any(|root| root == &path) {
-            roots.push(path);
+        let lib_dir = path.join("lib");
+        let watch_path = if lib_dir.is_dir() { lib_dir } else { path };
+        if !roots.iter().any(|root| root == &watch_path) {
+            roots.push(watch_path);
         }
     }
     roots

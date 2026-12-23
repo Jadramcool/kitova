@@ -393,4 +393,56 @@ describe("LauncherPanel 实时插件结果", () => {
       app.unmount();
     }
   });
+
+  it("应用与固定图标加载失败时回退字形，并在 iconEpoch 递增后自动重试", async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const { createApp, h, ref } = await import("vue");
+    const epochRef = ref(0);
+    const iconUrl = "http://launcher-icon.localhost/deadbeef";
+    const normalApp: LauncherItem = {
+      ...appItem,
+      iconUrl,
+      app: { ...appItem.app, icon: iconUrl },
+    };
+    const pinnedApp: LauncherItem = {
+      ...appItem,
+      key: "app:pinned",
+      name: "记事本",
+      pinned: true,
+      iconUrl,
+      app: { ...appItem.app, id: "app:pinned", name: "记事本", pinned: true, icon: iconUrl },
+    };
+    const app = createApp({
+      render: () =>
+        h(LauncherPanel, {
+          items: [normalApp, pinnedApp],
+          iconEpoch: epochRef.value,
+        }),
+    });
+    app.mount(host);
+    try {
+      const cardImg = host.querySelector<HTMLImageElement>(".launcher-card img");
+      const pinnedImg = host.querySelector<HTMLImageElement>(".launcher-pinned-item img");
+      expect(cardImg?.getAttribute("src")).toBe(iconUrl);
+      expect(pinnedImg?.getAttribute("src")).toBe(iconUrl);
+
+      cardImg?.dispatchEvent(new Event("error"));
+      pinnedImg?.dispatchEvent(new Event("error"));
+      await nextTick();
+
+      expect(host.querySelector(".launcher-card img")).toBeNull();
+      expect(host.querySelector(".launcher-pinned-item img")).toBeNull();
+      expect(host.querySelector(".launcher-card .card-glyph")).not.toBeNull();
+      expect(host.querySelector(".launcher-pinned-item .pinned-glyph")).not.toBeNull();
+
+      epochRef.value += 1;
+      await nextTick();
+
+      expect(host.querySelector(".launcher-card img")?.getAttribute("src")).toBe(iconUrl);
+      expect(host.querySelector(".launcher-pinned-item img")?.getAttribute("src")).toBe(iconUrl);
+    } finally {
+      app.unmount();
+    }
+  });
 });

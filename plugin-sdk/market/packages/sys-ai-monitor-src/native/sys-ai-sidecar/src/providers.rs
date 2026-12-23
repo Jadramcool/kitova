@@ -1,8 +1,10 @@
+use crate::weather::WeatherSettings;
 use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const DEEPSEEK_BALANCE_URL: &str = "https://api.deepseek.com/user/balance";
@@ -34,17 +36,72 @@ pub struct AntigravitySettings {
     pub command: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MobileDisplaySettings {
+    pub process_layout: String,
+    pub show_weather: bool,
+    pub show_media: bool,
+    pub oled_protection: String,
+}
+
+impl Default for MobileDisplaySettings {
+    fn default() -> Self {
+        Self {
+            process_layout: "split".into(),
+            show_weather: true,
+            show_media: true,
+            oled_protection: "standard".into(),
+        }
+    }
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_lan_port() -> u16 {
+    19288
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LanSettings {
+    pub auto_start: bool,
+    #[serde(default = "default_true")]
+    pub keep_alive_on_close: bool,
+    pub remember_token: bool,
+    pub saved_token: String,
+}
+
+impl Default for LanSettings {
+    fn default() -> Self {
+        Self {
+            auto_start: false,
+            keep_alive_on_close: true,
+            remember_token: false,
+            saved_token: String::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppSettings {
+    #[serde(default = "default_lan_port")]
+    pub lan_port: u16,
     pub deepseek: DeepSeekSettings,
     pub opencode: OpenCodeSettings,
     pub antigravity: AntigravitySettings,
+    pub weather: WeatherSettings,
+    pub mobile: MobileDisplaySettings,
+    pub lan: LanSettings,
 }
 
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
+            lan_port: default_lan_port(),
             deepseek: DeepSeekSettings {
                 enabled: true,
                 ..DeepSeekSettings::default()
@@ -58,6 +115,9 @@ impl Default for AppSettings {
                 enabled: true,
                 ..AntigravitySettings::default()
             },
+            weather: WeatherSettings::default(),
+            mobile: MobileDisplaySettings::default(),
+            lan: LanSettings::default(),
         }
     }
 }
@@ -187,6 +247,8 @@ pub struct ProviderManager {
     settings: AppSettings,
     cache: AiSnapshot,
     cache_at: Option<Instant>,
+    refreshing: bool,
+    generation: u64,
 }
 
 impl ProviderManager {
@@ -196,18 +258,39 @@ impl ProviderManager {
             cache: empty_snapshot(&settings),
             settings,
             cache_at: None,
+            refreshing: false,
+            generation: 0,
         }
+    }
+
+    pub fn mobile_settings(&self) -> MobileDisplaySettings {
+        self.settings.mobile.clone()
+    }
+
+    pub fn keep_alive_on_close(&self) -> bool {
+        self.settings.lan.keep_alive_on_close
     }
 
     pub fn configure(&mut self, mut settings: AppSettings) -> ConfigureResponse {
         settings.deepseek.api_key = settings.deepseek.api_key.trim().to_string();
         settings.opencode.api_key = settings.opencode.api_key.trim().to_string();
         settings.antigravity.command = settings.antigravity.command.trim().to_string();
+        settings.weather.city = settings.weather.city.trim().to_string();
+        settings.lan.saved_token = settings.lan.saved_token.trim().to_string();
         if !matches!(
             settings.opencode.plan.as_str(),
             "go" | "go-plus" | "go-teams"
         ) {
             settings.opencode.plan = "go".into();
+        }
+        if !matches!(settings.mobile.process_layout.as_str(), "split" | "merged") {
+            settings.mobile.process_layout = "split".into();
+        }
+        if !matches!(
+            settings.mobile.oled_protection.as_str(),
+            "standard" | "strict"
+        ) {
+            settings.mobile.oled_protection = "standard".into();
         }
 
         let mut warnings = Vec::new();
@@ -226,15 +309,65 @@ impl ProviderManager {
             }
         }
 
+        let ai_unchanged = self.cache_at.is_some()
+            && self.settings.deepseek == settings.deepseek
+            && self.settings.opencode == settings.opencode
+            && self.settings.antigravity == settings.antigravity;
+
+        self.generation = self.generation.wrapping_add(1);
         self.settings = settings;
-        self.cache = empty_snapshot(&self.settings);
-        self.cache_at = None;
+        if !ai_unchanged {
+            self.cache = empty_snapshot(&self.settings);
+            self.cache_at = None;
+            self.refreshing = false;
+        }
 
         ConfigureResponse {
             ok: true,
             warnings,
             antigravity_command: detected,
         }
+    }
+
+    pub fn snapshot_cached_or_background(
+        manager_arc: &Arc<Mutex<Self>>,
+        max_age: Duration,
+    ) -> Result<AiSnapshot, String> {
+        let (should_refresh, generation, settings, cached) = {
+            let mut guard = manager_arc
+                .lock()
+                .map_err(|_| "AI 状态缓存锁失败".to_string())?;
+            let expired = guard
+                .cache_at
+                .map(|at| at.elapsed() >= max_age)
+                .unwrap_or(true);
+            let should_refresh = expired && !guard.refreshing;
+            if should_refresh {
+                guard.refreshing = true;
+            }
+            (
+                should_refresh,
+                guard.generation,
+                guard.settings.clone(),
+                guard.cache.clone(),
+            )
+        };
+
+        if should_refresh {
+            let target = Arc::clone(manager_arc);
+            std::thread::spawn(move || {
+                let fresh = query_all_providers(&settings);
+                if let Ok(mut guard) = target.lock() {
+                    if guard.generation == generation {
+                        guard.cache = fresh;
+                        guard.cache_at = Some(Instant::now());
+                        guard.refreshing = false;
+                    }
+                }
+            });
+        }
+
+        Ok(cached)
     }
 
     pub fn snapshot(&mut self, force: bool, max_age: Duration) -> AiSnapshot {
@@ -246,43 +379,45 @@ impl ProviderManager {
             }
         }
 
-        let started = Instant::now();
-        let deepseek = &self.settings.deepseek;
-        let opencode = &self.settings.opencode;
-        let antigravity = &self.settings.antigravity;
-        let (deepseek, opencode, antigravity) = std::thread::scope(|scope| {
-            let deepseek_handle = scope.spawn(move || query_deepseek(deepseek));
-            let opencode_handle = scope.spawn(move || query_opencode(opencode));
-            let antigravity_handle = scope.spawn(move || query_antigravity(antigravity));
-            (
-                deepseek_handle
-                    .join()
-                    .unwrap_or_else(|_| DeepSeekSnapshot::error("DeepSeek 查询线程异常退出")),
-                opencode_handle.join().unwrap_or_else(|_| {
-                    OpenCodeSnapshot::error(
-                        "OpenCode 查询线程异常退出",
-                        &OpenCodeSettings::default(),
-                    )
-                }),
-                antigravity_handle.join().unwrap_or_else(|_| {
-                    AntigravitySnapshot::error(
-                        "Antigravity 查询线程异常退出",
-                        &AntigravitySettings::default(),
-                    )
-                }),
-            )
-        });
-
-        let snapshot = AiSnapshot {
-            refreshed_at_ms: Some(unix_timestamp_ms()),
-            refresh_duration_ms: Some(started.elapsed().as_millis() as u64),
-            deepseek,
-            opencode,
-            antigravity,
-        };
+        let snapshot = query_all_providers(&self.settings);
         self.cache = snapshot.clone();
         self.cache_at = Some(Instant::now());
+        self.refreshing = false;
         snapshot
+    }
+}
+
+fn query_all_providers(settings: &AppSettings) -> AiSnapshot {
+    let started = Instant::now();
+    let deepseek = &settings.deepseek;
+    let opencode = &settings.opencode;
+    let antigravity = &settings.antigravity;
+    let (deepseek, opencode, antigravity) = std::thread::scope(|scope| {
+        let deepseek_handle = scope.spawn(move || query_deepseek(deepseek));
+        let opencode_handle = scope.spawn(move || query_opencode(opencode));
+        let antigravity_handle = scope.spawn(move || query_antigravity(antigravity));
+        (
+            deepseek_handle
+                .join()
+                .unwrap_or_else(|_| DeepSeekSnapshot::error("DeepSeek 查询线程异常退出")),
+            opencode_handle.join().unwrap_or_else(|_| {
+                OpenCodeSnapshot::error("OpenCode 查询线程异常退出", &OpenCodeSettings::default())
+            }),
+            antigravity_handle.join().unwrap_or_else(|_| {
+                AntigravitySnapshot::error(
+                    "Antigravity 查询线程异常退出",
+                    &AntigravitySettings::default(),
+                )
+            }),
+        )
+    });
+
+    AiSnapshot {
+        refreshed_at_ms: Some(unix_timestamp_ms()),
+        refresh_duration_ms: Some(started.elapsed().as_millis() as u64),
+        deepseek,
+        opencode,
+        antigravity,
     }
 }
 
@@ -1156,5 +1291,41 @@ mod tests {
         let message = http_error_message("Demo", 401, "invalid token");
         assert!(message.contains("HTTP 401"));
         assert!(message.contains("invalid token"));
+    }
+
+    #[test]
+    fn lan_settings_default_and_preserve_ai_cache_when_unchanged() {
+        let parsed: AppSettings = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(parsed.lan_port, 19288);
+        assert!(!parsed.lan.auto_start);
+        assert!(parsed.lan.keep_alive_on_close);
+        assert!(!parsed.lan.remember_token);
+        assert!(parsed.lan.saved_token.is_empty());
+
+        let mut manager = ProviderManager::new();
+        let initial = AppSettings {
+            deepseek: DeepSeekSettings {
+                enabled: false,
+                ..DeepSeekSettings::default()
+            },
+            opencode: OpenCodeSettings {
+                enabled: false,
+                ..OpenCodeSettings::default()
+            },
+            antigravity: AntigravitySettings {
+                enabled: false,
+                ..AntigravitySettings::default()
+            },
+            ..AppSettings::default()
+        };
+        manager.configure(initial.clone());
+        let _ = manager.snapshot(true, Duration::from_secs(60));
+        assert!(manager.cache_at.is_some());
+
+        let mut updated = initial;
+        updated.lan.auto_start = true;
+        updated.lan.remember_token = true;
+        manager.configure(updated);
+        assert!(manager.cache_at.is_some());
     }
 }

@@ -558,7 +558,7 @@ fn escape_nsis(value: &str) -> String {
         .replace(['\r', '\n'], " ")
 }
 
-fn safe_file_stem(value: &str) -> String {
+pub(crate) fn safe_file_stem(value: &str) -> String {
     let cleaned: String = value
         .chars()
         .map(|character| {
@@ -582,15 +582,59 @@ fn safe_file_stem(value: &str) -> String {
     }
 }
 
-fn package_version_file_name(version: &str) -> String {
+pub(crate) fn package_version_file_name(version: &str) -> String {
     let trimmed = version.trim();
     let Some((build_name, build_number)) = trimmed.split_once('+') else {
-        return trimmed.to_string();
+        return if trimmed.is_empty() {
+            "0.0.0".to_string()
+        } else {
+            trimmed.to_string()
+        };
+    };
+    let build_name = build_name.trim();
+    let build_name = if build_name.is_empty() {
+        "0.0.0"
+    } else {
+        build_name
     };
     if build_number.trim().is_empty() {
-        build_name.trim().to_string()
+        build_name.to_string()
     } else {
-        format!("{}.{}", build_name.trim(), build_number.trim())
+        format!("{build_name}.{}", build_number.trim())
+    }
+}
+
+/// Apply a non-persistent build number override while keeping `pubspec.yaml`'s
+/// version name intact. The disk file is never modified.
+pub(crate) fn apply_build_number_override(
+    pubspec_version: &str,
+    build_number_override: Option<&str>,
+) -> Result<String, String> {
+    let trimmed_pubspec = pubspec_version.trim();
+    let Some(raw_override) = build_number_override
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    else {
+        return Ok(trimmed_pubspec.to_string());
+    };
+    if !raw_override.chars().all(|ch| ch.is_ascii_digit()) {
+        return Err("构建号（buildNumber）只能包含纯数字".into());
+    }
+    let build_name = trimmed_pubspec
+        .split_once('+')
+        .map(|(name, _)| name.trim())
+        .unwrap_or(trimmed_pubspec);
+    if build_name.is_empty() {
+        return Err("pubspec.yaml 未声明 version，无法叠加构建号".into());
+    }
+    Ok(format!("{build_name}+{raw_override}"))
+}
+
+fn nsis_compressor_directive(mode: Option<&str>) -> &'static str {
+    match mode.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+        Some("fast") => "SetCompressor /FINAL zlib",
+        Some("solid") => "SetCompressor /SOLID lzma",
+        _ => "SetCompressor lzma",
     }
 }
 
@@ -616,7 +660,20 @@ fn makensis_candidates(local_app_data: Option<&Path>) -> Vec<PathBuf> {
 }
 
 fn find_makensis() -> Option<PathBuf> {
-    if let Ok(output) = Command::new("where.exe").arg("makensis.exe").output() {
+    static MAKENSIS_CACHE: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
+    let cache = MAKENSIS_CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = cache.lock() {
+        if let Some(cached) = guard.as_ref() {
+            if cached.is_file() {
+                return Some(cached.clone());
+            }
+        }
+    }
+
+    let mut command = Command::new("where.exe");
+    command.arg("makensis.exe");
+    crate::process::no_window(&mut command);
+    if let Ok(output) = command.output() {
         if output.status.success() {
             let path = String::from_utf8_lossy(&output.stdout)
                 .lines()
@@ -625,14 +682,24 @@ fn find_makensis() -> Option<PathBuf> {
                 .trim()
                 .to_string();
             if !path.is_empty() {
-                return Some(PathBuf::from(path));
+                let resolved = PathBuf::from(path);
+                if let Ok(mut guard) = cache.lock() {
+                    *guard = Some(resolved.clone());
+                }
+                return Some(resolved);
             }
         }
     }
     let local = std::env::var("LOCALAPPDATA").ok().map(PathBuf::from);
-    makensis_candidates(local.as_deref())
+    let found = makensis_candidates(local.as_deref())
         .into_iter()
-        .find(|path| path.is_file())
+        .find(|path| path.is_file());
+    if let Some(ref resolved) = found {
+        if let Ok(mut guard) = cache.lock() {
+            *guard = Some(resolved.clone());
+        }
+    }
+    found
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -645,6 +712,7 @@ fn generate_nsis_script(
     app_name: &str,
     publisher: &str,
     output_dir: &Path,
+    compression: Option<&str>,
 ) -> Result<PathBuf, String> {
     let script_dir = std::env::temp_dir().join("kitova-flutter-packager");
     fs::create_dir_all(&script_dir).map_err(|error| format!("创建临时目录失败：{error}"))?;
@@ -685,7 +753,7 @@ OutFile "{output_dir}\{output_base}.exe"
 InstallDir "$PROGRAMFILES64\${{APP_NAME}}"
 InstallDirRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${{APP_ID}}" "InstallLocation"
 RequestExecutionLevel admin
-SetCompressor /SOLID lzma
+{compressor_directive}
 {icon_define}
 
 !define MUI_ABORTWARNING
@@ -733,6 +801,7 @@ SectionEnd
         output_base = escape_nsis(&output_base),
         exe_name = escape_nsis(exe_name),
         release = escape_nsis(&release.to_string_lossy()),
+        compressor_directive = nsis_compressor_directive(compression),
     );
     fs::write(&script_path, script).map_err(|error| format!("写入安装脚本失败：{error}"))?;
     Ok(script_path)
@@ -910,9 +979,18 @@ fn package_windows(params: Value, job: &PackageJob) -> Result<Value, String> {
         .get("outputDirectory")
         .and_then(Value::as_str)
         .unwrap_or("installer/out");
-    let (project_name, version, _) = parse_pubspec(&project.join("pubspec.yaml"));
-    if version.trim().is_empty() {
+    let nsis_compression = params.get("nsisCompression").and_then(Value::as_str);
+    let build_number_override = params.get("buildNumber").and_then(Value::as_str);
+    let (project_name, pubspec_version, _) = parse_pubspec(&project.join("pubspec.yaml"));
+    if pubspec_version.trim().is_empty() {
         return Err("pubspec.yaml 未声明 version，无法生成安装包".into());
+    }
+    let version = apply_build_number_override(&pubspec_version, build_number_override)?;
+    if version != pubspec_version.trim() {
+        job.log(
+            "stdout",
+            format!("使用临时构建版本：{version}（不修改 pubspec.yaml，原值 {pubspec_version}）"),
+        );
     }
     let artifact_stem = default_package_artifact_stem(app_name, env_name, &version);
     let release = find_release_dir(&project).ok_or_else(|| {
@@ -1026,6 +1104,7 @@ fn package_windows(params: Value, job: &PackageJob) -> Result<Value, String> {
             app_name,
             publisher,
             &output_dir,
+            nsis_compression,
         )?;
         let mut command = Command::new(makensis);
         command.arg(&script).current_dir(&project);
@@ -1088,6 +1167,7 @@ fn package_windows(params: Value, job: &PackageJob) -> Result<Value, String> {
         "releaseDir": release.to_string_lossy(),
         "exePath": exe.to_string_lossy(),
         "installerKind": "nsis",
+        "version": version,
         "installers": installers,
         "newest": newest,
     }))
@@ -1191,12 +1271,27 @@ mod tests {
             "Demo: App",
             "Demo Publisher",
             &output,
+            Some("fast"),
         )
         .unwrap();
         let text = fs::read_to_string(&script).unwrap();
         assert!(text.contains("!include \"MUI2.nsh\""));
+        assert!(text.contains("SetCompressor /FINAL zlib"));
         assert!(text.contains("File /r \""));
         assert!(text.contains("Demo_ App-prod-1.2.3.exe"));
+        assert_eq!(
+            apply_build_number_override("0.9.9+12", Some("26121920")).unwrap(),
+            "0.9.9+26121920"
+        );
+        assert_eq!(
+            apply_build_number_override("0.9.9", Some("26121920")).unwrap(),
+            "0.9.9+26121920"
+        );
+        assert_eq!(
+            apply_build_number_override("0.9.9+12", Some("")).unwrap(),
+            "0.9.9+12"
+        );
+        assert!(apply_build_number_override("0.9.9+12", Some("26a1")).is_err());
         assert_eq!(
             default_package_artifact_stem("魔方管家", "preview", "0.9.9+26111010"),
             "魔方管家-preview-0.9.9.26111010"
@@ -1272,7 +1367,7 @@ mod tests {
             &root,
             r#"$ErrorActionPreference = 'Stop'
 if ($Version -ne '1.0.0') { throw "unexpected version: $Version" }
-if ($BuildNumber -ne '1') { throw "unexpected build: $BuildNumber" }
+if ($BuildNumber -ne '26121920') { throw "unexpected build: $BuildNumber" }
 if ($EnvName -ne 'prod') { throw "unexpected environment: $EnvName" }
 $outDir = Join-Path $PSScriptRoot '..\..\build\bin'
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
@@ -1284,16 +1379,24 @@ Set-Content -LiteralPath (Join-Path $outDir 'legacy-script-output.exe') -Value '
                 "envName": "prod",
                 "appName": "Demo",
                 "publisher": "Kitova",
-                "outputDirectory": "installer/out"
+                "outputDirectory": "installer/out",
+                "buildNumber": "26121920"
             }),
             &test_job(),
         )
         .unwrap();
         let newest = result.get("newest").and_then(Value::as_object).unwrap();
         let path = PathBuf::from(newest.get("path").and_then(Value::as_str).unwrap());
-        assert_eq!(path, root.join("installer/out/Demo-prod-1.0.0.1.exe"));
+        assert_eq!(
+            path,
+            root.join("installer/out/Demo-prod-1.0.0.26121920.exe")
+        );
         assert!(path.is_file());
         assert!(!root.join("build/bin/legacy-script-output.exe").exists());
+        assert_eq!(
+            fs::read_to_string(root.join("pubspec.yaml")).unwrap(),
+            "name: demo\nversion: 1.0.0+1\n"
+        );
         let _ = fs::remove_dir_all(root);
     }
 

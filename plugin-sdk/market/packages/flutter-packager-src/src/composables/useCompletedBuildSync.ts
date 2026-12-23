@@ -7,6 +7,7 @@ interface Options {
   packageInstaller: (options: {
     projectPath: string;
     config: InstallerConfig;
+    buildNumber?: string | null;
   }) => Promise<void>;
 }
 
@@ -15,6 +16,7 @@ export function useCompletedBuildSync(options: Options) {
     taskId: string;
     projectPath: string;
     config: InstallerConfig;
+    buildNumber?: string | null;
   } | null>(null);
   const handledTaskIds = new Set<string>();
   let runningSynchronize: Promise<void> | null = null;
@@ -24,9 +26,10 @@ export function useCompletedBuildSync(options: Options) {
     task: TaskSnapshot,
     projectPath: string,
     config: InstallerConfig | null,
+    buildNumber?: string | null,
   ): void {
     if (config) {
-      pendingWindowsInstaller.value = { taskId: task.id, projectPath, config };
+      pendingWindowsInstaller.value = { taskId: task.id, projectPath, config, buildNumber };
     }
   }
 
@@ -40,6 +43,7 @@ export function useCompletedBuildSync(options: Options) {
       await options.packageInstaller({
         projectPath: pending.projectPath,
         config: pending.config,
+        ...(pending.buildNumber ? { buildNumber: pending.buildNumber } : {}),
       });
     }
   }

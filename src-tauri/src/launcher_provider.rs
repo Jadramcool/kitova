@@ -16,8 +16,8 @@ use tauri::{AppHandle, Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindo
 
 use crate::capability::launcher::{
     LauncherCancellation, LauncherProviderRegistration, LauncherProviderStore,
-    LauncherQueryResponse, LauncherResultInput, MAX_PAGE_TOKEN_BYTES, MAX_PAGE_URL_BYTES,
-    MAX_QUERY_BYTES, QUERY_TIMEOUT,
+    LauncherQueryResponse, LauncherResultInput, NativeProviderDescriptor, MAX_PAGE_TOKEN_BYTES,
+    MAX_PAGE_URL_BYTES, MAX_QUERY_BYTES, MAX_RESULTS_PER_PROVIDER, QUERY_TIMEOUT,
 };
 use crate::capability::PluginContext;
 use crate::core::permission::Permission;
@@ -292,6 +292,15 @@ fn provider_window_action(
         .as_ref()
         .ok_or_else(|| format!("插件 '{}' 未声明 launcherProvider", meta.id))?;
     provider.validate()?;
+    if provider.native {
+        return Err(format!(
+            "插件 '{}' 使用原生 sidecar provider，不创建隐藏 WebView",
+            meta.id
+        ));
+    }
+    if provider.entry.as_deref().is_none() {
+        return Err(format!("插件 '{}' 未声明 launcherProvider.entry", meta.id));
+    }
     if !meta
         .permissions
         .iter()
@@ -315,6 +324,59 @@ fn provider_window_action(
     })
 }
 
+fn can_run_native_provider<R: Runtime>(app: &AppHandle<R>, meta: &PluginMeta) -> bool {
+    let Some(provider) = meta.launcher_provider.as_ref() else {
+        return false;
+    };
+    !meta.is_draft()
+        && provider.native
+        && provider.validate().is_ok()
+        && meta.native.is_some()
+        && meta
+            .permissions
+            .iter()
+            .any(|permission| permission == Permission::LauncherProvide.as_str())
+        && meta
+            .permissions
+            .iter()
+            .any(|permission| permission == Permission::Native.as_str())
+        && is_authorized(meta)
+        && (meta.system || !crate::store::plugin_state::is_disabled(app, &meta.id))
+}
+
+fn eligible_native_providers<R: Runtime>(app: &AppHandle<R>) -> Vec<NativeProviderDescriptor> {
+    let mut out: Vec<NativeProviderDescriptor> = app
+        .state::<PluginRegistry>()
+        .list()
+        .into_iter()
+        .filter(|meta| can_run_native_provider(app, meta))
+        .map(|meta| NativeProviderDescriptor {
+            plugin_id: meta.id,
+            plugin_name: meta.name.clone(),
+            provider_name: meta.name,
+        })
+        .collect();
+    out.sort_by(|left, right| left.plugin_id.cmp(&right.plugin_id));
+    out
+}
+
+fn warm_native_providers<R: Runtime>(app: &AppHandle<R>) {
+    for descriptor in eligible_native_providers(app) {
+        if let Err(error) = crate::native::call_plugin_sidecar(
+            app,
+            &descriptor.plugin_id,
+            "ping",
+            serde_json::Value::Null,
+            Duration::from_secs(3),
+        ) {
+            eprintln!(
+                "[Kitova] 预热原生 launcher provider 失败（{}）: {error}",
+                descriptor.plugin_id
+            );
+        }
+    }
+}
+
 fn provider_entry_url(id: &str, entry: &str) -> Result<tauri::Url, String> {
     let url = format!(
         "plugin://localhost/{id}/{}",
@@ -324,10 +386,15 @@ fn provider_entry_url(id: &str, entry: &str) -> Result<tauri::Url, String> {
 }
 
 pub(crate) fn provider_entry_matches_url(meta: &PluginMeta, id: &str, url: &tauri::Url) -> bool {
-    let Some(provider) = meta.launcher_provider.as_ref() else {
+    let Some(entry) = meta
+        .launcher_provider
+        .as_ref()
+        .filter(|provider| !provider.native)
+        .and_then(|provider| provider.entry.as_deref())
+    else {
         return false;
     };
-    provider_entry_url(id, &provider.entry)
+    provider_entry_url(id, entry)
         .map(|expected| expected.path() == url.path())
         .unwrap_or(false)
 }
@@ -383,7 +450,8 @@ pub(crate) fn start_background_providers(_app: AppHandle) {
     let _ = LAUNCHER_MAIN_THREAD.set(std::thread::current().id());
 }
 
-/// 首次唤起快捷面板时在后台预热有资格的 provider 窗口，避免开机常驻空耗数百 MB 内存。
+/// 首次唤起快捷面板时在后台预热有资格的 provider（WebView 仅用于旧式 HTML provider，
+/// 原生 sidecar 模式只拉起轻量 sidecar 进程，不再创建隐藏 WebView2）。
 pub(crate) fn warm_providers_async<R: Runtime>(app: AppHandle<R>) {
     if BACKGROUND_PROVIDERS_STARTED.set(()).is_err() {
         return;
@@ -391,7 +459,10 @@ pub(crate) fn warm_providers_async<R: Runtime>(app: AppHandle<R>) {
     let app = app.clone();
     let spawn = std::thread::Builder::new()
         .name("launcher-provider-bootstrap".to_string())
-        .spawn(move || ensure_eligible_provider_windows(&app));
+        .spawn(move || {
+            ensure_eligible_provider_windows(&app);
+            warm_native_providers(&app);
+        });
     if let Err(error) = spawn {
         eprintln!("[Kitova] 后台 provider 启动线程创建失败: {error}");
     }
@@ -590,7 +661,11 @@ pub(crate) fn ensure_provider_window<R: Runtime>(
         .launcher_provider
         .as_ref()
         .ok_or_else(|| format!("插件 '{id}' 未声明 launcherProvider"))?;
-    let target = provider_entry_url(id, &provider.entry)?;
+    let entry = provider
+        .entry
+        .as_deref()
+        .ok_or_else(|| format!("插件 '{id}' 使用原生 provider，无须创建窗口"))?;
+    let target = provider_entry_url(id, entry)?;
 
     // 复用唯一的 plugin-{id} WebView。可见窗口视为用户正常插件窗口；
     // 隐藏窗口若被导航到别处，则导航回 provider entry 而不是新建第二个窗口。
@@ -698,6 +773,13 @@ pub async fn launcher_register_provider(
     let ctx = PluginContext::from_window(&app, &window)?;
     ctx.require(Permission::LauncherProvide)?;
     let meta = ctx.meta()?;
+    if meta
+        .launcher_provider
+        .as_ref()
+        .is_some_and(|provider| provider.native)
+    {
+        return Err("原生 launcherProvider 插件不接受前端页重复注册".to_string());
+    }
     let window_url = window.url().map_err(|error| error.to_string())?.to_string();
     let feature_id = app.state::<FeatureScopeRegistry>().get(window.label());
     let registration = LauncherProviderRegistration {
@@ -803,6 +885,136 @@ pub async fn launcher_query_error(
     )
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NativeQueryPayload {
+    #[serde(default)]
+    provider_name: Option<String>,
+    #[serde(default)]
+    items: Vec<LauncherResultInput>,
+}
+
+fn parse_native_query_result(
+    value: serde_json::Value,
+) -> Result<(Option<String>, Vec<LauncherResultInput>), String> {
+    if value.is_array() {
+        let items: Vec<LauncherResultInput> = serde_json::from_value(value)
+            .map_err(|error| format!("原生 provider 返回结果格式无效: {error}"))?;
+        return Ok((None, items));
+    }
+    let payload: NativeQueryPayload = serde_json::from_value(value)
+        .map_err(|error| format!("原生 provider 返回结果格式无效: {error}"))?;
+    Ok((payload.provider_name, payload.items))
+}
+
+fn load_native_provider_storage(app: &AppHandle, meta: &PluginMeta) -> Option<serde_json::Value> {
+    let has_storage = meta
+        .permissions
+        .iter()
+        .any(|permission| permission == Permission::Storage.as_str());
+    if !has_storage {
+        return None;
+    }
+    crate::capability::storage::load_for_background(app, &meta.id)
+        .ok()
+        .flatten()
+}
+
+fn format_native_provider_error(raw: String) -> String {
+    let trimmed = raw.trim();
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(trimmed) {
+        if let Some(message) = value
+            .get("message")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|message| !message.is_empty())
+        {
+            return message.to_string();
+        }
+    }
+    raw
+}
+
+fn spawn_native_launcher_query(
+    app: AppHandle,
+    query_id: String,
+    query: String,
+    registration: LauncherProviderRegistration,
+) {
+    let plugin_id = registration.plugin_id.clone();
+    let reg_id = registration.registration_id;
+    let thread_app = app.clone();
+    let thread_query_id = query_id.clone();
+    let spawn = std::thread::Builder::new()
+        .name(format!("native-launcher-query-{plugin_id}"))
+        .spawn(move || {
+            let store = thread_app.state::<LauncherProviderStore>();
+            if !store.is_current_query(&thread_query_id) {
+                return;
+            }
+            let storage = thread_app
+                .state::<PluginRegistry>()
+                .get(&plugin_id)
+                .and_then(|meta| load_native_provider_storage(&thread_app, &meta));
+            let rpc = crate::native::call_plugin_sidecar(
+                &thread_app,
+                &plugin_id,
+                "launcher_query",
+                json!({
+                    "query": query,
+                    "storage": storage,
+                    "maxResults": MAX_RESULTS_PER_PROVIDER,
+                }),
+                QUERY_TIMEOUT,
+            );
+            if !store.is_current_query(&thread_query_id) {
+                return;
+            }
+            match rpc.and_then(parse_native_query_result) {
+                Ok((provider_name, items)) => {
+                    let _ = store.complete_native_provider(
+                        &thread_query_id,
+                        reg_id,
+                        provider_name,
+                        items,
+                    );
+                }
+                Err(error) => {
+                    let _ = store.fail_native_provider(
+                        &thread_query_id,
+                        reg_id,
+                        format_native_provider_error(error),
+                    );
+                }
+            }
+        });
+    if let Err(error) = spawn {
+        let _ = app.state::<LauncherProviderStore>().fail_native_provider(
+            &query_id,
+            reg_id,
+            format!("创建原生查询线程失败: {error}"),
+        );
+    }
+}
+
+fn clear_live_native_providers(app: &AppHandle) {
+    for descriptor in eligible_native_providers(app) {
+        let thread_app = app.clone();
+        let plugin_id = descriptor.plugin_id;
+        let _ = std::thread::Builder::new()
+            .name(format!("native-launcher-clear-{plugin_id}"))
+            .spawn(move || {
+                let _ = crate::native::call_live_plugin_sidecar(
+                    &thread_app,
+                    &plugin_id,
+                    "launcher_clear",
+                    serde_json::Value::Null,
+                    Duration::from_millis(500),
+                );
+            });
+    }
+}
+
 fn launcher_query_blocking(
     app: AppHandle,
     window: WebviewWindow,
@@ -813,6 +1025,7 @@ fn launcher_query_blocking(
     if query.trim().is_empty() {
         let cancellations = app.state::<LauncherProviderStore>().clear_active_query();
         dispatch_cancellations(&app, &cancellations);
+        clear_live_native_providers(&app);
         return Ok(LauncherQueryResponse::default());
     }
 
@@ -833,8 +1046,15 @@ fn launcher_query_blocking(
             Err(_) => clear_window_provider(&app, &registration.window_label),
         }
     }
+    let native_providers = eligible_native_providers(&app);
+    if providers.is_empty() && native_providers.is_empty() {
+        let cancellations = store.clear_active_query();
+        dispatch_cancellations(&app, &cancellations);
+        return Ok(LauncherQueryResponse::default());
+    }
 
-    let (query_id, cancellations) = store.begin_query(query.clone(), providers.clone());
+    let (query_id, cancellations, native_regs) =
+        store.begin_query_with_native(query.clone(), providers.clone(), native_providers);
     dispatch_cancellations(&app, &cancellations);
     for registration in providers {
         if let Err(error) = dispatch_query(&app, &registration, &query_id, &query) {
@@ -846,6 +1066,9 @@ fn launcher_query_blocking(
                 error,
             );
         }
+    }
+    for registration in native_regs {
+        spawn_native_launcher_query(app.clone(), query_id.clone(), query.clone(), registration);
     }
 
     match store.wait_for_query(&query_id, QUERY_TIMEOUT) {
@@ -874,32 +1097,107 @@ pub async fn launcher_clear(app: AppHandle, window: WebviewWindow) -> Result<(),
     require_quick(&window)?;
     let cancellations = app.state::<LauncherProviderStore>().clear_active_query();
     dispatch_cancellations(&app, &cancellations);
+    clear_live_native_providers(&app);
     Ok(())
 }
 
-fn launcher_activate_result_blocking(
-    app: AppHandle,
-    window: WebviewWindow,
-    key: String,
-) -> Result<(), String> {
-    require_quick(&window)?;
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum NativeActivationAction {
+    Handled,
+    OpenWindow {
+        feature_id: Option<String>,
+        initial_query: Option<String>,
+    },
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NativeActivatePayload {
+    #[serde(default)]
+    action: String,
+    #[serde(default)]
+    feature_id: Option<String>,
+    #[serde(default)]
+    initial_query: Option<String>,
+}
+
+fn parse_native_activation(value: serde_json::Value) -> Result<NativeActivationAction, String> {
+    if value.is_null() {
+        return Ok(NativeActivationAction::Handled);
+    }
+    let payload: NativeActivatePayload = serde_json::from_value(value)
+        .map_err(|error| format!("原生 provider 激活响应无效: {error}"))?;
+    match payload.action.as_str() {
+        "" | "handled" => Ok(NativeActivationAction::Handled),
+        "openWindow" => {
+            let feature_id = payload
+                .feature_id
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty());
+            let initial_query = payload
+                .initial_query
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty());
+            if initial_query
+                .as_deref()
+                .is_some_and(|query| query.len() > MAX_QUERY_BYTES)
+            {
+                return Err("原生 provider 返回的 initialQuery 过长".to_string());
+            }
+            Ok(NativeActivationAction::OpenWindow {
+                feature_id,
+                initial_query,
+            })
+        }
+        other => Err(format!("不支持的原生激活动作 '{other}'")),
+    }
+}
+
+pub(crate) fn launcher_activate_result_dispatch(
+    app: &AppHandle,
+    window: &WebviewWindow,
+    key: &str,
+) -> Result<Option<(String, NativeActivationAction)>, String> {
+    require_quick(window)?;
     if key.is_empty() {
         return Err("缺少结果 key".to_string());
     }
 
     let store = app.state::<LauncherProviderStore>();
     let target = store
-        .activation_target(&key)
+        .activation_target(key)
         .ok_or_else(|| "结果已过期或已被新查询替换".to_string())?;
     if !store.is_current_query(&target.query_id) {
         return Err("结果已过期或已被新查询替换".to_string());
+    }
+
+    if target.is_native {
+        let meta = app
+            .state::<PluginRegistry>()
+            .get(&target.plugin_id)
+            .ok_or_else(|| format!("插件 '{}' 已卸载", target.plugin_id))?;
+        if !can_run_native_provider(app, &meta) {
+            return Err(format!("插件 '{}' 当前无权执行快捷激活", target.plugin_id));
+        }
+        if !store.is_current_query(&target.query_id) {
+            return Err("结果已过期或已被新查询替换".to_string());
+        }
+        let result = crate::native::call_plugin_sidecar(
+            app,
+            &target.plugin_id,
+            "launcher_activate",
+            json!({ "id": target.item_id }),
+            Duration::from_secs(5),
+        )?;
+        let action = parse_native_activation(result)?;
+        return Ok(Some((target.plugin_id, action)));
     }
 
     let provider_window = app
         .get_webview_window(&target.window_label)
         .ok_or_else(|| "发布结果的插件窗口已关闭".to_string())?;
     let registration = current_registration(
-        &app,
+        app,
         &provider_window,
         target.registration_id,
         &target.page_token,
@@ -908,7 +1206,7 @@ fn launcher_activate_result_blocking(
     if registration.registration_id != target.registration_id
         || registration.page_token != target.page_token
         || registration.page_url != target.page_url
-        || store.activation_target(&key).as_ref() != Some(&target)
+        || store.activation_target(key).as_ref() != Some(&target)
         || !store.is_current_query(&target.query_id)
     {
         return Err("结果已过期或已被新查询替换".to_string());
@@ -928,20 +1226,8 @@ fn launcher_activate_result_blocking(
     // 只定向 eval 到原插件窗口；不 show/focus/unminimize，不执行路径。
     provider_window
         .eval(&script)
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-pub async fn launcher_activate_result(
-    app: AppHandle,
-    window: WebviewWindow,
-    key: String,
-) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        launcher_activate_result_blocking(app, window, key)
-    })
-    .await
-    .map_err(|error| format!("任务调度失败: {error}"))?
+        .map_err(|error| error.to_string())?;
+    Ok(None)
 }
 
 #[cfg(test)]
@@ -964,7 +1250,8 @@ mod tests {
             min_host_version: None,
             entry: "index.html".to_string(),
             launcher_provider: provider_entry.map(|entry| LauncherProviderConfig {
-                entry: entry.to_string(),
+                entry: Some(entry.to_string()),
+                native: false,
             }),
             dynamic_features: None,
             hotkey: None,
@@ -1036,6 +1323,67 @@ mod tests {
             ..eligible
         };
         assert!(provider_window_action(&draft, false, false).is_err());
+
+        let native_mode = PluginMeta {
+            launcher_provider: Some(LauncherProviderConfig {
+                entry: None,
+                native: true,
+            }),
+            ..provider_meta(
+                &["native", "launcher:provide"],
+                &["native", "launcher:provide"],
+                None,
+            )
+        };
+        assert!(provider_window_action(&native_mode, false, false).is_err());
+    }
+
+    #[test]
+    fn native_provider_response_and_activation_parsing_validate_contracts() {
+        let (name, items) = parse_native_query_result(json!({
+            "providerName": "本地搜索",
+            "items": [{ "id": "lsp-1", "title": "report.pdf", "subtitle": "D:\\Docs" }]
+        }))
+        .unwrap();
+        assert_eq!(name.as_deref(), Some("本地搜索"));
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].id, "lsp-1");
+
+        assert_eq!(
+            parse_native_activation(json!({ "action": "handled" })).unwrap(),
+            NativeActivationAction::Handled
+        );
+        assert_eq!(
+            parse_native_activation(json!({
+                "action": "openWindow",
+                "featureId": "search",
+                "initialQuery": "report"
+            }))
+            .unwrap(),
+            NativeActivationAction::OpenWindow {
+                feature_id: Some("search".to_string()),
+                initial_query: Some("report".to_string()),
+            }
+        );
+        assert!(parse_native_activation(json!({ "action": "execShell" })).is_err());
+    }
+
+    #[test]
+    fn native_provider_error_unwraps_json_rpc_message() {
+        assert_eq!(
+            format_native_provider_error(
+                r#"{"code":-32000,"message":"Everything 客户端未运行，或 IPC 不可用"}"#.to_string()
+            ),
+            "Everything 客户端未运行，或 IPC 不可用"
+        );
+        assert_eq!(
+            format_native_provider_error("普通错误消息".to_string()),
+            "普通错误消息"
+        );
+        assert_eq!(
+            format_native_provider_error(r#"{"code":-32000,"message":"   "}"#.to_string()),
+            r#"{"code":-32000,"message":"   "}"#
+        );
     }
 
     #[test]

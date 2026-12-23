@@ -22,6 +22,9 @@ sysinfo = { version = "0.40.1", default-features = false, features = [
   "system",
 ] }
 
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", features = ["Foundation", "Media_Control"] }
+
 [profile.release]
 strip = true
 lto = true

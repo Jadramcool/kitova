@@ -922,8 +922,16 @@ fn merge_apps(indexed: Vec<IndexedApp>, prefs: &LauncherPrefs) -> Vec<LauncherAp
 }
 
 /// 索引和偏好分别变更。固定、启动或手动添加应用时复用已解码的系统索引。
-#[derive(Default)]
 pub struct CatalogState(Mutex<CachedCatalog>);
+
+impl Default for CatalogState {
+    fn default() -> Self {
+        Self(Mutex::new(CachedCatalog {
+            revision: now_ms().max(1),
+            ..CachedCatalog::default()
+        }))
+    }
+}
 
 #[derive(Default)]
 struct CachedCatalog {
@@ -1001,9 +1009,65 @@ fn read_index(path: &Path, force: bool) -> (AppCache, bool, Option<String>, bool
 
 // 读取图标不需要等待 Shell 扫描。只保留当前索引和手动应用引用的图标。
 #[derive(Default)]
-pub struct LauncherIcons(std::sync::RwLock<HashMap<String, Vec<u8>>>);
+pub struct LauncherIcons {
+    map: std::sync::RwLock<HashMap<String, Vec<u8>>>,
+    hydrated: std::sync::atomic::AtomicBool,
+    hydrate_lock: Mutex<()>,
+}
 
 const ICON_URL_PREFIX: &str = "http://launcher-icon.localhost/";
+
+impl LauncherIcons {
+    fn get(&self, key: &str) -> Option<Vec<u8>> {
+        self.map
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(key)
+            .cloned()
+    }
+
+    fn is_hydrated(&self) -> bool {
+        self.hydrated.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    fn replace_live(&self, new_icons: HashMap<String, Vec<u8>>, live: &HashSet<&str>) {
+        let mut icons = self.map.write().unwrap_or_else(|e| e.into_inner());
+        icons.extend(new_icons);
+        icons.retain(|key, _| live.contains(key.as_str()));
+        self.hydrated
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    fn hydrate_from_paths(&self, index_path: &Path, prefs_path: &Path) {
+        if self.is_hydrated() {
+            return;
+        }
+        let _guard = self.hydrate_lock.lock().unwrap_or_else(|e| e.into_inner());
+        if self.is_hydrated() {
+            return;
+        }
+
+        let mut loaded = HashMap::new();
+        if let Some(cache) = load_cache_from(index_path) {
+            for entry in &cache.apps {
+                if let Some(data) = entry.icon.as_deref() {
+                    let _ = icon_url(data, &mut loaded);
+                }
+            }
+        }
+        let prefs = load_prefs_from(prefs_path);
+        for entry in &prefs.manual_apps {
+            if let Some(data) = entry.icon.as_deref() {
+                let _ = icon_url(data, &mut loaded);
+            }
+        }
+
+        let mut icons = self.map.write().unwrap_or_else(|e| e.into_inner());
+        icons.extend(loaded);
+        self.hydrated
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+}
 
 fn icon_url(data: &str, icons: &mut HashMap<String, Vec<u8>>) -> Option<String> {
     let bytes = base64::engine::general_purpose::STANDARD
@@ -1031,13 +1095,26 @@ pub fn serve_icon<R: Runtime>(
     if !icon_request_allowed(ctx.webview_label(), request.uri().host()) {
         return response.status(403).body(Vec::new()).unwrap();
     }
+    let key = request.uri().path().trim_start_matches('/');
     let icons = ctx.app_handle().state::<LauncherIcons>();
-    let icons = icons.0.read().unwrap_or_else(|e| e.into_inner());
-    match icons.get(request.uri().path().trim_start_matches('/')) {
+    let bytes = icons.get(key).or_else(|| {
+        if icons.is_hydrated() {
+            return None;
+        }
+        let Ok(index_path) = cache_file(ctx.app_handle()) else {
+            return None;
+        };
+        let Ok(prefs_path) = prefs_file(ctx.app_handle()) else {
+            return None;
+        };
+        icons.hydrate_from_paths(&index_path, &prefs_path);
+        icons.get(key)
+    });
+    match bytes {
         Some(png) => response
             .header("Content-Type", "image/png")
             .header("Cache-Control", "private, max-age=31536000, immutable")
-            .body(png.clone())
+            .body(png)
             .unwrap(),
         None => response.status(404).body(Vec::new()).unwrap(),
     }
@@ -1114,10 +1191,7 @@ fn catalog_snapshot<R: Runtime>(
             .iter()
             .filter_map(|app| app.icon.as_deref()?.strip_prefix(ICON_URL_PREFIX))
             .collect();
-        let state = app.state::<LauncherIcons>();
-        let mut icons = state.0.write().unwrap_or_else(|e| e.into_inner());
-        icons.extend(new_icons);
-        icons.retain(|key, _| live.contains(key.as_str()));
+        app.state::<LauncherIcons>().replace_live(new_icons, &live);
     }
     let scanned_at = index.scanned_at;
     let (revision, warning) = {
@@ -1166,6 +1240,17 @@ pub fn warm_cache<R: Runtime>(app: AppHandle<R>) {
         if let Err(e) = catalog_snapshot(&app, false, None) {
             eprintln!("[Kitova] 启动器应用索引预热失败: {e}");
         }
+    });
+}
+
+/// `--minimized` 静默启动时仅从已有磁盘缓存水合图标，不触发开始菜单 / AppsFolder 扫描。
+pub fn warm_icons_from_disk<R: Runtime>(app: AppHandle<R>) {
+    std::thread::spawn(move || {
+        let (Ok(index_path), Ok(prefs_path)) = (cache_file(&app), prefs_file(&app)) else {
+            return;
+        };
+        app.state::<LauncherIcons>()
+            .hydrate_from_paths(&index_path, &prefs_path);
     });
 }
 
@@ -1643,5 +1728,80 @@ mod tests {
         assert_eq!(now.saturating_sub(now + 1000), 0);
         let duration = Duration::from_millis(CACHE_MAX_AGE_MS);
         assert!(duration.as_secs() >= 600);
+    }
+
+    #[test]
+    fn catalog_state_starts_with_nonzero_revision() {
+        let state = CatalogState::default();
+        let current = state.0.lock().unwrap();
+        assert!(current.revision >= 1);
+    }
+
+    #[test]
+    fn launcher_icons_hydrate_from_disk_and_replace_live() {
+        let root = temp_dir("icons-hydrate");
+        let index_path = root.join("launcher-apps.json");
+        let prefs_path = root.join("launcher.json");
+
+        let index_png = "data:image/png;base64,iVBORw0KGgo=";
+        let manual_png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==";
+
+        let mut expected = HashMap::new();
+        let index_key = icon_url(index_png, &mut expected)
+            .unwrap()
+            .strip_prefix(ICON_URL_PREFIX)
+            .unwrap()
+            .to_string();
+        let manual_key = icon_url(manual_png, &mut expected)
+            .unwrap()
+            .strip_prefix(ICON_URL_PREFIX)
+            .unwrap()
+            .to_string();
+
+        let cache = AppCache {
+            version: CACHE_VERSION,
+            scanned_at: now_ms(),
+            apps: vec![IndexedApp {
+                id: "app:index".into(),
+                name: "Indexed".into(),
+                path: r"C:\Indexed.exe".into(),
+                source: "user".into(),
+                keywords: Vec::new(),
+                icon: Some(index_png.into()),
+            }],
+        };
+        save_cache_to(&index_path, &cache).unwrap();
+
+        let mut prefs = LauncherPrefs::default();
+        prefs.manual_apps.push(ManualApp {
+            id: "app:manual".into(),
+            name: "Manual".into(),
+            path: r"C:\Manual.exe".into(),
+            keywords: Vec::new(),
+            icon: Some(manual_png.into()),
+        });
+        save_prefs_to(&prefs_path, &prefs).unwrap();
+
+        let icons = LauncherIcons::default();
+        assert!(!icons.is_hydrated());
+
+        icons.hydrate_from_paths(&index_path, &prefs_path);
+        assert!(icons.is_hydrated());
+        assert_eq!(icons.get(&index_key), expected.get(&index_key).cloned());
+        assert_eq!(icons.get(&manual_key), expected.get(&manual_key).cloned());
+
+        // 二次调用保持幂等：即使删除磁盘文件也不会清空或重读
+        let _ = fs::remove_file(&index_path);
+        icons.hydrate_from_paths(&index_path, &prefs_path);
+        assert!(icons.get(&index_key).is_some());
+
+        // replace_live 只保留 live 集合中的图标
+        let mut live = HashSet::new();
+        live.insert(manual_key.as_str());
+        icons.replace_live(HashMap::new(), &live);
+        assert!(icons.get(&index_key).is_none());
+        assert!(icons.get(&manual_key).is_some());
+
+        let _ = fs::remove_dir_all(root);
     }
 }

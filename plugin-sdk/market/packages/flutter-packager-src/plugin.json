@@ -2,8 +2,8 @@
   "$schema": "../../../schema/plugin.schema.json",
   "id": "flutter-packager",
   "name": "Flutter 调试工作台",
-  "version": "2.3.1",
-  "description": "聚焦 Flutter 调试、ADB 扫码 / 配对码无线连接、Android / iOS / Windows 打包和 Git 的桌面工作台",
+  "version": "2.4.0",
+  "description": "聚焦 Flutter 调试、ADB 无线连接、打包、Git 与独立真机抓包（hudsucker）的桌面工作台",
   "entry": "index.html",
   "permissions": [
     "native",
@@ -17,6 +17,7 @@
     "minHeight": 720,
     "decorations": false,
     "chrome": "host",
+    "themeSync": "follow-host",
     "resizable": true
   },
   "native": {

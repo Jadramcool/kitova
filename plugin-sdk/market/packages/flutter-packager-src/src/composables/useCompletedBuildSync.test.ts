@@ -90,7 +90,7 @@ describe("useCompletedBuildSync", () => {
     app.mount(document.createElement("div"));
     apps.push(app);
 
-    trackPackagingTask(running, running.projectPath, configSnapshot);
+    trackPackagingTask(running, running.projectPath, configSnapshot, "26121920");
     tasks.value = [completed];
     await nextTick();
     await synchronize();
@@ -99,6 +99,7 @@ describe("useCompletedBuildSync", () => {
       expect(packageInstaller).toHaveBeenCalledWith({
         projectPath: running.projectPath,
         config: configSnapshot,
+        buildNumber: "26121920",
       });
     });
   });

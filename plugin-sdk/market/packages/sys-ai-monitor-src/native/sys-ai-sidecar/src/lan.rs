@@ -1,4 +1,7 @@
-use crate::{monitor::HardwareSampler, providers::ProviderManager};
+use crate::{
+    media::MediaTracker, monitor::HardwareSampler, providers::ProviderManager,
+    weather::WeatherManager,
+};
 use base64::Engine;
 use if_addrs::get_if_addrs;
 use qrcode::{render::svg, QrCode};
@@ -52,11 +55,19 @@ impl LanController {
         Self { runtime: None }
     }
 
+    pub fn is_running(&self) -> bool {
+        self.runtime.is_some()
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub fn start(
         &mut self,
         plugin_dir: &Path,
         port: u16,
+        preferred_token: Option<&str>,
         monitor: HardwareSampler,
+        media: MediaTracker,
+        weather: WeatherManager,
         providers: Arc<Mutex<ProviderManager>>,
     ) -> Result<LanSnapshot, String> {
         if let Some(runtime) = self.runtime.as_ref() {
@@ -80,7 +91,10 @@ impl LanController {
             .first()
             .cloned()
             .unwrap_or_else(|| "127.0.0.1".into());
-        let token = random_token()?;
+        let token = match preferred_token.map(str::trim).filter(|t| is_valid_token(t)) {
+            Some(saved) => saved.to_string(),
+            None => random_token()?,
+        };
         let url = format!("http://{address}:{port}/?token={token}");
         let qr_data_url = qr_data_url(&url)?;
         let started_at_ms = unix_timestamp_ms();
@@ -96,6 +110,8 @@ impl LanController {
         let server_token = token.clone();
         let server_dir = plugin_dir.to_path_buf();
         let server_monitor = monitor;
+        let server_media = media;
+        let server_weather = weather.clone();
         let server_providers = Arc::clone(&providers);
         let join = thread::spawn(move || {
             serve_loop(
@@ -104,17 +120,15 @@ impl LanController {
                 server_token,
                 server_dir,
                 server_monitor,
+                server_media,
+                server_weather,
                 server_providers,
                 server_metrics,
             );
         });
 
-        let providers_for_warmup = Arc::clone(&providers);
-        thread::spawn(move || {
-            if let Ok(mut manager) = providers_for_warmup.lock() {
-                let _ = manager.snapshot(true, Duration::from_secs(60));
-            }
-        });
+        let _ = weather.snapshot(false);
+        let _ = ProviderManager::snapshot_cached_or_background(&providers, Duration::from_secs(60));
 
         let status = LanSnapshot {
             running: true,
@@ -151,6 +165,22 @@ impl LanController {
         let last = runtime.metrics.last_access_at_ms.load(Ordering::Relaxed);
         status.last_access_at_ms = (last > 0).then_some(last);
         status
+    }
+
+    pub fn rotate_token(
+        &mut self,
+        plugin_dir: &Path,
+        monitor: HardwareSampler,
+        media: MediaTracker,
+        weather: WeatherManager,
+        providers: Arc<Mutex<ProviderManager>>,
+    ) -> Result<LanSnapshot, String> {
+        let Some(runtime) = self.runtime.as_ref() else {
+            return Err("局域网服务未运行".into());
+        };
+        let port = runtime.status.port;
+        self.stop();
+        self.start(plugin_dir, port, None, monitor, media, weather, providers)
     }
 
     pub fn status(&self) -> LanSnapshot {
@@ -195,12 +225,15 @@ fn stopped_snapshot(port: u16) -> LanSnapshot {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn serve_loop(
     listener: TcpListener,
     stop: Arc<AtomicBool>,
     token: String,
     plugin_dir: PathBuf,
     monitor: HardwareSampler,
+    media: MediaTracker,
+    weather: WeatherManager,
     providers: Arc<Mutex<ProviderManager>>,
     metrics: Arc<LanMetrics>,
 ) {
@@ -210,6 +243,8 @@ fn serve_loop(
                 let connection_token = token.clone();
                 let connection_dir = plugin_dir.clone();
                 let connection_monitor = monitor.clone();
+                let connection_media = media.clone();
+                let connection_weather = weather.clone();
                 let connection_providers = Arc::clone(&providers);
                 let connection_metrics = Arc::clone(&metrics);
                 thread::spawn(move || {
@@ -218,6 +253,8 @@ fn serve_loop(
                         &connection_token,
                         &connection_dir,
                         &connection_monitor,
+                        &connection_media,
+                        &connection_weather,
                         &connection_providers,
                         &connection_metrics,
                     );
@@ -231,11 +268,14 @@ fn serve_loop(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn handle_connection(
     mut stream: TcpStream,
     expected_token: &str,
     plugin_dir: &Path,
     monitor: &HardwareSampler,
+    media: &MediaTracker,
+    weather: &WeatherManager,
     providers: &Arc<Mutex<ProviderManager>>,
     metrics: &LanMetrics,
 ) -> Result<(), String> {
@@ -292,13 +332,28 @@ fn handle_connection(
             .last_access_at_ms
             .store(unix_timestamp_ms(), Ordering::Relaxed);
         let hardware = monitor.snapshot()?;
-        let ai = providers
+        let ai =
+            ProviderManager::snapshot_cached_or_background(providers, Duration::from_secs(60))?;
+        let display = providers
             .lock()
-            .map_err(|_| "AI 状态缓存锁失败".to_string())?
-            .snapshot(false, Duration::from_secs(60));
+            .map_err(|_| "配置锁失败".to_string())?
+            .mobile_settings();
+        let weather_snapshot = if display.show_weather {
+            Some(weather.snapshot(false))
+        } else {
+            None
+        };
+        let media_snapshot = if display.show_media {
+            Some(media.snapshot())
+        } else {
+            None
+        };
         let payload = json!({
             "hardware": hardware,
             "ai": ai,
+            "weather": weather_snapshot,
+            "media": media_snapshot,
+            "display": display,
             "lan": {
                 "running": true,
                 "requestCount": metrics.request_count.load(Ordering::Relaxed),
@@ -486,6 +541,10 @@ fn ip_rank(ip: Ipv4Addr) -> u8 {
     }
 }
 
+fn is_valid_token(token: &str) -> bool {
+    (16..=64).contains(&token.len()) && token.bytes().all(|byte| byte.is_ascii_alphanumeric())
+}
+
 fn unix_timestamp_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -526,5 +585,12 @@ mod tests {
     fn private_addresses_are_ranked_before_public_addresses() {
         assert!(ip_rank(Ipv4Addr::new(192, 168, 1, 10)) < ip_rank(Ipv4Addr::new(8, 8, 8, 8)));
         assert!(ip_rank(Ipv4Addr::new(10, 0, 0, 8)) < ip_rank(Ipv4Addr::new(172, 32, 0, 1)));
+    }
+
+    #[test]
+    fn validates_remembered_lan_tokens() {
+        assert!(is_valid_token("0123456789abcdef0123456789abcdef"));
+        assert!(!is_valid_token("short"));
+        assert!(!is_valid_token("0123456789abcdef-invalid-symbol"));
     }
 }

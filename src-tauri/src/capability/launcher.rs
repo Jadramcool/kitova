@@ -65,6 +65,20 @@ pub struct LauncherQueryResponse {
     pub errors: Vec<LauncherProviderError>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LauncherProviderKind {
+    #[default]
+    Webview,
+    Native,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeProviderDescriptor {
+    pub plugin_id: String,
+    pub plugin_name: String,
+    pub provider_name: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LauncherProviderRegistration {
     pub registration_id: u64,
@@ -82,6 +96,7 @@ pub struct LauncherProviderRegistration {
 pub struct LauncherActivationTarget {
     pub key: String,
     pub query_id: String,
+    pub is_native: bool,
     pub registration_id: u64,
     pub plugin_id: String,
     pub plugin_name: String,
@@ -119,6 +134,7 @@ enum ProviderStatus {
 
 #[derive(Debug, Clone)]
 struct ActiveProvider {
+    kind: LauncherProviderKind,
     registration: LauncherProviderRegistration,
     status: ProviderStatus,
 }
@@ -419,6 +435,7 @@ impl LauncherProviderStore {
         let cancellations = active
             .providers
             .iter()
+            .filter(|provider| provider.kind == LauncherProviderKind::Webview)
             .map(|provider| cancellation_for(&active.query_id, &provider.registration))
             .collect();
         self.changed.notify_all();
@@ -427,9 +444,24 @@ impl LauncherProviderStore {
 
     pub fn begin_query(
         &self,
-        _query: String,
+        query: String,
         providers: Vec<LauncherProviderRegistration>,
     ) -> (String, Vec<LauncherCancellation>) {
+        let (query_id, cancellations, _) =
+            self.begin_query_with_native(query, providers, Vec::new());
+        (query_id, cancellations)
+    }
+
+    pub fn begin_query_with_native(
+        &self,
+        _query: String,
+        providers: Vec<LauncherProviderRegistration>,
+        native_providers: Vec<NativeProviderDescriptor>,
+    ) -> (
+        String,
+        Vec<LauncherCancellation>,
+        Vec<LauncherProviderRegistration>,
+    ) {
         let mut state = lock_state(&self.state);
         let cancellations = state
             .active
@@ -438,12 +470,13 @@ impl LauncherProviderStore {
                 active
                     .providers
                     .iter()
+                    .filter(|provider| provider.kind == LauncherProviderKind::Webview)
                     .map(|provider| cancellation_for(&active.query_id, &provider.registration))
                     .collect()
             })
             .unwrap_or_default();
         let query_id = next_query_id(self, &mut state);
-        let active_providers = providers
+        let mut active_providers: Vec<ActiveProvider> = providers
             .into_iter()
             .filter_map(|registration| {
                 state
@@ -456,11 +489,34 @@ impl LauncherProviderStore {
                     })
                     .cloned()
                     .map(|registration| ActiveProvider {
+                        kind: LauncherProviderKind::Webview,
                         registration,
                         status: ProviderStatus::Pending,
                     })
             })
             .collect();
+        let mut assigned_native = Vec::with_capacity(native_providers.len());
+        for descriptor in native_providers {
+            state.registration_sequence = state.registration_sequence.wrapping_add(1);
+            let reg_id = state.registration_sequence;
+            let registration = LauncherProviderRegistration {
+                registration_id: reg_id,
+                plugin_id: descriptor.plugin_id.clone(),
+                plugin_name: descriptor.plugin_name,
+                provider_name: descriptor.provider_name,
+                window_label: format!("native:{}", descriptor.plugin_id),
+                page_url: String::new(),
+                window_url: String::new(),
+                feature_id: None,
+                page_token: format!("native-{reg_id}"),
+            };
+            assigned_native.push(registration.clone());
+            active_providers.push(ActiveProvider {
+                kind: LauncherProviderKind::Native,
+                registration,
+                status: ProviderStatus::Pending,
+            });
+        }
         state.active = Some(ActiveQuery {
             query_id: query_id.clone(),
             providers: active_providers,
@@ -470,7 +526,7 @@ impl LauncherProviderStore {
             timed_out: false,
         });
         self.changed.notify_all();
-        (query_id, cancellations)
+        (query_id, cancellations, assigned_native)
     }
 
     pub fn wait_for_query(&self, query_id: &str, timeout: Duration) -> LauncherWaitOutcome {
@@ -526,8 +582,49 @@ impl LauncherProviderStore {
         page_url: &str,
         items: Vec<LauncherResultInput>,
     ) -> Result<(), String> {
+        self.complete_provider_inner(
+            LauncherProviderKind::Webview,
+            query_id,
+            registration_id,
+            page_token,
+            page_url,
+            None,
+            items,
+        )
+    }
+
+    pub fn complete_native_provider(
+        &self,
+        query_id: &str,
+        registration_id: u64,
+        provider_name: Option<String>,
+        items: Vec<LauncherResultInput>,
+    ) -> Result<(), String> {
+        let page_token = format!("native-{registration_id}");
+        self.complete_provider_inner(
+            LauncherProviderKind::Native,
+            query_id,
+            registration_id,
+            &page_token,
+            "",
+            provider_name,
+            items,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn complete_provider_inner(
+        &self,
+        expected_kind: LauncherProviderKind,
+        query_id: &str,
+        registration_id: u64,
+        page_token: &str,
+        page_url: &str,
+        provider_name_override: Option<String>,
+        items: Vec<LauncherResultInput>,
+    ) -> Result<(), String> {
         let mut state = lock_state(&self.state);
-        let registration = {
+        let mut registration = {
             let active = state
                 .active
                 .as_ref()
@@ -542,14 +639,15 @@ impl LauncherProviderStore {
                 .providers
                 .iter()
                 .find(|provider| {
-                    provider.registration.registration_id == registration_id
+                    provider.kind == expected_kind
+                        && provider.registration.registration_id == registration_id
                         && provider.registration.page_token == page_token
                         && provider.status == ProviderStatus::Pending
                 })
                 .map(|provider| provider.registration.clone())
                 .ok_or_else(|| "provider 注册已失效或响应重复".to_string())?
         };
-        if registration.page_url != page_url {
+        if expected_kind == LauncherProviderKind::Webview && registration.page_url != page_url {
             return self.fail_provider_locked(
                 &mut state,
                 query_id,
@@ -557,6 +655,12 @@ impl LauncherProviderStore {
                 page_token,
                 "provider 页面 URL 已变化",
             );
+        }
+        if let Some(custom_name) = provider_name_override {
+            let trimmed = custom_name.trim();
+            if !trimmed.is_empty() && trimmed.len() <= MAX_PROVIDER_NAME_BYTES {
+                registration.provider_name = trimmed.to_string();
+            }
         }
         if items.len() > MAX_RESULTS_PER_PROVIDER {
             return self.fail_provider_locked(
@@ -627,6 +731,7 @@ impl LauncherProviderStore {
             let target = LauncherActivationTarget {
                 key: key.clone(),
                 query_id: query_id.to_string(),
+                is_native: expected_kind == LauncherProviderKind::Native,
                 registration_id,
                 plugin_id: registration.plugin_id.clone(),
                 plugin_name: registration.plugin_name.clone(),
@@ -664,6 +769,29 @@ impl LauncherProviderStore {
         }
         self.changed.notify_all();
         Ok(())
+    }
+
+    pub fn fail_native_provider(
+        &self,
+        query_id: &str,
+        registration_id: u64,
+        message: impl Into<String>,
+    ) -> Result<(), String> {
+        let mut state = lock_state(&self.state);
+        let page_token = format!("native-{registration_id}");
+        {
+            let active = state
+                .active
+                .as_ref()
+                .ok_or_else(|| "当前没有活动查询".to_string())?;
+            if active.query_id != query_id {
+                return Err("查询已被新查询替换".to_string());
+            }
+            if active.timed_out {
+                return Err("查询已超时".to_string());
+            }
+        }
+        self.fail_provider_locked(&mut state, query_id, registration_id, &page_token, message)
     }
 
     pub fn fail_provider(
@@ -1198,5 +1326,44 @@ mod tests {
         let key = &response.results[0].key;
         assert_eq!(key.len(), KEY_HEX_BYTES);
         assert!(key.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn native_provider_completes_query_with_opaque_target_and_supersedes_old_query() {
+        let store = LauncherProviderStore::default();
+        let (query_id, cancellations, native_regs) = store.begin_query_with_native(
+            "report".to_string(),
+            Vec::new(),
+            vec![NativeProviderDescriptor {
+                plugin_id: "local-search".to_string(),
+                plugin_name: "本地搜索".to_string(),
+                provider_name: "本地搜索".to_string(),
+            }],
+        );
+        assert!(cancellations.is_empty());
+        assert_eq!(native_regs.len(), 1);
+        let reg = &native_regs[0];
+
+        store
+            .complete_native_provider(
+                &query_id,
+                reg.registration_id,
+                Some("本地搜索".to_string()),
+                vec![item("lsp-1")],
+            )
+            .unwrap();
+        let response = done_response(store.wait_for_query(&query_id, Duration::from_millis(100)));
+        assert_eq!(response.results.len(), 1);
+        let target = store.activation_target(&response.results[0].key).unwrap();
+        assert!(target.is_native);
+        assert_eq!(target.plugin_id, "local-search");
+        assert_eq!(target.item_id, "lsp-1");
+
+        let (next_query, _, _) =
+            store.begin_query_with_native("other".to_string(), Vec::new(), Vec::new());
+        assert_ne!(next_query, query_id);
+        assert!(store
+            .complete_native_provider(&query_id, reg.registration_id, None, vec![item("late")])
+            .is_err());
     }
 }

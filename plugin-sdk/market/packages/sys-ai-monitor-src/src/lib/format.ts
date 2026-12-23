@@ -76,3 +76,24 @@ export function clampPercent(value: number | null | undefined): number {
   if (value === null || value === undefined || !Number.isFinite(value)) return 0;
   return Math.min(100, Math.max(0, value));
 }
+
+export function formatDuration(seconds: number | null | undefined): string {
+  if (seconds === null || seconds === undefined || !Number.isFinite(seconds) || seconds < 0) {
+    return "00:00";
+  }
+  const mins = Math.floor(seconds / 60);
+  const secs = Math.floor(seconds % 60);
+  return String(mins).padStart(2, "0") + ":" + String(secs).padStart(2, "0");
+}
+
+export function formatCompactReset(value: string | null | undefined, now = Date.now()): string {
+  if (!value) return "";
+  const target = Date.parse(value);
+  if (!Number.isFinite(target)) return "";
+  const deltaMins = Math.max(0, Math.round((target - now) / 60_000));
+  if (deltaMins <= 1) return "即将重置";
+  if (deltaMins < 60) return String(deltaMins) + "m";
+  const hours = Math.round(deltaMins / 60);
+  if (hours < 48) return String(hours) + "h";
+  return String(Math.round(hours / 24)) + "d";
+}

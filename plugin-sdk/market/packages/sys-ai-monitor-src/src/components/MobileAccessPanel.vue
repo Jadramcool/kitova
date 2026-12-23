@@ -1,19 +1,48 @@
 <script setup lang="ts">
 import { computed, shallowRef, watch } from "vue";
 import { formatTime } from "../lib/format";
-import type { LanSnapshot } from "../types";
+import type {
+  LanSettings,
+  LanSnapshot,
+  MobileDisplaySettings,
+  OledProtectionMode,
+  ProcessLayoutMode,
+} from "../types";
 
 const props = defineProps<{
   lan: LanSnapshot;
   busy: boolean;
+  mobileSettings: MobileDisplaySettings;
+  lanSettings: LanSettings;
 }>();
 
 const emit = defineEmits<{
   start: [port: number];
   stop: [];
+  rotateToken: [];
   copy: [text: string];
   refresh: [];
+  updateMobile: [settings: MobileDisplaySettings];
+  updateLan: [settings: LanSettings];
 }>();
+
+function patchMobile(patch: Partial<MobileDisplaySettings>) {
+  emit("updateMobile", { ...props.mobileSettings, ...patch });
+}
+
+function patchLan(patch: Partial<LanSettings>) {
+  emit("updateLan", { ...props.lanSettings, ...patch });
+}
+
+function setProcessLayout(event: Event) {
+  const value = (event.target as HTMLSelectElement).value as ProcessLayoutMode;
+  patchMobile({ processLayout: value });
+}
+
+function setOledProtection(event: Event) {
+  const value = (event.target as HTMLSelectElement).value as OledProtectionMode;
+  patchMobile({ oledProtection: value });
+}
 
 const port = shallowRef(props.lan.port || 19288);
 
@@ -47,7 +76,8 @@ function copyUrl() {
         <p class="eyebrow">LAN COMPANION VIEW</p>
         <h2 id="mobile-title">手机局域网访问</h2>
         <p>
-          将同一 Wi-Fi 下的手机变成实时监控副屏。服务只在当前插件窗口打开期间运行，关闭插件即停止。
+          将同一 Wi-Fi 下的手机变成实时监控副屏。开启后台保活后，关闭本窗口仍可在后台持续服务，直到手动停止或退出
+          Kitova。
         </p>
       </div>
       <button
@@ -96,8 +126,8 @@ function copyUrl() {
         </div>
         <div>
           <span class="check-mark" aria-hidden="true">02</span>
-          <strong>随机访问令牌</strong>
-          <p>每次启动生成新令牌，停止服务后旧二维码立即失效。</p>
+          <strong>独立访问令牌</strong>
+          <p>支持每次随机令牌，或本地加密记住令牌以实现重启免扫码，随时可一键重置。</p>
         </div>
         <div>
           <span class="check-mark" aria-hidden="true">03</span>
@@ -139,7 +169,12 @@ function copyUrl() {
             <p class="eyebrow">DIRECT URL</p>
             <h3>局域网地址</h3>
           </div>
-          <button type="button" @click="copyUrl">复制地址</button>
+          <div class="connection-actions">
+            <button type="button" class="secondary-inline" :disabled="busy" @click="emit('rotateToken')">
+              重置令牌
+            </button>
+            <button type="button" @click="copyUrl">复制地址</button>
+          </div>
         </header>
 
         <div class="url-field">
@@ -172,6 +207,88 @@ function copyUrl() {
         </div>
       </article>
     </div>
+
+    <article class="display-card">
+      <header>
+        <div>
+          <p class="eyebrow">BACKGROUND & AUTOSTART</p>
+          <h3>后台运行与自启</h3>
+        </div>
+        <span>仅保留约 15 MB 原生采样服务，关闭桌面窗口不占用 WebView 内存</span>
+      </header>
+      <div class="background-grid">
+        <label class="display-toggle">
+          <input
+            type="checkbox"
+            :checked="lanSettings.keepAliveOnClose"
+            @change="patchLan({ keepAliveOnClose: ($event.target as HTMLInputElement).checked })"
+          />
+          <span>关闭窗口后后台保持手机访问</span>
+        </label>
+        <label class="display-toggle">
+          <input
+            type="checkbox"
+            :checked="lanSettings.autoStart"
+            @change="patchLan({ autoStart: ($event.target as HTMLInputElement).checked })"
+          />
+          <span>随 Kitova 启动自动开启手机访问</span>
+        </label>
+        <label class="display-toggle">
+          <input
+            type="checkbox"
+            :checked="lanSettings.rememberToken"
+            @change="patchLan({ rememberToken: ($event.target as HTMLInputElement).checked })"
+          />
+          <span>记住访问令牌（重启免重扫码）</span>
+        </label>
+      </div>
+      <p class="background-note">
+        开启 Kitova 托盘「开机自启」后，电脑开机即可直接由手机连入；令牌保存在本机 DPAPI
+        加密存储中，可随时点「重置令牌」作废旧二维码。
+      </p>
+    </article>
+
+    <article class="display-card">
+      <header>
+        <div>
+          <p class="eyebrow">OLED COMPANION DISPLAY</p>
+          <h3>手机副屏显示与防烧屏</h3>
+        </div>
+        <span>修改后自动同步到手机局域网视图</span>
+      </header>
+      <div class="display-grid">
+        <label class="display-field">
+          <span>进程榜布局</span>
+          <select :value="mobileSettings.processLayout" @change="setProcessLayout">
+            <option value="split">双列并排（CPU | 内存）</option>
+            <option value="merged">单卡切换（CPU / 内存）</option>
+          </select>
+        </label>
+        <label class="display-field">
+          <span>OLED 防烧屏强度</span>
+          <select :value="mobileSettings.oledProtection" @change="setOledProtection">
+            <option value="standard">标准（30s 位移 + 60s 降亮）</option>
+            <option value="strict">强效（30s 位移 + 30s 深降亮）</option>
+          </select>
+        </label>
+        <label class="display-toggle">
+          <input
+            type="checkbox"
+            :checked="mobileSettings.showWeather"
+            @change="patchMobile({ showWeather: ($event.target as HTMLInputElement).checked })"
+          />
+          <span>显示实时天气</span>
+        </label>
+        <label class="display-toggle">
+          <input
+            type="checkbox"
+            :checked="mobileSettings.showMedia"
+            @change="patchMobile({ showMedia: ($event.target as HTMLInputElement).checked })"
+          />
+          <span>显示正在播放音乐</span>
+        </label>
+      </div>
+    </article>
   </section>
 </template>
 
@@ -558,6 +675,18 @@ function copyUrl() {
   border: 1px solid color-mix(in srgb, var(--kt-accent) 28%, var(--kt-border));
 }
 
+.connection-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--kt-space-2);
+}
+
+.connection-card header button.secondary-inline {
+  color: var(--kt-text);
+  background: var(--kt-surface-subtle);
+  border-color: var(--kt-border);
+}
+
 .url-field input {
   font-family: var(--kt-font-mono);
   font-size: var(--kt-fs-xs);
@@ -631,6 +760,92 @@ function copyUrl() {
   line-height: 1.5;
 }
 
+.display-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kt-space-3);
+  padding: var(--kt-space-4) var(--kt-space-5);
+  background: var(--kt-surface);
+  border: 1px solid var(--kt-border);
+  border-radius: var(--kt-radius-xl);
+  box-shadow: var(--kt-shadow-card);
+}
+
+.display-card header {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: var(--kt-space-3);
+}
+
+.display-card header h3 {
+  margin: 0;
+  color: var(--kt-text);
+  font-size: var(--kt-fs-lg);
+}
+
+.display-card header span {
+  color: var(--kt-text-muted);
+  font-size: var(--kt-fs-xs);
+}
+
+.display-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--kt-space-3);
+  align-items: end;
+}
+
+.background-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--kt-space-3);
+}
+
+.background-note {
+  margin: 0;
+  color: var(--kt-text-muted);
+  font-size: var(--kt-fs-xs);
+  line-height: 1.5;
+}
+
+.display-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.display-field span {
+  color: var(--kt-text-muted);
+  font-size: var(--kt-fs-xs);
+}
+
+.display-field select {
+  inline-size: 100%;
+  block-size: 36px;
+  padding: 0 10px;
+  color: var(--kt-text);
+  background: var(--kt-surface);
+  border: 1px solid var(--kt-border);
+  border-radius: var(--kt-radius-md);
+  font: inherit;
+  font-size: var(--kt-fs-sm);
+}
+
+.display-toggle {
+  block-size: 36px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  color: var(--kt-text);
+  background: var(--kt-surface-subtle);
+  border: 1px solid var(--kt-border);
+  border-radius: var(--kt-radius-md);
+  font-size: var(--kt-fs-sm);
+  cursor: pointer;
+}
+
 @media (max-width: 900px) {
   .access-online {
     grid-template-columns: 1fr;
@@ -638,6 +853,11 @@ function copyUrl() {
 
   .security-grid {
     grid-template-columns: 1fr;
+  }
+
+  .display-grid,
+  .background-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
@@ -649,6 +869,11 @@ function copyUrl() {
   }
 
   .activity-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .display-grid,
+  .background-grid {
     grid-template-columns: 1fr;
   }
 }

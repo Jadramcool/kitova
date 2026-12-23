@@ -33,6 +33,8 @@ pub struct TaskConfig {
     #[serde(default)]
     pub version: Option<String>,
     #[serde(default)]
+    pub build_number: Option<String>,
+    #[serde(default)]
     pub artifact_prefix: Option<String>,
     #[serde(default)]
     pub artifact_name: Option<String>,
@@ -126,8 +128,12 @@ impl TaskManager {
         }
 
         if config.kind == "build" {
-            let (_, version, _) = crate::parse_pubspec(&project.join("pubspec.yaml"));
-            config.version = Some(version);
+            let (_, pubspec_version, _) = crate::parse_pubspec(&project.join("pubspec.yaml"));
+            let effective_version = crate::package::apply_build_number_override(
+                &pubspec_version,
+                config.build_number.as_deref(),
+            )?;
+            config.version = Some(effective_version);
             let already_running = self
                 .tasks
                 .lock()
@@ -301,21 +307,7 @@ fn build_command(project: &Path, config: &TaskConfig) -> Result<PreparedCommand,
             append_pubspec_version_args(&mut args, target, version);
         }
         if matches!(target, "apk" | "appbundle") {
-            if !args
-                .iter()
-                .any(|arg| arg == "--android-skip-build-dependency-validation")
-                && crate::android_compat::dependency_validation_bypass_reason(&sdk, project)
-                    .is_some()
-            {
-                args.push("--android-skip-build-dependency-validation".into());
-            }
-            if !args
-                .iter()
-                .any(|arg| arg == "--android-project-arg=kotlin.incremental=false")
-                && crate::android_compat::should_disable_kotlin_incremental(project)
-            {
-                args.push("--android-project-arg=kotlin.incremental=false".into());
-            }
+            crate::android_compat::append_android_compat_args(&mut args, &sdk, project);
         }
         command.args(&args).envs(environment_for_sdk(&sdk)?);
         let text = format!("flutter {}", args.join(" "));
@@ -431,7 +423,7 @@ fn strip_package_version_overrides(args: &[String]) -> Vec<String> {
 }
 
 fn append_pubspec_version_args(args: &mut Vec<String>, target: &str, version: &str) {
-    if !matches!(target, "apk" | "appbundle" | "ios" | "ipa") {
+    if !matches!(target, "apk" | "appbundle" | "ios" | "ipa" | "windows") {
         return;
     }
     let version = version.trim();
@@ -583,7 +575,7 @@ fn finalize_artifact(task: &Task, artifact: String) -> Result<String, String> {
         Some(format!(
             "{}-{}",
             prefix.trim_end_matches('-'),
-            package_version_file_name(version)
+            crate::package::package_version_file_name(version)
         ))
     } else {
         task.config
@@ -616,27 +608,6 @@ fn finalize_artifact(task: &Task, artifact: String) -> Result<String, String> {
     Ok(destination.to_string_lossy().into_owned())
 }
 
-fn package_version_file_name(version: &str) -> String {
-    let trimmed = version.trim();
-    let separator = trimmed.find('+');
-    let build_name = separator
-        .map(|index| trimmed[..index].trim())
-        .unwrap_or(trimmed);
-    let build_name = if build_name.is_empty() {
-        "0.0.0"
-    } else {
-        build_name
-    };
-    let build_number = separator
-        .map(|index| trimmed[index + 1..].trim())
-        .unwrap_or("");
-    if build_number.is_empty() {
-        build_name.to_string()
-    } else {
-        format!("{build_name}.{build_number}")
-    }
-}
-
 fn renamed_artifact_path(source: &Path, stem: &str) -> Option<PathBuf> {
     let extension = source.extension().and_then(|value| value.to_str())?;
     if !matches!(
@@ -645,31 +616,11 @@ fn renamed_artifact_path(source: &Path, stem: &str) -> Option<PathBuf> {
     ) {
         return None;
     }
-    Some(source.with_file_name(format!("{}.{}", safe_artifact_stem(stem), extension)))
-}
-
-fn safe_artifact_stem(value: &str) -> String {
-    let cleaned: String = value
-        .chars()
-        .map(|character| {
-            if character.is_control()
-                || matches!(
-                    character,
-                    '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*'
-                )
-            {
-                '_'
-            } else {
-                character
-            }
-        })
-        .collect();
-    let value = cleaned.trim().trim_end_matches(['.', ' ']);
-    if value.is_empty() {
-        "Flutter-App".into()
-    } else {
-        value.to_string()
-    }
+    Some(source.with_file_name(format!(
+        "{}.{}",
+        crate::package::safe_file_stem(stem),
+        extension
+    )))
 }
 
 fn extract_built_path(text: &str, project_path: &str) -> Option<String> {
@@ -858,6 +809,7 @@ internal val errorKGPVersion: Version = Version(2, 2, 20)
             args: vec!["--release".into()],
             output_directory: None,
             version: Some("1.0.0+1".into()),
+            build_number: None,
             artifact_prefix: None,
             artifact_name: None,
         };
@@ -884,21 +836,21 @@ internal val errorKGPVersion: Version = Version(2, 2, 20)
     #[test]
     fn derives_delivery_name_from_pubspec_version_and_prefix() {
         assert_eq!(
-            package_version_file_name("0.9.9+26111010"),
+            crate::package::package_version_file_name("0.9.9+26111010"),
             "0.9.9.26111010"
         );
         assert_eq!(
             format!(
                 "{}-{}",
                 "魔方管家-preview",
-                package_version_file_name("0.9.9+26111010")
+                crate::package::package_version_file_name("0.9.9+26111010")
             ),
             "魔方管家-preview-0.9.9.26111010"
         );
     }
 
     #[test]
-    fn enforces_pubspec_version_over_custom_build_arguments() {
+    fn enforces_effective_version_for_mobile_and_windows_targets() {
         let stripped = strip_package_version_overrides(&[
             "--release".into(),
             "--build-name".into(),
@@ -909,7 +861,7 @@ internal val errorKGPVersion: Version = Version(2, 2, 20)
         ]);
         assert_eq!(stripped, vec!["--release", "--dart-define=ENV=preview"]);
 
-        let mut args = stripped;
+        let mut args = stripped.clone();
         append_pubspec_version_args(&mut args, "apk", "0.9.9+26111010");
         assert_eq!(
             args,
@@ -920,6 +872,20 @@ internal val errorKGPVersion: Version = Version(2, 2, 20)
                 "0.9.9",
                 "--build-number",
                 "26111010",
+            ]
+        );
+
+        let mut win_args = stripped;
+        append_pubspec_version_args(&mut win_args, "windows", "0.9.9+26121920");
+        assert_eq!(
+            win_args,
+            vec![
+                "--release",
+                "--dart-define=ENV=preview",
+                "--build-name",
+                "0.9.9",
+                "--build-number",
+                "26121920",
             ]
         );
     }

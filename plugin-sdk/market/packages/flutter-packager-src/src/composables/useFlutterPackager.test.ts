@@ -6,9 +6,13 @@ const apiMocks = vi.hoisted(() => ({
   loadStore: vi.fn(),
   saveStore: vi.fn(),
   scanProjects: vi.fn(),
+  refreshArtifacts: vi.fn(),
   pickFolder: vi.fn(),
   resolveSdk: vi.fn(),
   listSdks: vi.fn().mockResolvedValue([]),
+  listDevices: vi.fn().mockResolvedValue({ devices: [], sdk: { path: "", source: "", version: "" } }),
+  sessionList: vi.fn().mockResolvedValue({ sessions: [] }),
+  taskList: vi.fn().mockResolvedValue({ tasks: [] }),
 }));
 
 vi.mock("../api", () => ({ api: apiMocks }));
@@ -41,6 +45,7 @@ describe("useFlutterPackager startup", () => {
       version: 1,
       roots: [defaultRoot, otherRoot],
       selectedRoot: defaultRoot,
+      activeTab: "package",
       commandsByProject: {},
       selectedCommandByProject: {},
       defaultCommandByProject: {},
@@ -89,9 +94,21 @@ describe("useFlutterPackager startup", () => {
 
     expect(apiMocks.scanProjects).toHaveBeenCalledTimes(1);
     expect(apiMocks.scanProjects).toHaveBeenCalledWith(defaultRoot);
+    expect(apiMocks.listDevices).not.toHaveBeenCalled();
+    expect(kit.activeTab.value).toBe("package");
     expect(kit.activeRootPath.value).toBe(defaultRoot);
     expect(kit.selectedProject.value?.path).toBe(defaultRoot);
     expect(kit.notice.value).toBe("");
+
+    const generated = kit.generateBuildNumber();
+    expect(generated).toMatch(/^\d{8}$/);
+    expect(kit.effectiveProjectVersion.value).toBe(`1.0.0+${generated}`);
+    expect(kit.store).not.toHaveProperty("buildNumberOverrideByProject");
+    kit.resetBuildNumberOverride();
+    expect(kit.buildNumberOverride.value).toBe("");
+
+    kit.setTab("git");
+    expect(kit.store.activeTab).toBe("git");
 
     kit.setDefaultCommand("web-release");
     kit.updateInstallerConfig({

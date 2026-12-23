@@ -124,7 +124,7 @@ const showSection = computed(
   padding: 6px 8px;
   color: var(--kt-danger);
   background: var(--kt-danger-soft);
-  border: 1px solid color-mix(in srgb, var(--kt-danger) 35%, var(--kt-border));
+  border: 0;
   border-radius: var(--kt-radius-sm);
   font-size: var(--kt-fs-xs);
 }
@@ -148,20 +148,33 @@ const showSection = computed(
   padding: 7px 10px;
   color: var(--kt-text);
   text-align: left;
-  background: var(--kt-surface-2);
-  border: 1px solid var(--kt-border);
+  background: color-mix(in srgb, var(--kt-surface-2) 72%, transparent);
+  border: 1px solid transparent;
   border-radius: var(--kt-radius-md);
+  box-shadow: 0 1px 4px color-mix(in srgb, var(--kt-text) 5%, transparent);
   cursor: pointer;
+  transition:
+    background var(--kt-dur-fast) var(--kt-ease),
+    border-color var(--kt-dur-fast) var(--kt-ease),
+    box-shadow var(--kt-dur-fast) var(--kt-ease);
 }
 
 .launcher-result-row:hover {
   background: var(--kt-surface-hover);
-  border-color: var(--kt-border-strong);
+  border-color: transparent;
+  box-shadow: 0 4px 12px -2px color-mix(in srgb, var(--kt-text) 7%, transparent);
 }
 
 .launcher-result-row.selected {
-  background: var(--kt-accent-soft);
-  border-color: var(--kt-accent);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--kt-accent) 16%, transparent),
+    color-mix(in srgb, var(--kt-accent) 9%, transparent)
+  );
+  border-color: transparent;
+  box-shadow:
+    0 6px 18px -4px color-mix(in srgb, var(--kt-accent) 24%, transparent),
+    inset 0 1px 8px color-mix(in srgb, #ffffff 36%, transparent);
 }
 
 .launcher-result-row.stale {
@@ -219,7 +232,8 @@ const showSection = computed(
   display: grid;
   place-items: center;
   color: var(--kt-text-muted);
-  border: 1px dashed var(--kt-border);
+  background: color-mix(in srgb, var(--kt-surface-2) 55%, transparent);
+  border: 0;
   border-radius: var(--kt-radius-md);
   font-size: var(--kt-fs-xs);
 }

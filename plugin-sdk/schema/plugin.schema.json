@@ -58,17 +58,22 @@
     },
     "launcherProvider": {
       "type": "object",
-      "description": "后台快捷面板 provider 页面（可选）。仅在插件 permissions 包含 launcher:provide，且插件已授权、启用、非加载失败时，宿主才会创建隐藏 provider 窗口",
+      "description": "后台快捷面板 provider 配置（可选）。支持两种模式：声明 native: true 由原生 sidecar 直接提供实时搜索与激活（零 WebView 进程）；或声明 entry 由宿主创建隐藏 provider 页面。插件须已授权、启用且声明 launcher:provide（native 模式还须声明 native 权限与 native.command）",
       "additionalProperties": false,
-      "required": ["entry"],
       "properties": {
         "entry": {
           "type": "string",
           "minLength": 1,
           "maxLength": 2048,
-          "description": "provider 页面入口，必须是插件目录内的相对路径；完整插件窗口打开时宿主会把同一窗口导航回正常 entry"
+          "description": "WebView provider 页面入口（相对路径）；native 为 true 时可省略"
+        },
+        "native": {
+          "type": "boolean",
+          "default": false,
+          "description": "是否由原生 sidecar 直接执行 launcher_query / launcher_activate，完全不启动后台隐藏 WebView"
         }
-      }
+      },
+      "anyOf": [{ "required": ["native"] }, { "required": ["entry"] }]
     },
     "hotkey": {
       "type": "string",
@@ -89,6 +94,12 @@
           "type": "string",
           "enum": ["native", "host", "custom"],
           "description": "窗口外壳：native 使用系统标题栏；host 由 Kitova 提供标题栏与 footer；custom 由插件页面自绘。缺省时按 decorations 兼容旧清单"
+        },
+        "themeSync": {
+          "type": "string",
+          "enum": ["mode-only", "follow-host", "custom"],
+          "default": "mode-only",
+          "description": "主程序主题与皮肤同步策略：mode-only（默认）仅同步深浅色；follow-host 完整同步深浅色、皮肤、背景透明参数与全量 --kt-* 令牌；custom 不自动注入样式，仅提供只读 KitovaTheme API"
         },
         "resizable": { "type": "boolean", "default": true }
       }
@@ -192,7 +203,7 @@
     },
     "native": {
       "type": "object",
-      "description": "原生 sidecar 进程（可选）。需声明 native 权限；首次调用时由宿主拉起，窗口销毁时回收",
+      "description": "原生 sidecar 进程（可选）。需声明 native 权限；首次调用时由宿主拉起，默认随窗口销毁回收；声明 keepAlive / autostart 时可按 sidecar 确认结果在后台保活或随宿主自启",
       "properties": {
         "command": {
           "type": "string",
@@ -202,6 +213,16 @@
           "type": "array",
           "items": { "type": "string" },
           "description": "启动参数"
+        },
+        "keepAlive": {
+          "type": "boolean",
+          "default": false,
+          "description": "窗口销毁后允许 sidecar 在后台保活（宿主会调用 background_status，仅返回 { keepAlive: true } 时保留）"
+        },
+        "autostart": {
+          "type": "boolean",
+          "default": false,
+          "description": "宿主启动时自动在后台拉起 sidecar 并调用 background_start（不创建 WebView，隐含 keepAlive）"
         }
       },
       "required": ["command"]

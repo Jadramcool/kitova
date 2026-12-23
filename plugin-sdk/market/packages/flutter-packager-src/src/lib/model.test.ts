@@ -14,6 +14,8 @@ import {
   packagingArtifactStem,
   packagingTarget,
   parsePackageVersion,
+  resolveEffectiveVersion,
+  generateTimestampBuildNumber,
   rootDisplayName,
   stripPackageVersionOverrides,
 } from "./model";
@@ -242,6 +244,9 @@ describe("flutter packager model", () => {
       androidTarget: "apk",
       iosTarget: "ipa",
       createWindowsInstaller: true,
+      noPub: false,
+      androidArm64Only: false,
+      windowsNsisCompression: "normal",
       args: "--release",
       outputDirectory: "",
       installerOutputDirectory: "installer/out",
@@ -280,24 +285,66 @@ describe("flutter packager model", () => {
     expect(config.androidTarget).toBe("apk");
     expect(config.iosTarget).toBe("ipa");
     expect(config.createWindowsInstaller).toBe(true);
+    expect(config.noPub).toBe(false);
+    expect(config.androidArm64Only).toBe(false);
+    expect(config.windowsNsisCompression).toBe("normal");
     expect(packagingTarget({ ...config, platform: "android", androidTarget: "appbundle" })).toBe(
       "appbundle",
     );
     expect(packagingTarget({ ...config, platform: "ios", iosTarget: "ios" })).toBe("ios");
-    expect(packagingArgs({ ...config, args: "--dart-define=ENV=qa" }, "1.2.3+4")).toEqual(
-      ["--release", "--dart-define=ENV=qa"],
-    );
+    expect(packagingArgs({ ...config, args: "--dart-define=ENV=qa" }, "1.2.3+4")).toEqual([
+      "--release",
+      "--dart-define=ENV=qa",
+      "--build-name",
+      "1.2.3",
+      "--build-number",
+      "4",
+    ]);
     expect(
       packagingArgs(
         {
           ...config,
           platform: "windows",
           createWindowsInstaller: true,
+          noPub: true,
           args: "--profile\n--dart-define=ENV=qa",
         },
-        "1.2.3+4",
+        "1.2.3+26121920",
       ),
-    ).toEqual(["--release", "--dart-define=ENV=qa"]);
+    ).toEqual([
+      "--release",
+      "--dart-define=ENV=qa",
+      "--no-pub",
+      "--build-name",
+      "1.2.3",
+      "--build-number",
+      "26121920",
+    ]);
+    expect(
+      packagingArgs(
+        {
+          ...config,
+          platform: "android",
+          androidArm64Only: true,
+          args: "--release",
+        },
+        "1.2.3+26121920",
+      ),
+    ).toEqual([
+      "--release",
+      "--target-platform",
+      "android-arm64",
+      "--build-name",
+      "1.2.3",
+      "--build-number",
+      "26121920",
+      "--dart-define=ENV=qa",
+    ]);
+    expect(generateTimestampBuildNumber(new Date(2026, 11, 19, 20, 45))).toBe("26121920");
+    expect(resolveEffectiveVersion("0.9.9+12", "26121920")).toBe("0.9.9+26121920");
+    expect(resolveEffectiveVersion("0.9.9+12", "")).toBe("0.9.9+12");
+    expect(normalizeStore({ activeTab: "package" }).activeTab).toBe("package");
+    expect(normalizeStore({ activeTab: "invalid" }).activeTab).toBe("debug");
     expect(parsePackageVersion("0.9.9+26111010")).toEqual({
       buildName: "0.9.9",
       buildNumber: "26111010",

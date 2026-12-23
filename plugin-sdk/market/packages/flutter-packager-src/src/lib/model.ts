@@ -2,8 +2,10 @@ import type {
   BuildCommand,
   FlutterProject,
   InstallerConfig,
+  NsisCompressionMode,
   PackagingEnvironmentProfile,
   PackagerStore,
+  PackagerTab,
 } from "../types";
 
 export const DEFAULT_ROOT = "";
@@ -256,6 +258,9 @@ export function defaultInstallerConfig(project: FlutterProject | null): Installe
     androidTarget: "apk",
     iosTarget: "ipa",
     createWindowsInstaller: true,
+    noPub: false,
+    androidArm64Only: false,
+    windowsNsisCompression: "normal",
     args: "--release",
     outputDirectory: "",
     installerOutputDirectory: "installer/out",
@@ -319,6 +324,10 @@ export function normalizeInstallerConfig(
       typeof source.createWindowsInstaller === "boolean"
         ? source.createWindowsInstaller
         : defaults.createWindowsInstaller,
+    noPub: typeof source.noPub === "boolean" ? source.noPub : false,
+    androidArm64Only:
+      typeof source.androidArm64Only === "boolean" ? source.androidArm64Only : false,
+    windowsNsisCompression: normalizeNsisCompression(source.windowsNsisCompression),
     args: typeof source.args === "string" ? source.args : defaults.args,
     outputDirectory:
       typeof source.outputDirectory === "string" ? source.outputDirectory : "",
@@ -369,6 +378,36 @@ function normalizePackagingEnvironments(
     };
   }
   return profiles;
+}
+
+function normalizeNsisCompression(value: unknown): NsisCompressionMode {
+  if (value === "fast" || value === "normal" || value === "solid") return value;
+  return "normal";
+}
+
+function normalizeActiveTab(value: unknown): PackagerTab {
+  if (value === "debug" || value === "package" || value === "git") return value;
+  return "debug";
+}
+
+/** Generate a build number using local YYMMDDHH (e.g. 2026-12-19 20:30 -> "26121920"). */
+export function generateTimestampBuildNumber(date = new Date()): string {
+  const yy = String(date.getFullYear() % 100).padStart(2, "0");
+  const mm = String(date.getMonth() + 1).padStart(2, "0");
+  const dd = String(date.getDate()).padStart(2, "0");
+  const hh = String(date.getHours()).padStart(2, "0");
+  return `${yy}${mm}${dd}${hh}`;
+}
+
+/** Compose effective version from pubspec version and optional non-persistent buildNumber override. */
+export function resolveEffectiveVersion(
+  pubspecVersion: string,
+  buildNumberOverride?: string | null,
+): string {
+  const parts = parsePackageVersion(pubspecVersion);
+  const override = (buildNumberOverride ?? "").trim();
+  if (!override) return pubspecVersion.trim();
+  return `${parts.buildName}+${override}`;
 }
 
 export function packagingTarget(config: InstallerConfig): string {
@@ -449,8 +488,18 @@ export function packagingArgs(
   } else if (!args.some((item) => ["--debug", "--profile", "--release"].includes(item))) {
     args.unshift("--release");
   }
-  if (config.platform !== "windows") {
-    const version = parsePackageVersion(projectVersion);
+  if (config.noPub && !args.includes("--no-pub")) {
+    args.push("--no-pub");
+  }
+  if (
+    config.platform === "android" &&
+    config.androidArm64Only &&
+    !args.some((item) => item === "--target-platform" || item.startsWith("--target-platform="))
+  ) {
+    args.push("--target-platform", "android-arm64");
+  }
+  const version = parsePackageVersion(projectVersion);
+  if (version.buildName) {
     args.push("--build-name", version.buildName);
     if (version.buildNumber && /^\d+$/.test(version.buildNumber)) {
       args.push("--build-number", version.buildNumber);
@@ -491,6 +540,7 @@ export function defaultStore(): PackagerStore {
     version: 1,
     roots: [],
     selectedRoot: "",
+    activeTab: "debug",
     commandsByProject: {},
     selectedCommandByProject: {},
     defaultCommandByProject: {},
@@ -531,6 +581,7 @@ export function normalizeStore(value: unknown): PackagerStore {
     version: 1,
     roots,
     selectedRoot,
+    activeTab: normalizeActiveTab(source.activeTab),
     commandsByProject: normalizeCommandsRecord(source.commandsByProject),
     selectedCommandByProject: normalizeStringRecord(source.selectedCommandByProject),
     defaultCommandByProject: normalizeStringRecord(source.defaultCommandByProject),

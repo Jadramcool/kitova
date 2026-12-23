@@ -115,21 +115,45 @@ function applyFallbackTheme(theme) {
 }
 
 function initTheme() {
-  const initialHostTheme = new URLSearchParams(window.location.search).get("kt_theme");
-  if (initialHostTheme === "dark" || initialHostTheme === "light") {
-    applyHostTheme(initialHostTheme);
-  } else {
-    applyFallbackTheme(themeMedia.matches ? "dark" : "light");
-  }
-  window.addEventListener("message", (event) => {
-    if (event.source !== window.parent) return;
-    const data = event.data;
-    if (data?.source === "kitova-host" && data.type === "theme") {
-      applyHostTheme(data.payload?.theme);
+  const themeBridge = window.KitovaTheme;
+  if (themeBridge) {
+    const snapshot = themeBridge.get();
+    if (snapshot) {
+      hostTheme = snapshot.theme === "dark" ? "dark" : "light";
+      themeBridge.apply();
     }
-  });
+    themeBridge.onChange((next) => {
+      if (next?.theme === "dark" || next?.theme === "light") {
+        hostTheme = next.theme;
+      }
+      themeBridge.apply();
+    });
+  }
+  if (!hostTheme) {
+    const params = new URLSearchParams(window.location.search);
+    const initialHostTheme = params.get("kt_theme");
+    const initialHostSkin = params.get("kt_skin");
+    if (initialHostTheme === "dark" || initialHostTheme === "light") {
+      applyHostTheme(initialHostTheme);
+    } else {
+      applyFallbackTheme(themeMedia.matches ? "dark" : "light");
+    }
+    if (
+      initialHostSkin === "default" ||
+      initialHostSkin === "acrylic" ||
+      initialHostSkin === "liquid-glass" ||
+      initialHostSkin === "custom"
+    ) {
+      document.documentElement.dataset.skin = initialHostSkin;
+    }
+  }
   window.addEventListener("kitova:theme", (event) => {
-    applyHostTheme(event.detail?.theme);
+    const detail = event.detail;
+    if (detail?.theme !== "dark" && detail?.theme !== "light") return;
+    hostTheme = detail.theme;
+    if (!window.KitovaTheme || detail.policy !== "follow-host") {
+      applyHostTheme(detail.theme);
+    }
   });
   if (!pluginWindow && !hostCore) return;
   (pluginWindow?.theme?.() ?? windowCommand("theme"))

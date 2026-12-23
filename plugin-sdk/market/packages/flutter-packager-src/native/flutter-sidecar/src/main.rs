@@ -5,6 +5,7 @@
 
 mod adb;
 mod android_compat;
+mod capture;
 mod dap;
 mod launch;
 mod log;
@@ -18,30 +19,54 @@ mod task;
 mod test_discovery;
 
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::fs;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 use walkdir::WalkDir;
+
+const DEVICES_CACHE_TTL: Duration = Duration::from_secs(8);
+
+struct CachedDevices {
+    sdk_root: PathBuf,
+    fetched_at: Instant,
+    response: Value,
+}
+
+fn devices_cache() -> &'static Mutex<Option<CachedDevices>> {
+    static CACHE: OnceLock<Mutex<Option<CachedDevices>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(None))
+}
 
 fn main() {
     eprintln!("[flutter-sidecar] 已启动，等待 JSON-RPC 请求…");
     let stdin = std::io::stdin();
-    let stdout = std::io::stdout();
+    let stdout = Arc::new(Mutex::new(std::io::stdout()));
     for line in stdin.lock().lines() {
         let Ok(line) = line else { break };
         if line.trim().is_empty() {
             continue;
         }
-        let Some(response) = handle_line(&line) else {
-            continue;
-        };
-        let mut out = stdout.lock();
-        let _ = writeln!(out, "{response}");
-        let _ = out.flush();
+        let stdout = Arc::clone(&stdout);
+        // Dispatch each RPC on its own worker thread so slow operations
+        // (list_devices, git, adb, pick_folder, scan_projects) never block
+        // fast polls and trigger the host's 5s RPC timeout kill-switch.
+        std::thread::spawn(move || {
+            let Some(response) = handle_line(&line) else {
+                return;
+            };
+            if let Ok(mut out) = stdout.lock() {
+                let _ = writeln!(out, "{response}");
+                let _ = out.flush();
+            }
+        });
     }
     task::cleanup();
     session::cleanup();
+    capture::cleanup();
 }
 
 fn handle_line(line: &str) -> Option<String> {
@@ -80,6 +105,7 @@ fn dispatch(method: &str, params: Value) -> Result<Value, String> {
         }
         "launch_config_import" => launch::import(params),
         "scan_projects" => scan_projects(params),
+        "refresh_artifacts" => refresh_artifacts(params),
         "task_start" => task::start_task(params),
         "task_poll" => task::poll_task(params),
         "task_cancel" => task::cancel_task(params),
@@ -117,6 +143,21 @@ fn dispatch(method: &str, params: Value) -> Result<Value, String> {
         "package_cancel" => package::cancel(params),
         "artifact_archive" => package::archive(params),
         "artifact_delete" => package::delete(params),
+        "capture_status" => capture::status(params),
+        "capture_list_devices" => capture::list_devices(params),
+        "capture_connect_device" => capture::connect_device(params),
+        "capture_probe_device" => capture::probe_device(params),
+        "capture_start" => capture::start(params),
+        "capture_stop" => capture::stop(params),
+        "capture_poll" => capture::poll(params),
+        "capture_detail" => capture::detail(params),
+        "capture_clear" => capture::clear(params),
+        "capture_export" => capture::export_flows(params),
+        "capture_cert_info" => capture::cert_info(params),
+        "capture_cert_push" => capture::cert_push(params),
+        "capture_cleanup_device" => capture::cleanup_device(params),
+        "capture_check_project_hooks" => capture::check_project_hooks(params),
+        "capture_diag_log" => capture::diag_log(params),
         "reveal_path" => reveal_path(params),
         other => Err(format!("method not found: {other}")),
     }
@@ -138,6 +179,42 @@ fn pick_folder(title: &str) -> Result<Value, String> {
     }))
 }
 
+fn strip_yaml_comment(value: &str) -> &str {
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut escaped = false;
+    for (index, ch) in value.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if in_double && ch == '\\' {
+            escaped = true;
+            continue;
+        }
+        if ch == '\'' && !in_double {
+            in_single = !in_single;
+        } else if ch == '"' && !in_single {
+            in_double = !in_double;
+        } else if ch == '#'
+            && !in_single
+            && !in_double
+            && (index == 0 || value.as_bytes()[index - 1].is_ascii_whitespace())
+        {
+            return &value[..index];
+        }
+    }
+    value
+}
+
+fn unquote_yaml_scalar(value: &str) -> String {
+    strip_yaml_comment(value)
+        .trim()
+        .trim_matches('"')
+        .trim_matches('\'')
+        .to_string()
+}
+
 pub(crate) fn parse_pubspec(path: &Path) -> (String, String, String) {
     let mut name = path
         .parent()
@@ -148,25 +225,37 @@ pub(crate) fn parse_pubspec(path: &Path) -> (String, String, String) {
     let mut version = String::new();
     let mut description = String::new();
     if let Ok(text) = fs::read_to_string(path) {
+        let mut saw_name = false;
+        let mut saw_version = false;
+        let mut saw_description = false;
         for line in text.lines() {
-            if let Some(value) = line.strip_prefix("name:") {
-                name = value
-                    .trim()
-                    .trim_matches('"')
-                    .trim_matches('\'')
-                    .to_string();
-            } else if let Some(value) = line.strip_prefix("version:") {
-                version = value
-                    .trim()
-                    .trim_matches('"')
-                    .trim_matches('\'')
-                    .to_string();
-            } else if let Some(value) = line.strip_prefix("description:") {
-                description = value
-                    .trim()
-                    .trim_matches('"')
-                    .trim_matches('\'')
-                    .to_string();
+            // Only read top-level keys (no leading whitespace); ignore nested keys
+            // under dependencies / flutter / etc.
+            if line.starts_with(char::is_whitespace) || line.trim_start().starts_with('#') {
+                continue;
+            }
+            if !saw_name {
+                if let Some(value) = line.strip_prefix("name:") {
+                    name = unquote_yaml_scalar(value);
+                    saw_name = true;
+                    continue;
+                }
+            }
+            if !saw_version {
+                if let Some(value) = line.strip_prefix("version:") {
+                    version = unquote_yaml_scalar(value);
+                    saw_version = true;
+                    continue;
+                }
+            }
+            if !saw_description {
+                if let Some(value) = line.strip_prefix("description:") {
+                    description = unquote_yaml_scalar(value);
+                    saw_description = true;
+                }
+            }
+            if saw_name && saw_version && saw_description {
+                break;
             }
         }
     }
@@ -174,9 +263,10 @@ pub(crate) fn parse_pubspec(path: &Path) -> (String, String, String) {
 }
 
 fn git_capture(cwd: &Path, args: &[&str]) -> Result<(i32, String), String> {
-    let output = Command::new("git")
-        .args(args)
-        .current_dir(cwd)
+    let mut command = Command::new("git");
+    command.args(args).current_dir(cwd);
+    process::no_window(&mut command);
+    let output = command
         .output()
         .map_err(|error| format!("运行 git 失败：{error}"))?;
     let stdout = String::from_utf8_lossy(&output.stdout).to_string();
@@ -195,6 +285,28 @@ fn git_string(cwd: &Path, args: &[&str]) -> String {
         .unwrap_or_default()
 }
 
+fn parse_porcelain_branch_and_dirty(output: &str) -> (String, usize) {
+    let mut branch = String::new();
+    let mut dirty = 0usize;
+    for line in output.lines() {
+        if let Some(header) = line.strip_prefix("## ") {
+            let head = header.split("...").next().unwrap_or(header).trim();
+            if let Some(rest) = head.strip_prefix("No commits yet on ") {
+                branch = rest.trim().to_string();
+            } else if let Some(rest) = head.strip_prefix("Initial commit on ") {
+                branch = rest.trim().to_string();
+            } else if head.starts_with("HEAD (no branch)") {
+                branch = "HEAD".to_string();
+            } else {
+                branch = head.to_string();
+            }
+        } else if !line.trim().is_empty() {
+            dirty += 1;
+        }
+    }
+    (branch, dirty)
+}
+
 fn git_summary(project: &Path) -> Value {
     let repo_root = git_string(project, &["rev-parse", "--show-toplevel"]);
     if repo_root.is_empty() {
@@ -207,12 +319,8 @@ fn git_summary(project: &Path) -> Value {
         });
     }
     let root = PathBuf::from(&repo_root);
-    let branch = git_string(&root, &["rev-parse", "--abbrev-ref", "HEAD"]);
-    let porcelain = git_string(&root, &["status", "--porcelain=v1"]);
-    let dirty = porcelain
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .count();
+    let status = git_string(&root, &["status", "--porcelain=v1", "-b"]);
+    let (branch, dirty) = parse_porcelain_branch_and_dirty(&status);
     let last_commit = git_string(&root, &["log", "-1", "--format=%h %s"]);
     json!({
         "isRepo": true,
@@ -221,6 +329,36 @@ fn git_summary(project: &Path) -> Value {
         "dirty": dirty,
         "lastCommit": last_commit,
     })
+}
+
+fn git_summary_cached(project: &Path, cache: &mut HashMap<String, Value>) -> Value {
+    let repo_root = git_string(project, &["rev-parse", "--show-toplevel"]);
+    if repo_root.is_empty() {
+        return json!({
+            "isRepo": false,
+            "repoRoot": null,
+            "branch": null,
+            "dirty": 0,
+            "lastCommit": null,
+        });
+    }
+    let key = repo_root.to_ascii_lowercase();
+    if let Some(cached) = cache.get(&key) {
+        return cached.clone();
+    }
+    let root = PathBuf::from(&repo_root);
+    let status = git_string(&root, &["status", "--porcelain=v1", "-b"]);
+    let (branch, dirty) = parse_porcelain_branch_and_dirty(&status);
+    let last_commit = git_string(&root, &["log", "-1", "--format=%h %s"]);
+    let summary = json!({
+        "isRepo": true,
+        "repoRoot": repo_root,
+        "branch": branch,
+        "dirty": dirty,
+        "lastCommit": last_commit,
+    });
+    cache.insert(key, summary.clone());
+    summary
 }
 
 fn should_skip(path: &Path) -> bool {
@@ -249,6 +387,7 @@ fn scan_projects(params: Value) -> Result<Value, String> {
     }
     let root_has_pubspec = root.join("pubspec.yaml").is_file();
     let mut projects = Vec::new();
+    let mut git_cache = HashMap::new();
     if !root_has_pubspec {
         let has_windows = root.join("windows").is_dir();
         let release = package::find_release_dir(&root);
@@ -267,7 +406,7 @@ fn scan_projects(params: Value) -> Result<Value, String> {
             "installerKind": "none",
             "installers": package::list_installer_files(&root),
             "artifacts": package::list_packaging_artifacts(&root),
-            "git": git_summary(&root),
+            "git": git_summary_cached(&root, &mut git_cache),
         }));
     }
     for item in WalkDir::new(&root)
@@ -316,7 +455,7 @@ fn scan_projects(params: Value) -> Result<Value, String> {
             "installerKind": installer.as_ref().map(|(_, kind)| *kind).unwrap_or("none"),
             "installers": package::list_installer_files(project_path),
             "artifacts": package::list_packaging_artifacts(project_path),
-            "git": git_summary(project_path),
+            "git": git_summary_cached(project_path, &mut git_cache),
         }));
     }
     projects.sort_by(|left, right| {
@@ -332,6 +471,36 @@ fn scan_projects(params: Value) -> Result<Value, String> {
         })
     });
     Ok(json!({ "root": root.to_string_lossy(), "projects": projects }))
+}
+
+fn refresh_artifacts(params: Value) -> Result<Value, String> {
+    let project_path = PathBuf::from(required_string(&params, "projectPath")?);
+    if !project_path.is_dir() {
+        return Err(format!("工程目录不存在：{}", project_path.display()));
+    }
+    let pubspec = project_path.join("pubspec.yaml");
+    if !pubspec.is_file() {
+        return Err("工程目录缺少 pubspec.yaml".into());
+    }
+    let (name, version, description) = parse_pubspec(&pubspec);
+    let release = package::find_release_dir(&project_path);
+    let exe = release
+        .as_deref()
+        .and_then(|path| package::find_exe(path, &name))
+        .map(|path| path.to_string_lossy().to_string());
+    let installer = package::find_installer_script(&project_path);
+    Ok(json!({
+        "path": project_path.to_string_lossy(),
+        "name": name,
+        "version": version,
+        "description": description,
+        "releaseDir": release.map(|path| path.to_string_lossy().to_string()),
+        "exePath": exe,
+        "installerScript": installer.as_ref().map(|(path, _)| path.to_string_lossy().to_string()),
+        "installerKind": installer.as_ref().map(|(_, kind)| *kind).unwrap_or("none"),
+        "installers": package::list_installer_files(&project_path),
+        "artifacts": package::list_packaging_artifacts(&project_path),
+    }))
 }
 
 fn resolve_sdk(params: Value) -> Result<Value, String> {
@@ -395,12 +564,26 @@ fn list_devices(params: Value) -> Result<Value, String> {
     if !project.is_dir() {
         return Err(format!("工程目录不存在：{}", project.display()));
     }
+    let force = params
+        .get("force")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let sdk = sdk::resolve_sdk(&project, params.get("sdkPath").and_then(Value::as_str))?;
+    if !force {
+        if let Ok(guard) = devices_cache().lock() {
+            if let Some(cached) = guard.as_ref() {
+                if cached.sdk_root == sdk.root && cached.fetched_at.elapsed() < DEVICES_CACHE_TTL {
+                    return Ok(cached.response.clone());
+                }
+            }
+        }
+    }
     let mut command = sdk.command()?;
     command
         .args(["devices", "--machine"])
         .current_dir(&project)
         .envs(sdk::environment_for_sdk(&sdk)?);
+    process::no_window(&mut command);
     let output = command
         .output()
         .map_err(|error| format!("执行 flutter devices 失败：{error}"))?;
@@ -425,14 +608,22 @@ fn list_devices(params: Value) -> Result<Value, String> {
             }
         ));
     }
-    Ok(json!({
+    let response = json!({
         "devices": devices,
         "sdk": {
             "path": sdk.project_path(),
             "source": sdk.source,
             "version": sdk.version,
         }
-    }))
+    });
+    if let Ok(mut guard) = devices_cache().lock() {
+        *guard = Some(CachedDevices {
+            sdk_root: sdk.root.clone(),
+            fetched_at: Instant::now(),
+            response: response.clone(),
+        });
+    }
+    Ok(response)
 }
 
 fn git_status(params: Value) -> Result<Value, String> {
@@ -612,11 +803,27 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("kitova-flutter-test-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("pubspec.yaml");
-        fs::write(&path, "name: app_demo\nversion: 1.2.3+456\n").unwrap();
+        fs::write(
+            &path,
+            "name: app_demo # display\nversion: 1.2.3+456 # build\ndependencies:\n  foo:\n    version: 9.9.9\n",
+        )
+        .unwrap();
         let (name, version, _) = parse_pubspec(&path);
         let _ = fs::remove_dir_all(dir);
         assert_eq!(name, "app_demo");
         assert_eq!(version, "1.2.3+456");
+    }
+
+    #[test]
+    fn parses_branch_and_dirty_from_porcelain_header() {
+        let (branch, dirty) = parse_porcelain_branch_and_dirty(
+            "## main...origin/main [ahead 1]\n M lib/main.dart\n?? a.txt\n",
+        );
+        assert_eq!(branch, "main");
+        assert_eq!(dirty, 2);
+        let (detached, count) = parse_porcelain_branch_and_dirty("## HEAD (no branch)\n");
+        assert_eq!(detached, "HEAD");
+        assert_eq!(count, 0);
     }
 
     #[test]

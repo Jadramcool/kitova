@@ -5,13 +5,23 @@
   <title>JSON 工具</title>
   <link rel="stylesheet" href="css/app.css" />
   <script>
-    const hostTheme = new URLSearchParams(location.search).get("kt_theme");
+    const hostParams = new URLSearchParams(location.search);
+    const hostTheme = hostParams.get("kt_theme");
+    const hostSkin = hostParams.get("kt_skin");
     document.documentElement.dataset.theme =
       hostTheme === "dark" || hostTheme === "light"
         ? hostTheme
         : matchMedia("(prefers-color-scheme: dark)").matches
           ? "dark"
           : "light";
+    if (
+      hostSkin === "default" ||
+      hostSkin === "acrylic" ||
+      hostSkin === "liquid-glass" ||
+      hostSkin === "custom"
+    ) {
+      document.documentElement.dataset.skin = hostSkin;
+    }
   </script>
 </head>
 <body>

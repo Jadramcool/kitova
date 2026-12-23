@@ -18,7 +18,7 @@ Everything SDK 驱动的 Kitova 本地文件搜索工作台，采用 uTools 式�
 - 结果按修改时间、名称、大小或相关度排序。
 - 文本文件与常见图片内嵌预览。
 - 打开、资源管理器定位、复制路径。
-- 通过独立 `provider.html` 注册 `window.KitovaLauncher` 实时结果 provider；宿主会在插件已授权、启用时自动运行隐藏页面，无需先打开完整本地搜索窗口。快捷面板输入会按当前分类、匹配路径与排序查询，最多返回 20 条可用去重结果，选择由本插件安全打开。
+- 快捷面板通过 `launcherProvider: { "native": true }` 由 `local-search-sidecar.exe` 直接提供实时文件检索，后台常驻仅保留轻量 sidecar 进程（零 WebView 内存占用）；点击文件直接打开，点击“在本地搜索中查看全部结果”按需拉起完整 WebView 窗口。
 - Everything 连接诊断和后台客户端启动。
 
 ## 开发

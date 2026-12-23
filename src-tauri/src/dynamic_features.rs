@@ -336,8 +336,6 @@ fn ensure_window<R: Runtime>(app: &AppHandle<R>, plugin_id: &str) -> Result<(), 
     let destroy_app = app.clone();
     let destroy_label = label.clone();
     let destroy_id = plugin_id.to_string();
-    let visible_label = format!("plugin-{plugin_id}");
-    let sub_prefix = format!("plugin-{plugin_id}:");
     win.on_window_event(move |event| {
         if matches!(event, tauri::WindowEvent::Destroyed) {
             use tauri::Manager as _;
@@ -345,14 +343,11 @@ fn ensure_window<R: Runtime>(app: &AppHandle<R>, plugin_id: &str) -> Result<(), 
             destroy_app
                 .state::<FeatureScopeRegistry>()
                 .clear(&destroy_label);
-            let has_other_window = destroy_app.webview_windows().keys().any(|lbl| {
-                lbl != &destroy_label && (lbl == &visible_label || lbl.starts_with(&sub_prefix))
-            });
-            if !has_other_window {
-                destroy_app
-                    .state::<crate::native::NativeManager>()
-                    .kill_plugin(&destroy_id);
-            }
+            crate::native::handle_window_destroyed(
+                destroy_app.clone(),
+                destroy_id.clone(),
+                destroy_label.clone(),
+            );
         }
     });
 

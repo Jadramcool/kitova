@@ -4,7 +4,14 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import ToolIcon from "./components/ToolIcon.vue";
 import { useHostChromeClose } from "./composables/useHostChromeClose";
-import { applyResolvedTheme } from "./composables/useTheme";
+import {
+  applyHostAppearanceSnapshot,
+  applyResolvedTheme,
+  getHostAppearanceSnapshot,
+  normalizeIncomingAppearanceSnapshot,
+  readInitialHostThemeSnapshot,
+  type IncomingHostAppearanceSnapshot,
+} from "./composables/useTheme";
 
 interface ChromeTab {
   id: string;
@@ -65,7 +72,21 @@ function parseHashParams(): URLSearchParams {
   return new URLSearchParams(queryStart >= 0 ? hash.slice(queryStart + 1) : "");
 }
 
+type PluginThemeSyncPolicy = "mode-only" | "follow-host" | "custom";
+
+interface IncomingThemePayload {
+  theme?: unknown;
+  skin?: unknown;
+  skinId?: unknown;
+  tokens?: unknown;
+  backdrop?: unknown;
+  opacity?: unknown;
+  policy?: unknown;
+}
+
 const currentTheme = ref<"light" | "dark">("light");
+const pluginThemeSync = ref<PluginThemeSyncPolicy>("mode-only");
+let latestHostSnapshot: IncomingHostAppearanceSnapshot | null = readInitialHostThemeSnapshot();
 let hasExplicitTheme = false;
 let pluginId = "";
 let pluginName = "插件";
@@ -74,17 +95,47 @@ let pluginEntry = "index.html";
 let initialAction = "";
 let initialFeature = "";
 let initialInput = "";
+let initialQuery = "";
 let validPluginId = false;
 let pluginOrigin = "";
 
-function buildContentSrc(id: string, entryPath: string, theme: "light" | "dark"): string {
+function normalizeThemeSyncPolicy(raw: string | null): PluginThemeSyncPolicy {
+  if (raw === "follow-host" || raw === "custom") return raw;
+  return "mode-only";
+}
+
+function buildPluginThemePayload(): Record<string, unknown> {
+  if (pluginThemeSync.value === "mode-only") {
+    return {
+      theme: currentTheme.value,
+      policy: "mode-only",
+    };
+  }
+  const snapshot = latestHostSnapshot ?? getHostAppearanceSnapshot();
+  return {
+    ...snapshot,
+    theme: currentTheme.value,
+    policy: pluginThemeSync.value,
+  };
+}
+
+function buildContentSrc(
+  id: string,
+  entryPath: string,
+  theme: "light" | "dark",
+  query = "",
+  skin = "",
+): string {
   const encodedEntry = entryPath
     .split("/")
     .map((part) => encodeURIComponent(part))
     .join("/");
   // WebView2 不会为 iframe 的 `plugin:` scheme 自动安装处理器；
   // 使用 Tauri 在 Windows 上注册的 HTTP 映射地址，避免 iframe 导航被浏览器拒绝。
-  return `http://plugin.localhost/${id}/${encodedEntry}?kt_theme=${theme}`;
+  const queryParam = query ? `&kt_query=${encodeURIComponent(query)}` : "";
+  const skinParam =
+    pluginThemeSync.value === "follow-host" && skin ? `&kt_skin=${encodeURIComponent(skin)}` : "";
+  return `http://plugin.localhost/${id}/${encodedEntry}?kt_theme=${theme}${skinParam}${queryParam}`;
 }
 
 function resetChromeState() {
@@ -101,6 +152,8 @@ function syncFromHash(isInitial = false) {
   const params = parseHashParams();
   const themeParam = params.get("kt_theme");
   const parsedTheme = themeParam === "dark" || themeParam === "light" ? themeParam : null;
+  const skinParam = params.get("kt_skin");
+  pluginThemeSync.value = normalizeThemeSyncPolicy(params.get("kt_theme_sync"));
   pluginId = params.get("id") ?? "";
   pluginName = params.get("name") ?? "插件";
   pluginVersion = params.get("version") ?? "";
@@ -108,16 +161,29 @@ function syncFromHash(isInitial = false) {
   initialAction = params.get("kt_action") ?? "";
   initialFeature = params.get("kt_feature") ?? "";
   initialInput = params.get("kt_input") ?? "";
+  initialQuery = params.get("kt_query") ?? "";
   activeFeature.value = initialFeature;
   validPluginId = /^[a-z0-9_-]{1,64}$/.test(pluginId);
 
-  if (parsedTheme) {
+  if (isInitial && latestHostSnapshot) {
+    hasExplicitTheme = true;
+    currentTheme.value = latestHostSnapshot.theme;
+    applyHostAppearanceSnapshot(latestHostSnapshot);
+  } else if (parsedTheme) {
     hasExplicitTheme = true;
     currentTheme.value = parsedTheme;
-    applyResolvedTheme(parsedTheme);
+    if (!latestHostSnapshot) {
+      applyHostAppearanceSnapshot({
+        theme: parsedTheme,
+        ...(skinParam ? { skin: skinParam } : {}),
+      });
+    }
   }
 
-  const nextSrc = validPluginId ? buildContentSrc(pluginId, pluginEntry, currentTheme.value) : "";
+  const resolvedSkin = latestHostSnapshot?.skin ?? skinParam ?? "";
+  const nextSrc = validPluginId
+    ? buildContentSrc(pluginId, pluginEntry, currentTheme.value, initialQuery, resolvedSkin)
+    : "";
   try {
     pluginOrigin = nextSrc ? new URL(nextSrc).origin : "";
   } catch {
@@ -138,7 +204,7 @@ const tabs = computed(() => chrome.tabs ?? []);
 const footerItems = computed(() => chrome.footerItems ?? []);
 
 interface QueuedPluginEvent {
-  type: "action" | "feature" | "input" | "theme";
+  type: "action" | "feature" | "input" | "open-query" | "theme";
   payload?: unknown;
 }
 
@@ -173,13 +239,13 @@ function applyHostTheme(theme: "light" | "dark", explicit = true) {
   hasExplicitTheme ||= explicit;
   currentTheme.value = theme;
   applyResolvedTheme(theme);
-  sendOrQueue("theme", { theme });
+  sendOrQueue("theme", buildPluginThemePayload());
 }
 
 function flushInitialEvents() {
   if (initialFlushed.value) return;
   initialFlushed.value = true;
-  sendToPlugin("theme", { theme: currentTheme.value });
+  sendToPlugin("theme", buildPluginThemePayload());
   if (initialFeature) sendToPlugin("feature", { id: initialFeature });
   if (initialAction) sendToPlugin("action", { id: initialAction });
   if (initialInput) sendToPlugin("input", { id: initialInput });
@@ -439,9 +505,29 @@ function onHostInput(event: Event) {
   if (detail?.id) sendOrQueue("input", { id: detail.id });
 }
 
+function onHostOpenQuery(event: Event) {
+  const detail = (event as CustomEvent<{ query?: string }>).detail;
+  if (typeof detail?.query === "string" && detail.query) {
+    sendOrQueue("open-query", { query: detail.query });
+  }
+}
+
 function onHostTheme(event: Event) {
-  const theme = (event as CustomEvent<{ theme?: string }>).detail?.theme;
-  if (theme === "dark" || theme === "light") applyHostTheme(theme);
+  const detail = (event as CustomEvent<IncomingThemePayload>).detail;
+  const incoming = normalizeIncomingAppearanceSnapshot(detail);
+  if (!incoming) return;
+  hasExplicitTheme = true;
+  currentTheme.value = incoming.theme;
+  const hasFullAppearance =
+    incoming.skin !== undefined ||
+    incoming.tokens !== undefined ||
+    incoming.backdrop !== undefined ||
+    incoming.opacity !== undefined;
+  latestHostSnapshot = hasFullAppearance
+    ? incoming
+    : { ...(latestHostSnapshot ?? incoming), theme: incoming.theme };
+  applyHostAppearanceSnapshot(latestHostSnapshot);
+  sendOrQueue("theme", buildPluginThemePayload());
 }
 
 function onHostLauncherQuery(event: Event) {
@@ -594,6 +680,7 @@ onMounted(() => {
   window.addEventListener("kitova:action", onHostAction as EventListener);
   window.addEventListener("kitova:feature", onHostFeature as EventListener);
   window.addEventListener("kitova:input", onHostInput as EventListener);
+  window.addEventListener("kitova:open-query", onHostOpenQuery as EventListener);
   window.addEventListener("kitova:theme", onHostTheme as EventListener);
   window.addEventListener("kitova:launcher-query", onHostLauncherQuery as EventListener);
   window.addEventListener("kitova:launcher-cancel", onHostLauncherCancel as EventListener);
@@ -652,6 +739,7 @@ onBeforeUnmount(() => {
   window.removeEventListener("kitova:action", onHostAction as EventListener);
   window.removeEventListener("kitova:feature", onHostFeature as EventListener);
   window.removeEventListener("kitova:input", onHostInput as EventListener);
+  window.removeEventListener("kitova:open-query", onHostOpenQuery as EventListener);
   window.removeEventListener("kitova:theme", onHostTheme as EventListener);
   window.removeEventListener("kitova:launcher-query", onHostLauncherQuery as EventListener);
   window.removeEventListener("kitova:launcher-cancel", onHostLauncherCancel as EventListener);
@@ -665,7 +753,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="plugin-host">
+  <div class="plugin-host" :data-theme-sync="pluginThemeSync">
     <header class="host-titlebar" data-tauri-drag-region>
       <span class="host-ico" data-tauri-drag-region aria-hidden="true">
         <ToolIcon :plugin-id="pluginId" :feature-id="activeFeature" :name="pluginName" />
@@ -937,6 +1025,11 @@ onBeforeUnmount(() => {
   display: block;
   background: var(--kt-surface);
   border: 0;
+}
+
+.plugin-host[data-theme-sync="follow-host"] .host-content,
+.plugin-host[data-theme-sync="follow-host"] .host-frame {
+  background: transparent;
 }
 
 .host-error {

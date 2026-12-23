@@ -16,20 +16,20 @@ use std::os::windows::process::CommandExt;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Clone, Debug)]
-struct AdbTool {
-    path: PathBuf,
+pub(crate) struct AdbTool {
+    pub(crate) path: PathBuf,
 }
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct AdbDevice {
-    serial: String,
-    state: String,
-    model: Option<String>,
-    product: Option<String>,
-    device: Option<String>,
-    transport_id: Option<String>,
-    network: bool,
+pub(crate) struct AdbDevice {
+    pub(crate) serial: String,
+    pub(crate) state: String,
+    pub(crate) model: Option<String>,
+    pub(crate) product: Option<String>,
+    pub(crate) device: Option<String>,
+    pub(crate) transport_id: Option<String>,
+    pub(crate) network: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -527,7 +527,34 @@ fn query_status(adb: &AdbTool) -> AdbStatus {
     }
 }
 
-fn resolve_adb(project: &Path) -> Option<AdbTool> {
+pub(crate) fn resolve_adb_global() -> Option<AdbTool> {
+    if let Some(value) = std::env::var_os("ADB") {
+        let path = PathBuf::from(value);
+        if path.is_file() {
+            return validate_adb_file(path).map(|path| AdbTool { path });
+        }
+    }
+
+    let mut roots = Vec::<PathBuf>::new();
+    for key in ["ANDROID_SDK_ROOT", "ANDROID_HOME"] {
+        if let Some(value) = std::env::var_os(key) {
+            roots.push(PathBuf::from(value));
+        }
+    }
+    if let Some(path) = default_android_sdk() {
+        roots.push(path);
+    }
+
+    for root in roots {
+        if let Some(path) = adb_under_candidate(&root) {
+            return Some(AdbTool { path });
+        }
+    }
+
+    find_on_path().map(|path| AdbTool { path })
+}
+
+pub(crate) fn resolve_adb(project: &Path) -> Option<AdbTool> {
     if let Some(value) = std::env::var_os("ADB") {
         let path = PathBuf::from(value);
         if path.is_file() {
@@ -557,7 +584,7 @@ fn resolve_adb(project: &Path) -> Option<AdbTool> {
     find_on_path().map(|path| AdbTool { path })
 }
 
-fn display_path(path: &Path) -> String {
+pub(crate) fn display_path(path: &Path) -> String {
     let value = path.to_string_lossy().into_owned();
     #[cfg(target_os = "windows")]
     {
@@ -637,13 +664,82 @@ fn unescape_property_value(value: &str) -> String {
         .replace("\\ ", " ")
 }
 
-fn run_adb(adb: &AdbTool, args: &[&str]) -> Result<Output, String> {
+pub(crate) fn run_adb(adb: &AdbTool, args: &[&str]) -> Result<Output, String> {
     let mut command = Command::new(&adb.path);
     command.args(args);
     configure_hidden(&mut command);
     command
         .output()
         .map_err(|error| format!("执行 adb {} 失败：{error}", args.join(" ")))
+}
+
+pub(crate) fn run_adb_timeout(
+    adb: &AdbTool,
+    args: &[&str],
+    timeout: Duration,
+) -> Result<Output, String> {
+    let mut command = Command::new(&adb.path);
+    command
+        .args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    configure_hidden(&mut command);
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("执行 adb {} 失败：{error}", args.join(" ")))?;
+
+    let mut stdout_pipe = child.stdout.take();
+    let mut stderr_pipe = child.stderr.take();
+    let stdout_thread = thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(ref mut out) = stdout_pipe {
+            let _ = std::io::Read::read_to_end(out, &mut buf);
+        }
+        buf
+    });
+    let stderr_thread = thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(ref mut err) = stderr_pipe {
+            let _ = std::io::Read::read_to_end(err, &mut buf);
+        }
+        buf
+    });
+
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = stdout_thread.join();
+                    let _ = stderr_thread.join();
+                    return Err(format!(
+                        "执行 adb {} 超时（{} 秒）",
+                        args.join(" "),
+                        timeout.as_secs()
+                    ));
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = stdout_thread.join();
+                let _ = stderr_thread.join();
+                return Err(format!("等待 adb {} 结束失败：{error}", args.join(" ")));
+            }
+        }
+    };
+
+    let stdout = stdout_thread.join().unwrap_or_default();
+    let stderr = stderr_thread.join().unwrap_or_default();
+    Ok(Output {
+        status,
+        stdout,
+        stderr,
+    })
 }
 
 fn run_pair(adb: &AdbTool, endpoint: &str, code: &str) -> Result<Output, String> {
@@ -674,7 +770,7 @@ fn configure_hidden(command: &mut Command) {
     command.creation_flags(CREATE_NO_WINDOW);
 }
 
-fn action_output(operation: &str, output: &Output) -> Result<String, String> {
+pub(crate) fn action_output(operation: &str, output: &Output) -> Result<String, String> {
     let text = output_text(output);
     let lower = text.to_lowercase();
     let failed = !output.status.success()
@@ -693,7 +789,7 @@ fn action_output(operation: &str, output: &Output) -> Result<String, String> {
     Ok(text)
 }
 
-fn output_text(output: &Output) -> String {
+pub(crate) fn output_text(output: &Output) -> String {
     let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
     match (stdout.is_empty(), stderr.is_empty()) {
@@ -720,7 +816,7 @@ fn parse_version(output: &str) -> String {
         .unwrap_or_default()
 }
 
-fn parse_devices(output: &str) -> Vec<AdbDevice> {
+pub(crate) fn parse_devices(output: &str) -> Vec<AdbDevice> {
     output
         .lines()
         .filter_map(|line| {
@@ -818,7 +914,7 @@ fn compose_endpoint(host: &str, port: u16) -> String {
     }
 }
 
-fn validate_endpoint(endpoint: &str) -> Result<(), String> {
+pub(crate) fn validate_endpoint(endpoint: &str) -> Result<(), String> {
     let endpoint = endpoint.trim();
     if endpoint.is_empty() || endpoint.starts_with('-') || endpoint.chars().any(char::is_whitespace)
     {
@@ -853,7 +949,7 @@ fn validate_pairing_code(code: &str) -> Result<(), String> {
     }
 }
 
-fn validate_device_serial(serial: &str) -> Result<(), String> {
+pub(crate) fn validate_device_serial(serial: &str) -> Result<(), String> {
     if serial.is_empty()
         || serial.starts_with('-')
         || serial.chars().any(|ch| {

@@ -38,7 +38,7 @@ describe("快速启动索引", () => {
     expect(panel.scannedAt.value).toBe(200);
   });
 
-  it("首帧从缓存恢复应用索引并保持非加载态", async () => {
+  it("首帧从缓存恢复应用索引并保持非加载态，且不跨会话复用旧 revision", async () => {
     window.localStorage.setItem(
       "kitova.launcher.cache.v1",
       JSON.stringify({
@@ -63,17 +63,25 @@ describe("快速启动索引", () => {
         warning: "",
       }),
     );
-    vi.mocked(api.launcherApps).mockResolvedValueOnce(null);
+    vi.mocked(api.launcherApps)
+      .mockResolvedValueOnce({ ...snapshot, revision: 12 })
+      .mockResolvedValueOnce(null);
     const panel = useLauncher();
 
     expect(panel.apps.value).toHaveLength(1);
     expect(panel.loading.value).toBe(false);
+    expect(panel.iconEpoch.value).toBe(0);
 
     await panel.refresh();
 
-    expect(api.launcherApps).toHaveBeenCalledWith(false, 7);
+    expect(api.launcherApps).toHaveBeenCalledWith(false, null);
     expect(panel.loading.value).toBe(false);
-    expect(panel.apps.value.map((app) => app.name)).toEqual(["示例应用"]);
+    expect(panel.iconEpoch.value).toBe(1);
+
+    await panel.refresh();
+
+    expect(api.launcherApps).toHaveBeenLastCalledWith(false, 12);
+    expect(panel.iconEpoch.value).toBe(1);
   });
 
   it("工具目录变更只更新工具，失败后在下次唤起重试", async () => {

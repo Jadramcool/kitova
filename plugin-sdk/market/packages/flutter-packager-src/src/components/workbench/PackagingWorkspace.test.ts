@@ -111,7 +111,11 @@ describe("PackagingWorkspace", () => {
     const versionInput = root.querySelector<HTMLInputElement>(
       ".common-fields input[readonly]",
     );
-    expect(versionInput?.value).toBe("2.0.0+42");
+    expect(versionInput?.value).toBe("2.0.0");
+    const buildInput = root.querySelector<HTMLInputElement>(
+      ".build-number-row input",
+    );
+    expect(buildInput?.placeholder).toBe("42");
     expect(root.querySelectorAll(".artifact-row")).toHaveLength(2);
     expect(root.querySelector(".artifact-history")?.textContent).toContain(
       "最近 APK",
@@ -237,5 +241,50 @@ describe("PackagingWorkspace", () => {
       .find((button) => button.textContent?.trim() === "确认")
       ?.click();
     expect(onDeleteArtifact).toHaveBeenCalledWith(file.path);
+  });
+
+  it("emits generate/reset buildNumber and speed option changes", async () => {
+    const root = document.createElement("div");
+    document.body.append(root);
+    const onGenerateBuildNumber = vi.fn();
+    const onResetBuildNumber = vi.fn();
+    const onUpdateConfig = vi.fn();
+    const app = createApp(PackagingWorkspace, {
+      project: project(),
+      config: config(),
+      activeTask: null,
+      lines: [],
+      artifacts: [],
+      packaging: false,
+      packageTask: null,
+      packageError: "",
+      artifactBusy: false,
+      artifactBusyPath: "",
+      sdkPath: "",
+      sdks: [],
+      addingSdk: false,
+      projectVersion: "2.0.0+42",
+      buildNumberOverride: "26121920",
+      onGenerateBuildNumber,
+      onResetBuildNumber,
+      onUpdateConfig,
+    });
+    app.mount(root);
+    mounted.push(root);
+    apps.push(app);
+    await nextTick();
+
+    expect(root.textContent).toContain("2.0.0+26121920");
+    expect(root.textContent).toContain("临时构建号");
+    const buttons = [...root.querySelectorAll<HTMLButtonElement>(".build-number-row button")];
+    buttons[0].click();
+    buttons[1].click();
+    expect(onGenerateBuildNumber).toHaveBeenCalledOnce();
+    expect(onResetBuildNumber).toHaveBeenCalledOnce();
+
+    const noPub = [...root.querySelectorAll<HTMLInputElement>(".speed-checks input[type='checkbox']")][0];
+    noPub.checked = true;
+    noPub.dispatchEvent(new Event("change"));
+    expect(onUpdateConfig).toHaveBeenCalledWith({ noPub: true });
   });
 });

@@ -2,13 +2,14 @@ import { describe, expect, it } from "vitest";
 import manifest from "../plugin.json";
 
 describe("Flutter Packager plugin manifest", () => {
-  it("publishes the focused 2.3.1 Flutter workbench", () => {
-    expect(manifest.version).toBe("2.3.1");
+  it("publishes the focused 2.4.0 Flutter workbench with device capture", () => {
+    expect(manifest.version).toBe("2.4.0");
     expect(manifest.description).toContain("调试");
     expect(manifest.description).toContain("ADB");
-    expect(manifest.description).toContain("扫码");
+    expect(manifest.description).toContain("无线");
     expect(manifest.description).toContain("打包");
     expect(manifest.description).toContain("Git");
+    expect(manifest.description).toContain("抓包");
   });
 
   it("exposes only the single workspace module in the toolbox", () => {

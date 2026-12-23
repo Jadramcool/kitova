@@ -3,10 +3,11 @@ import { computed, onBeforeUnmount, onMounted, reactive, shallowRef, watch } fro
 import { api } from "./api";
 import { useSysAiMonitor } from "./composables/useSysAiMonitor";
 import { normalizeSettings } from "./lib/settings";
-import { formatTime, formatUptime } from "./lib/format";
-import type { AppSettings, ViewTab } from "./types";
+import { formatDuration, formatTime, formatUptime } from "./lib/format";
+import type { AppSettings, LanSettings, MobileDisplaySettings, ViewTab } from "./types";
 import AiServicesPanel from "./components/AiServicesPanel.vue";
 import MobileAccessPanel from "./components/MobileAccessPanel.vue";
+import ProcessMonitorPanel from "./components/ProcessMonitorPanel.vue";
 import ServiceSettingsPanel from "./components/ServiceSettingsPanel.vue";
 import SystemResourcePanel from "./components/SystemResourcePanel.vue";
 
@@ -32,6 +33,25 @@ const connectedProviders = computed(() => {
   return [snapshot.deepseek, snapshot.opencode, snapshot.antigravity].filter(
     (provider) => provider.state === "connected",
   ).length;
+});
+
+const weatherSummary = computed(() => {
+  const weather = monitor.companion.value?.weather;
+  if (!weather || weather.state === "disabled") return "天气已关闭";
+  if (weather.state !== "ready") return weather.message || "天气同步中";
+  const temp =
+    weather.temperatureC !== null ? String(Math.round(weather.temperatureC)) + "°C" : "--";
+  return [weather.city, temp, weather.condition].filter(Boolean).join(" · ");
+});
+
+const mediaSummary = computed(() => {
+  const media = monitor.companion.value?.media;
+  if (!media || !media.available) return "未在播放媒体";
+  const base = [media.title, media.artist].filter(Boolean).join(" - ");
+  if (media.durationSeconds && media.positionSeconds !== null) {
+    return `${base} (${formatDuration(media.positionSeconds)} / ${formatDuration(media.durationSeconds)})`;
+  }
+  return base || "正在播放";
 });
 
 const statusText = computed(() => {
@@ -162,6 +182,15 @@ async function stopLan() {
   }
 }
 
+async function rotateLanToken() {
+  try {
+    await monitor.rotateLanToken();
+    showToast("访问令牌已重置，旧二维码已失效");
+  } catch (error) {
+    showToast(String(error), "err");
+  }
+}
+
 async function copyLanUrl(text: string) {
   try {
     await api.copyText(text);
@@ -174,6 +203,34 @@ async function copyLanUrl(text: string) {
 function copyCurrentLanUrl() {
   const url = monitor.lan.value.url;
   if (url) void copyLanUrl(url);
+}
+
+async function updateMobileSettings(next: MobileDisplaySettings) {
+  settingsDraft.mobile = { ...next };
+  try {
+    await monitor.saveSettings(settingsDraft);
+    showToast("手机副屏显示设置已同步");
+  } catch (error) {
+    showToast(String(error), "err");
+  }
+}
+
+async function updateLanSettings(next: LanSettings) {
+  const updated: LanSettings = { ...next };
+  if (updated.rememberToken) {
+    if (!updated.savedToken && monitor.lan.value.running && monitor.lan.value.token) {
+      updated.savedToken = monitor.lan.value.token;
+    }
+  } else {
+    updated.savedToken = "";
+  }
+  settingsDraft.lan = updated;
+  try {
+    await monitor.saveSettings(settingsDraft);
+    showToast("后台运行与自启设置已保存");
+  } catch (error) {
+    showToast(String(error), "err");
+  }
 }
 
 function onKeydown(event: KeyboardEvent) {
@@ -321,10 +378,23 @@ onBeforeUnmount(() => {
 
       <Transition v-else name="page-fade" mode="out-in">
         <div v-if="activeTab === 'monitor'" key="monitor" class="page-stack">
+          <section class="companion-strip" aria-label="桌面伴侣状态">
+            <div class="companion-pill">
+              <span class="companion-tag">天气</span>
+              <strong>{{ weatherSummary }}</strong>
+            </div>
+            <div class="companion-pill">
+              <span class="companion-tag" :class="{ playing: monitor.companion.value?.media.status === 'playing' }">
+                正在播放
+              </span>
+              <strong>{{ mediaSummary }}</strong>
+            </div>
+          </section>
           <SystemResourcePanel
             :snapshot="monitor.hardware.value"
             :loading="monitor.hardwareLoading.value"
           />
+          <ProcessMonitorPanel :processes="monitor.hardware.value?.processes ?? null" />
           <AiServicesPanel
             :snapshot="monitor.ai.value"
             :loading="monitor.aiLoading.value"
@@ -354,10 +424,15 @@ onBeforeUnmount(() => {
           key="mobile"
           :lan="monitor.lan.value"
           :busy="monitor.lanBusy.value"
+          :mobile-settings="settingsDraft.mobile"
+          :lan-settings="settingsDraft.lan"
           @start="startLan"
           @stop="stopLan"
+          @rotate-token="rotateLanToken"
           @copy="copyLanUrl"
           @refresh="monitor.refreshLan"
+          @update-mobile="updateMobileSettings"
+          @update-lan="updateLanSettings"
         />
       </Transition>
     </main>
@@ -369,6 +444,30 @@ onBeforeUnmount(() => {
     </Transition>
   </div>
 </template>
+
+<style>
+html,
+body {
+  background: transparent;
+}
+
+html[data-skin="acrylic"] .sysai-view {
+  background:
+    radial-gradient(1100px 680px at 10% -10%, rgba(90, 170, 255, 0.2), transparent 60%),
+    radial-gradient(900px 600px at 100% 15%, rgba(110, 220, 214, 0.16), transparent 55%),
+    color-mix(in srgb, var(--kt-bg) calc(var(--kt-standalone-opacity, 1) * 100%), transparent);
+}
+
+html[data-skin="liquid-glass"] .sysai-view {
+  background:
+    var(--kt-lg-mesh, none),
+    color-mix(in srgb, var(--kt-bg) calc(var(--kt-standalone-opacity, 1) * 100%), transparent);
+}
+
+html[data-skin="custom"] .sysai-view {
+  background: color-mix(in srgb, var(--kt-bg) calc(var(--kt-standalone-opacity, 1) * 100%), transparent);
+}
+</style>
 
 <style scoped>
 .sysai-view {
@@ -636,6 +735,48 @@ onBeforeUnmount(() => {
   gap: var(--kt-space-6);
 }
 
+.companion-strip {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--kt-space-3);
+}
+
+.companion-pill {
+  min-inline-size: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--kt-space-2);
+  padding: 9px var(--kt-space-3);
+  background: var(--kt-surface);
+  border: 1px solid var(--kt-border);
+  border-radius: var(--kt-radius-lg);
+}
+
+.companion-tag {
+  flex: 0 0 auto;
+  padding: 2px 7px;
+  color: var(--kt-text-muted);
+  background: var(--kt-surface-subtle);
+  border: 1px solid var(--kt-border);
+  border-radius: var(--kt-radius-full);
+  font-size: var(--kt-fs-xs);
+}
+
+.companion-tag.playing {
+  color: var(--kt-success);
+  background: var(--kt-success-soft);
+  border-color: color-mix(in srgb, var(--kt-success) 24%, var(--kt-border));
+}
+
+.companion-pill strong {
+  overflow: hidden;
+  color: var(--kt-text);
+  font-size: var(--kt-fs-sm);
+  font-weight: 560;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .data-note {
   display: flex;
   justify-content: space-between;
@@ -739,6 +880,10 @@ onBeforeUnmount(() => {
 
   .data-note {
     flex-direction: column;
+  }
+
+  .companion-strip {
+    grid-template-columns: 1fr;
   }
 }
 

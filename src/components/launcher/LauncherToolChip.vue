@@ -45,21 +45,40 @@ const emit = defineEmits<{
   gap: 7px;
   padding: 0 10px;
   color: var(--kt-text-dim);
-  background: var(--kt-surface-2);
-  border: 1px solid var(--kt-border);
+  background: color-mix(in srgb, var(--kt-surface-2) 72%, transparent);
+  border: 1px solid transparent;
   border-radius: var(--kt-radius-sm);
+  box-shadow:
+    0 1px 4px color-mix(in srgb, var(--kt-text) 5%, transparent),
+    inset 0 1px 0 color-mix(in srgb, #ffffff 34%, transparent);
   cursor: pointer;
+  transition:
+    color var(--kt-dur-fast) var(--kt-ease),
+    background var(--kt-dur-fast) var(--kt-ease),
+    border-color var(--kt-dur-fast) var(--kt-ease),
+    box-shadow var(--kt-dur-fast) var(--kt-ease);
 }
 
 .tool-chip:hover {
   color: var(--kt-text);
   background: var(--kt-surface-hover);
+  border-color: transparent;
+  box-shadow:
+    0 4px 12px -2px color-mix(in srgb, var(--kt-text) 7%, transparent),
+    inset 0 1px 0 color-mix(in srgb, #ffffff 45%, transparent);
 }
 
 .tool-chip.selected {
   color: var(--kt-accent);
-  background: var(--kt-accent-soft);
-  border-color: var(--kt-accent);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--kt-accent) 16%, transparent),
+    color-mix(in srgb, var(--kt-accent) 9%, transparent)
+  );
+  border-color: transparent;
+  box-shadow:
+    0 6px 18px -4px color-mix(in srgb, var(--kt-accent) 24%, transparent),
+    inset 0 1px 8px color-mix(in srgb, #ffffff 36%, transparent);
 }
 
 .tool-chip.unavailable {

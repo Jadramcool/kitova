@@ -24,6 +24,7 @@
     "allow-list-plugins",
     "allow-open-plugin",
     "allow-set-host-theme",
+    "allow-set-host-appearance",
     "allow-open-plugins-dir",
     "allow-grant-plugin",
     "allow-set-plugin-enabled",

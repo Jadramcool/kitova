@@ -309,6 +309,24 @@ onBeforeUnmount(() => {
 html,
 body {
   overflow: hidden;
+  background: transparent;
+}
+
+html[data-skin="acrylic"] .file-toolkit {
+  background:
+    radial-gradient(1100px 680px at 10% -10%, rgba(90, 170, 255, 0.2), transparent 60%),
+    radial-gradient(900px 600px at 100% 15%, rgba(110, 220, 214, 0.16), transparent 55%),
+    color-mix(in srgb, var(--kt-bg) calc(var(--kt-standalone-opacity, 1) * 100%), transparent);
+}
+
+html[data-skin="liquid-glass"] .file-toolkit {
+  background:
+    var(--kt-lg-mesh, none),
+    color-mix(in srgb, var(--kt-bg) calc(var(--kt-standalone-opacity, 1) * 100%), transparent);
+}
+
+html[data-skin="custom"] .file-toolkit {
+  background: color-mix(in srgb, var(--kt-bg) calc(var(--kt-standalone-opacity, 1) * 100%), transparent);
 }
 </style>
 

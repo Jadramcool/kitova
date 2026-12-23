@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   clampPercent,
   formatBytes,
+  formatCompactReset,
+  formatDuration,
   formatFrequency,
   formatPercent,
   formatRate,
@@ -31,5 +33,13 @@ describe("format helpers", () => {
     expect(clampPercent(null)).toBe(0);
     expect(clampPercent(-1)).toBe(0);
     expect(clampPercent(101)).toBe(100);
+  });
+
+  it("formats media durations and compact reset labels", () => {
+    expect(formatDuration(125)).toBe("02:05");
+    expect(formatDuration(null)).toBe("00:00");
+    const base = Date.UTC(2026, 11, 18, 12, 0, 0);
+    expect(formatCompactReset("2026-12-18T12:45:00Z", base)).toBe("45m");
+    expect(formatCompactReset("2026-12-18T15:00:00Z", base)).toBe("3h");
   });
 });

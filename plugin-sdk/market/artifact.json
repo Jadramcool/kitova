@@ -1,52 +1,52 @@
 {
   "schemaVersion": 1,
-  "hostVersion": "0.2.0-beta.4",
-  "indexSha256": "9e8eb84a6ed78cad1f138edd352f2857e66d524134ce15613f1ff720dfc6306a",
+  "hostVersion": "0.2.0-beta.5",
+  "indexSha256": "c10033d48d864aacc13d766c6362e572f86cb4f5a773b8da9fa60dd9d45723fd",
   "plugins": [
     {
       "id": "json-formatter",
       "version": "1.0.0",
-      "sourceSha256": "894563b5fd170e136b526a96dc4b8b38da4b9ba26ce451f4427a3c141e18f25c"
+      "sourceSha256": "166288b35e279296a38cc280186362574b46af568cf04f83dc6fd856545c9122"
     },
     {
       "id": "image-toolkit",
       "version": "1.0.0",
-      "sourceSha256": "4c9b1da348a74499b3516906da52a2a83781a741e47d260dfd6b702cc98e37be"
+      "sourceSha256": "6532bcf30725b1194ce73cf73c3ff6988fb27608735168906ec854375ecb1799"
     },
     {
       "id": "api-workbench",
       "version": "1.0.0",
-      "sourceSha256": "84c3d60ebb21ae1ed24ae5c42ebf7dda22aee4e1b4c794c6da1e07a6860601cc"
+      "sourceSha256": "a878eedba3a92d47a8e6095c86bdf1c69e1d2d08c9f0baea0a15b5db9bb7af88"
     },
     {
       "id": "network-toolbox",
       "version": "1.4.0",
-      "sourceSha256": "14f30891f62dfc53a95e911eba72a0b5b7351284bb0a0bf824ae8c57fcd1be40"
+      "sourceSha256": "b63c57e30658f4581a819fbe6e1cf96ffe5a56cf910ce6c827c54ce658c826b7"
     },
     {
       "id": "file-toolkit",
       "version": "1.0.1",
-      "sourceSha256": "abe85837454680c327d870c8aa993c6013430f4256e17983e3542ea24353e8e5"
-    },
-    {
-      "id": "local-search",
-      "version": "0.5.0",
-      "sourceSha256": "97b8881095304f3303d1009c383054e61c583df98c60ce35f364ace867db0188"
-    },
-    {
-      "id": "flutter-packager",
-      "version": "2.3.1",
-      "sourceSha256": "c36912eebc89cf04fb254ef72e05bdf3ed60cc2873d5d87ffd483fbab0158734"
-    },
-    {
-      "id": "sys-ai-monitor",
-      "version": "1.4.0",
-      "sourceSha256": "0e70fe2fbba665174e76bd2129b4f4ad76aba9eec20c5318bd083eec640586fa"
+      "sourceSha256": "ededdbe5f4d6dc0ddafa54847c340d6706721f2e6f168f9a0d24a0295a8eb3b6"
     },
     {
       "id": "scene-switcher",
       "version": "1.0.0",
-      "sourceSha256": "976cdfa5c9f9c04cb25eeb70ef2c27ae44eed3a5e2ee5f9aa94e5d67481bf0c3"
+      "sourceSha256": "4ba5028d39f321b3a268bfd51c0ebf73e546d32b3dea0facc3b7ac3b50b67b87"
+    },
+    {
+      "id": "sys-ai-monitor",
+      "version": "1.6.0",
+      "sourceSha256": "06faafdd2e4264c478505986a1cea25baf8f987fa26ffef4e82488b07b7cbc3a"
+    },
+    {
+      "id": "local-search",
+      "version": "0.6.0",
+      "sourceSha256": "6cecfbe68337403c0d83dde8d282e6005eaa2b6e9073aa64701e09a782597e3b"
+    },
+    {
+      "id": "flutter-packager",
+      "version": "2.4.0",
+      "sourceSha256": "390b5aee7ddd6fe7af39c14d6762a7995fceeea4aae6c1e40f3587c3aaa4731a"
     }
   ]
 }

@@ -216,21 +216,16 @@ pub fn run<R: Runtime>(
     let destroy_app = app.clone();
     let destroy_label = label.clone();
     let destroy_id = plugin.id.clone();
-    let visible_label = format!("plugin-{}", plugin.id);
-    let sub_prefix = format!("plugin-{}:", plugin.id);
     window.on_window_event(move |event| {
         if matches!(event, tauri::WindowEvent::Destroyed) {
             use tauri::Manager as _;
             // 隐藏动作窗口、动态入口窗口与可见插件窗口共享同一个 sidecar；
-            // 仅当同一插件已无其他存活窗口时才回收。
-            let has_other_window = destroy_app.webview_windows().keys().any(|lbl| {
-                lbl != &destroy_label && (lbl == &visible_label || lbl.starts_with(&sub_prefix))
-            });
-            if !has_other_window {
-                destroy_app
-                    .state::<crate::native::NativeManager>()
-                    .kill_plugin(&destroy_id);
-            }
+            // 仅当同一插件已无其他存活窗口时才交由保活策略决定回收或保留。
+            crate::native::handle_window_destroyed(
+                destroy_app.clone(),
+                destroy_id.clone(),
+                destroy_label.clone(),
+            );
             destroy_app
                 .state::<FeatureScopeRegistry>()
                 .clear(&destroy_label);

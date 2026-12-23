@@ -2,6 +2,7 @@ import type {
   AiSnapshot,
   AntigravityDetectResponse,
   AppSettings,
+  CompanionSnapshot,
   ConfigureResponse,
   HardwareSnapshot,
   LanSnapshot,
@@ -37,6 +38,10 @@ export const api = {
     return callNative("ai_snapshot", { refresh });
   },
 
+  companion(refreshWeather = false): Promise<CompanionSnapshot> {
+    return callNative("companion_snapshot", { refreshWeather });
+  },
+
   detectAntigravity(command: string): Promise<AntigravityDetectResponse> {
     return callNative("antigravity_detect", { command });
   },
@@ -45,8 +50,12 @@ export const api = {
     return callNative("lan_status");
   },
 
-  lanStart(port: number): Promise<LanSnapshot> {
-    return callNative("lan_start", { port });
+  lanStart(port: number, token?: string): Promise<LanSnapshot> {
+    return callNative("lan_start", token ? { port, token } : { port });
+  },
+
+  lanRotateToken(): Promise<LanSnapshot> {
+    return callNative("lan_rotate_token");
   },
 
   lanStop(): Promise<LanSnapshot> {

@@ -28,7 +28,23 @@ interface TauriBridge {
   };
 }
 
+interface KitovaThemeSnapshot {
+  theme: "light" | "dark";
+  policy: "mode-only" | "follow-host" | "custom";
+  skin?: "default" | "acrylic" | "liquid-glass" | "custom";
+  skinId?: string;
+  tokens?: Record<string, string>;
+  backdrop?: boolean;
+  opacity?: number;
+}
+
 interface Window {
   __TAURI__?: TauriBridge;
   KitovaChrome?: KitovaChromeApi;
+  KitovaTheme?: {
+    get(): KitovaThemeSnapshot | null;
+    onChange(handler: (snapshot: KitovaThemeSnapshot) => void): () => void;
+    apply(target?: HTMLElement): void;
+    clear(target?: HTMLElement): void;
+  };
 }

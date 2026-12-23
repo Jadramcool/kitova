@@ -4,11 +4,9 @@ import {
   onMounted,
   shallowRef,
   useTemplateRef,
-  watch,
 } from "vue";
 import EverythingSettings from "./components/EverythingSettings.vue";
 import SearchWorkspace from "./components/search/SearchWorkspace.vue";
-import { useLauncherProvider } from "./composables/useLauncherProvider";
 import { useLocalSearch } from "./composables/useLocalSearch";
 import { isSensitiveExtension } from "./lib/format";
 import { closePluginWindow } from "./lib/window";
@@ -40,15 +38,11 @@ const {
   previewError,
   hasQuery,
   sortLabelText,
-  sortMode,
   runSearch,
   refreshHealth,
   startClient,
   openClient,
   openItem,
-  searchLauncher,
-  openLauncherItem,
-  clearLauncher,
   revealItem,
   copyItemPath,
   togglePreview,
@@ -59,15 +53,6 @@ const {
   clearQuery,
   useRecentQuery,
 } = useLocalSearch();
-
-const { invalidate: invalidateLauncherProvider } = useLauncherProvider({
-  name: "本地搜索",
-  search: searchLauncher,
-  openItem: openLauncherItemSafely,
-  clear: clearLauncher,
-});
-
-watch([category, matchPath, sortMode], () => invalidateLauncherProvider(), { flush: "post" });
 
 const settingsOpen = shallowRef(false);
 const workspaceRef = useTemplateRef<SearchWorkspaceApi>("workspace");
@@ -98,9 +83,19 @@ function openItemSafely(item: SearchItem) {
   void openItem(item);
 }
 
-function openLauncherItemSafely(item: SearchItem) {
-  if (!confirmSensitive(item)) return;
-  void openLauncherItem(item);
+function applyOpenedQuery(nextQuery: string) {
+  const normalized = nextQuery.trim();
+  if (!normalized) return;
+  settingsOpen.value = false;
+  useRecentQuery(normalized);
+  focusSearch();
+}
+
+function onOpenQueryEvent(event: Event) {
+  const detail = (event as CustomEvent<{ query?: string }>).detail;
+  if (typeof detail?.query === "string") {
+    applyOpenedQuery(detail.query);
+  }
 }
 
 function openSelected() {
@@ -201,12 +196,16 @@ function onKeydown(event: KeyboardEvent) {
 
 onMounted(() => {
   window.addEventListener("keydown", onKeydown);
+  window.addEventListener("kitova:open-query", onOpenQueryEvent);
   window.KitovaAction?.onRun(() => focusSearch());
   window.KitovaFeature?.onOpen(() => focusSearch());
+  const initialQuery = new URLSearchParams(window.location.search).get("kt_query");
+  if (initialQuery) applyOpenedQuery(initialQuery);
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", onKeydown);
+  window.removeEventListener("kitova:open-query", onOpenQueryEvent);
 });
 </script>
 
@@ -260,6 +259,30 @@ onBeforeUnmount(() => {
     </div>
   </div>
 </template>
+
+<style>
+html,
+body {
+  background: transparent;
+}
+
+html[data-skin="acrylic"] .local-search-app {
+  background:
+    radial-gradient(1100px 680px at 10% -10%, rgba(90, 170, 255, 0.2), transparent 60%),
+    radial-gradient(900px 600px at 100% 15%, rgba(110, 220, 214, 0.16), transparent 55%),
+    color-mix(in srgb, var(--kt-bg) calc(var(--kt-standalone-opacity, 1) * 100%), transparent);
+}
+
+html[data-skin="liquid-glass"] .local-search-app {
+  background:
+    var(--kt-lg-mesh, none),
+    color-mix(in srgb, var(--kt-bg) calc(var(--kt-standalone-opacity, 1) * 100%), transparent);
+}
+
+html[data-skin="custom"] .local-search-app {
+  background: color-mix(in srgb, var(--kt-bg) calc(var(--kt-standalone-opacity, 1) * 100%), transparent);
+}
+</style>
 
 <style scoped>
 .local-search-app {

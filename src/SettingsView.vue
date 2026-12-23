@@ -7,7 +7,12 @@ defineOptions({ name: "SettingsView" });
 import { useDensity, type Density } from "./composables/useDensity";
 import { useFontScale, type FontScale } from "./composables/useFontScale";
 import { useHostEvents } from "./composables/useHostEvents";
-import { useTheme, type ThemeMode } from "./composables/useTheme";
+import {
+  STANDALONE_OPACITY_MAX,
+  STANDALONE_OPACITY_MIN,
+  useTheme,
+  type ThemeMode,
+} from "./composables/useTheme";
 import { useToast } from "./composables/useToast";
 import { formatBytes } from "./lib/systemInfo";
 import type { HotkeyStatus, WebViewCacheProfile, WebViewCacheStats } from "./types";
@@ -19,8 +24,19 @@ import UpdateSettings from "./components/settings/UpdateSettings.vue";
 
 const { message: toast, type: toastType, show: showToast } = useToast();
 const trackHostEvent = useHostEvents();
-const { mode, skin, customThemes, setMode, setSkin, importCustomTheme, removeCustomTheme } =
-  useTheme();
+const {
+  mode,
+  skin,
+  customThemes,
+  standaloneBackdrop,
+  standaloneOpacity,
+  setMode,
+  setSkin,
+  setStandaloneBackdrop,
+  setStandaloneOpacity,
+  importCustomTheme,
+  removeCustomTheme,
+} = useTheme();
 const { scale, setScale } = useFontScale();
 const { density, setDensity } = useDensity();
 
@@ -132,8 +148,9 @@ const THEMES: { key: ThemeMode; label: string; icon: string; hint: string }[] = 
 const SKINS: { key: string; label: string; icon: string; hint: string }[] = [
   { key: "default", label: "默认", icon: "\ue790", hint: "当前中性简洁风格" },
   { key: "acrylic", label: "亚克力", icon: "\ue7f4", hint: "半透明层叠 · 背景模糊" },
-  { key: "liquid-glass", label: "液态玻璃", icon: "\ue945", hint: "高光玻璃 · 流动渐变" },
+  { key: "liquid-glass", label: "液态玻璃", icon: "\ue945", hint: "光学折射 · 镜面高光" },
 ];
+const OPACITY_PRESETS = [65, 85, 100];
 
 /** 界面字号三档；`size` 只用于选项里那个 A 的预览大小 */
 const FONT_SCALES: { key: FontScale; label: string; preview: string; hint: string }[] = [
@@ -166,9 +183,16 @@ const densityLabel = computed(
 function resetAppearance() {
   setMode("system");
   setSkin("default");
+  setStandaloneBackdrop(true);
+  setStandaloneOpacity(100);
   setScale("normal");
   setDensity("comfortable");
   showToast("外观已恢复为跟随系统、默认皮肤、中号字和舒适密度");
+}
+
+function onStandaloneOpacityInput(event: Event) {
+  const input = event.target as HTMLInputElement;
+  setStandaloneOpacity(input.valueAsNumber);
 }
 
 async function onImportTheme(event: Event) {
@@ -742,9 +766,9 @@ onMounted(() => {
               <!-- ---------- 外观主题 ---------- -->
               <template v-else-if="section === 'appearance'">
                 <p class="sr-only" aria-live="polite">
-                  当前外观：{{ themeLabel }}，{{ skinLabel }}，{{ fontLabel }}号字，{{
-                    densityLabel
-                  }}密度
+                  当前外观：{{ themeLabel }}，{{ skinLabel }}，独立窗口底面{{
+                    standaloneBackdrop ? "已开启" : "已关闭"
+                  }}，不透明度 {{ standaloneOpacity }}%，{{ fontLabel }}号字，{{ densityLabel }}密度
                 </p>
 
                 <div class="appearance-layout">
@@ -872,6 +896,69 @@ onMounted(() => {
 
                     <div class="setting-section">
                       <div class="setting-copy">
+                        <h3>独立透明窗口</h3>
+                        <p>
+                          控制快捷面板、剪贴板历史、系统信息等独立透明窗口的皮肤底面与不透明度。
+                        </p>
+                      </div>
+                      <div class="standalone-controls">
+                        <div class="standalone-row">
+                          <div class="standalone-copy">
+                            <strong>皮肤底面</strong>
+                            <small
+                              >为亚克力、液态玻璃等皮肤铺设底面与光感层；关闭后直接透出桌面。</small
+                            >
+                          </div>
+                          <button
+                            class="switch"
+                            type="button"
+                            role="switch"
+                            :aria-checked="standaloneBackdrop"
+                            :aria-label="
+                              standaloneBackdrop ? '关闭独立窗口皮肤底面' : '开启独立窗口皮肤底面'
+                            "
+                            @click="setStandaloneBackdrop(!standaloneBackdrop)"
+                          >
+                            <span class="switch-track" aria-hidden="true">
+                              <span class="switch-thumb" />
+                            </span>
+                            <span>{{ standaloneBackdrop ? "已开启" : "已关闭" }}</span>
+                          </button>
+                        </div>
+
+                        <div class="standalone-opacity-row">
+                          <div class="opacity-head">
+                            <strong>底面不透明度</strong>
+                            <div class="opacity-actions">
+                              <button
+                                v-for="preset in OPACITY_PRESETS"
+                                :key="preset"
+                                class="opacity-preset"
+                                :class="{ active: standaloneOpacity === preset }"
+                                type="button"
+                                @click="setStandaloneOpacity(preset)"
+                              >
+                                {{ preset }}%
+                              </button>
+                              <span class="opacity-value">{{ standaloneOpacity }}%</span>
+                            </div>
+                          </div>
+                          <input
+                            class="opacity-slider"
+                            type="range"
+                            :min="STANDALONE_OPACITY_MIN"
+                            :max="STANDALONE_OPACITY_MAX"
+                            step="1"
+                            :value="standaloneOpacity"
+                            aria-label="独立透明窗口不透明度"
+                            @input="onStandaloneOpacityInput"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="setting-section">
+                      <div class="setting-copy">
                         <h3>界面字号</h3>
                         <p>只放大文字与图标，不改变窗口的间距结构。</p>
                       </div>
@@ -979,6 +1066,34 @@ onMounted(() => {
                               <small>最近复制的内容</small>
                             </span>
                             <span class="preview-action">打开</span>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="preview-floating-card" aria-label="独立透明窗口预览">
+                      <div class="preview-floating-head">
+                        <strong>独立透明窗口</strong>
+                        <span
+                          >{{ standaloneBackdrop ? "有底面" : "纯透出" }} ·
+                          {{ standaloneOpacity }}%</span
+                        >
+                      </div>
+                      <div class="preview-wallpaper">
+                        <div
+                          class="preview-floating-panel"
+                          :data-backdrop="standaloneBackdrop ? 'on' : 'off'"
+                          :style="{ '--preview-opacity': standaloneOpacity / 100 }"
+                        >
+                          <div class="preview-floating-search">
+                            <span class="preview-floating-dot" />
+                            <span>搜索应用或工具…</span>
+                          </div>
+                          <div class="preview-floating-tiles">
+                            <span />
+                            <span />
+                            <span />
+                            <span />
                           </div>
                         </div>
                       </div>
@@ -1576,8 +1691,12 @@ onMounted(() => {
 }
 .skin-swatch-liquid-glass {
   color: #ffffff;
-  background: linear-gradient(135deg, #8ea2ff, #e39bf5 48%, #6fe3f2);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.75);
+  background:
+    radial-gradient(circle at 22% 18%, rgba(255, 255, 255, 0.85), transparent 48%),
+    linear-gradient(135deg, #6bb5ff 0%, #9fd8ff 46%, #b6b8ff 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    inset 0 -1px 0 rgba(15, 23, 42, 0.08);
 }
 .skin-swatch-custom {
   color: var(--kt-accent);
@@ -1623,6 +1742,93 @@ onMounted(() => {
   color: var(--kt-text-muted);
   font-size: var(--kt-fs-xs);
   line-height: 1.6;
+}
+
+.standalone-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.standalone-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--kt-space-4);
+  padding: 10px 12px;
+  background: var(--kt-surface-2);
+  border: 1px solid var(--kt-border);
+  border-radius: var(--kt-radius-md);
+}
+.standalone-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.standalone-copy strong {
+  font-size: var(--kt-fs-sm);
+  font-weight: 600;
+}
+.standalone-copy small {
+  color: var(--kt-text-muted);
+  font-size: var(--kt-fs-xs);
+  line-height: 1.45;
+}
+.standalone-opacity-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--kt-surface-2);
+  border: 1px solid var(--kt-border);
+  border-radius: var(--kt-radius-md);
+}
+.opacity-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--kt-space-2);
+}
+.opacity-head strong {
+  font-size: var(--kt-fs-sm);
+  font-weight: 600;
+}
+.opacity-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.opacity-preset {
+  padding: 2px 7px;
+  color: var(--kt-text-dim);
+  background: var(--kt-surface);
+  border: 1px solid var(--kt-border);
+  border-radius: var(--kt-radius-xs);
+  font-size: var(--kt-fs-xs);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.opacity-preset:hover {
+  color: var(--kt-text);
+  border-color: var(--kt-border-strong);
+}
+.opacity-preset.active {
+  color: var(--kt-accent);
+  background: var(--kt-accent-soft);
+  border-color: var(--kt-accent);
+}
+.opacity-value {
+  min-width: 40px;
+  text-align: right;
+  color: var(--kt-text);
+  font-size: var(--kt-fs-xs);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.opacity-slider {
+  width: 100%;
+  accent-color: var(--kt-accent);
+  cursor: pointer;
 }
 
 .theme-options {
@@ -2026,6 +2232,94 @@ onMounted(() => {
   line-height: 1.55;
 }
 
+.preview-floating-card {
+  margin-top: var(--kt-space-3);
+  padding: 10px;
+  background: var(--kt-surface-2);
+  border: 1px solid var(--kt-border);
+  border-radius: var(--kt-radius-md);
+}
+.preview-floating-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: var(--kt-fs-xs);
+}
+.preview-floating-head strong {
+  font-weight: 600;
+}
+.preview-floating-head span {
+  color: var(--kt-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.preview-wallpaper {
+  position: relative;
+  padding: 12px;
+  overflow: hidden;
+  border-radius: var(--kt-radius-sm);
+  background:
+    radial-gradient(circle at 18% 22%, rgba(92, 168, 255, 0.55), transparent 46%),
+    radial-gradient(circle at 82% 76%, rgba(162, 128, 255, 0.45), transparent 48%),
+    repeating-linear-gradient(
+      45deg,
+      rgba(128, 140, 160, 0.14) 0 8px,
+      rgba(128, 140, 160, 0.05) 8px 16px
+    );
+}
+.preview-floating-panel {
+  position: relative;
+  isolation: isolate;
+  padding: 8px;
+  border: 1px solid color-mix(in srgb, var(--kt-border) 60%, transparent);
+  border-radius: var(--kt-radius-sm);
+  box-shadow: var(--kt-shadow-card);
+  overflow: hidden;
+}
+.preview-floating-panel::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  opacity: var(--preview-opacity, 1);
+  background: var(--kt-surface);
+}
+.preview-floating-panel[data-backdrop="on"]::before {
+  background: linear-gradient(var(--kt-surface), var(--kt-surface)), var(--kt-bg);
+}
+.preview-floating-panel[data-backdrop="off"]::before {
+  background: color-mix(in srgb, var(--kt-surface) 84%, transparent);
+}
+.preview-floating-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid color-mix(in srgb, var(--kt-border) 48%, transparent);
+  font-size: 11px;
+  color: var(--kt-text-muted);
+}
+.preview-floating-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--kt-accent);
+}
+.preview-floating-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 7px;
+}
+.preview-floating-tiles span {
+  height: 18px;
+  border-radius: 4px;
+  background: var(--kt-surface-2);
+  border: 1px solid color-mix(in srgb, var(--kt-border) 48%, transparent);
+}
+
 .appearance-sub,
 .save-state,
 .setting-copy p,
@@ -2110,110 +2404,9 @@ onMounted(() => {
     padding-left: var(--kt-space-4);
   }
 
-  .skin-options {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-    gap: 10px;
-  }
-  .skin-option {
-    position: relative;
-    display: flex;
+  .standalone-row {
     flex-direction: column;
-    gap: 6px;
-    padding: 10px;
-    text-align: left;
-    color: var(--kt-text);
-    background: var(--kt-surface-2);
-    border: 1px solid var(--kt-border);
-    border-radius: var(--kt-radius-md);
-    cursor: pointer;
-    transition:
-      border-color var(--kt-dur-fast) linear,
-      box-shadow var(--kt-dur-fast) linear;
-  }
-  .skin-option:hover {
-    border-color: var(--kt-border-strong);
-  }
-  .skin-option.active {
-    border-color: var(--kt-accent);
-    box-shadow: 0 0 0 1px var(--kt-accent);
-  }
-  .skin-option:focus-visible {
-    outline: 2px solid var(--kt-accent);
-    outline-offset: 2px;
-  }
-  .skin-swatch {
-    height: 52px;
-    display: grid;
-    place-items: center;
-    border-radius: var(--kt-radius-sm);
-    border: 1px solid var(--kt-border);
-    overflow: hidden;
-  }
-  .skin-swatch-ico {
-    font-family: var(--kt-font-icon);
-    font-size: 1.5rem;
-    line-height: 1;
-  }
-  .skin-swatch-default {
-    color: #1b6c80;
-    background: linear-gradient(135deg, #f4f7f9, #dce5e9);
-  }
-  .skin-swatch-acrylic {
-    color: #2673c9;
-    background:
-      radial-gradient(circle at 20% 20%, rgba(255, 255, 255, 0.9), transparent 55%),
-      linear-gradient(135deg, rgba(136, 190, 255, 0.65), rgba(160, 230, 228, 0.55));
-  }
-  .skin-swatch-liquid-glass {
-    color: #ffffff;
-    background: linear-gradient(135deg, #8ea2ff, #e39bf5 48%, #6fe3f2);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.75);
-  }
-  .skin-swatch-custom {
-    color: var(--kt-accent);
-    background: linear-gradient(135deg, var(--kt-accent-soft), var(--kt-surface-2));
-  }
-  .skin-option-line {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
-    font-size: var(--kt-fs-sm);
-  }
-  .skin-option small {
-    color: var(--kt-text-muted);
-    font-size: var(--kt-fs-xs);
-    line-height: 1.5;
-  }
-  .skin-delete {
-    position: absolute;
-    top: 4px;
-    right: 4px;
-    width: 20px;
-    height: 20px;
-    padding: 0;
-    border: 0;
-    border-radius: 50%;
-    color: var(--kt-text-dim);
-    background: var(--kt-surface);
-    cursor: pointer;
-    line-height: 1;
-  }
-  .skin-delete:hover {
-    color: var(--kt-danger);
-  }
-  .skin-import {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 10px;
-    margin-top: 10px;
-  }
-  .skin-import-tip {
-    color: var(--kt-text-muted);
-    font-size: var(--kt-fs-xs);
-    line-height: 1.6;
+    align-items: stretch;
   }
 
   .theme-options {

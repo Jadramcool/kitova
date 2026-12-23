@@ -1,6 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, shallowRef, useTemplateRef, watch } from "vue";
-import { packagingArgs, packagingArtifactStem } from "../../lib/model";
+import {
+  packagingArgs,
+  packagingArtifactStem,
+  parsePackageVersion,
+  resolveEffectiveVersion,
+} from "../../lib/model";
 import { formatBytes, formatElapsed, formatTaskState } from "../../lib/presentation";
 import FlutterSdkPicker from "./FlutterSdkPicker.vue";
 import type {
@@ -8,6 +13,7 @@ import type {
   FlutterProject,
   InstallerConfig,
   InstallerFile,
+  NsisCompressionMode,
   PackageJobPoll,
   PackagingEnvironmentProfile,
   PackagingPlatform,
@@ -16,6 +22,7 @@ import type {
 } from "../../types";
 
 const sdkPath = defineModel<string>("sdkPath", { required: true });
+const buildNumberOverride = defineModel<string>("buildNumberOverride", { default: "" });
 
 const props = defineProps<{
   project: FlutterProject;
@@ -35,6 +42,8 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   addSdk: [];
+  generateBuildNumber: [];
+  resetBuildNumber: [];
   updateConfig: [patch: Partial<InstallerConfig>];
   packageWindows: [];
   refreshArtifacts: [];
@@ -117,9 +126,18 @@ const targetLabel = computed(() => {
   }
   return props.config.createWindowsInstaller ? "Windows Release + NSIS" : "Windows Release";
 });
+const parsedPubspecVersion = computed(() => parsePackageVersion(props.projectVersion));
+const effectiveVersion = computed(() =>
+  resolveEffectiveVersion(props.projectVersion, buildNumberOverride.value),
+);
+const isBuildNumberOverridden = computed(() => Boolean(buildNumberOverride.value.trim()));
+const buildNumberInvalid = computed(() => {
+  const value = buildNumberOverride.value.trim();
+  return Boolean(value && !/^\d+$/.test(value));
+});
 const artifactPreview = computed(() => {
   if (!props.projectVersion.trim()) return "pubspec.yaml 未声明 version";
-  const stem = packagingArtifactStem(props.config, props.projectVersion);
+  const stem = packagingArtifactStem(props.config, effectiveVersion.value);
   if (props.config.platform === "android") {
     return `${stem}.${props.config.androidTarget === "appbundle" ? "aab" : "apk"}`;
   }
@@ -150,14 +168,14 @@ const currentEnvironment = computed<PackagingEnvironmentProfile>(
     },
 );
 const environmentArgumentPreview = computed(() => {
-  const args = packagingArgs(props.config, props.projectVersion);
+  const args = packagingArgs(props.config, effectiveVersion.value);
   const preview: string[] = [];
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
-    if (arg === "--flavor" || arg === "--target") {
+    if (arg === "--flavor" || arg === "--target" || arg === "--target-platform") {
       preview.push(`${arg} ${args[index + 1] ?? ""}`.trim());
       index += 1;
-    } else if (arg.startsWith("--dart-define=")) {
+    } else if (arg === "--no-pub" || arg.startsWith("--dart-define=")) {
       preview.push(arg);
     }
   }
@@ -274,20 +292,57 @@ function updateEnvironment(patch: Partial<PackagingEnvironmentProfile>): void {
         <header class="panel-head">
           <div>
             <strong>{{ targetLabel }}</strong>
-            <span>{{ project.name }} · {{ project.version }}</span>
+            <span>{{ project.name }} · {{ effectiveVersion || project.version }}</span>
           </div>
+          <span v-if="isBuildNumberOverridden" class="state-pill">临时构建号</span>
         </header>
 
         <div class="config-scroll">
           <div class="field-grid common-fields">
             <label class="field">
-              <span>版本 · pubspec.yaml</span>
+              <span>版本名 · pubspec.yaml</span>
               <input
-                :value="projectVersion || '未声明'"
+                :value="projectVersion ? parsedPubspecVersion.buildName : '未声明'"
                 readonly
               />
-              <small>只读；修改请编辑工程根目录的 pubspec.yaml</small>
+              <small>仅读取 pubspec.yaml；本次构建使用 {{ effectiveVersion || "未声明" }}</small>
             </label>
+            <div class="field build-number-field">
+              <span>构建号（buildNumber · 非持久）</span>
+              <div class="build-number-row">
+                <input
+                  :value="buildNumberOverride"
+                  inputmode="numeric"
+                  :class="{ invalid: buildNumberInvalid }"
+                  :placeholder="parsedPubspecVersion.buildNumber || '留空沿用 pubspec'"
+                  aria-label="临时构建号"
+                  @input="buildNumberOverride = ($event.target as HTMLInputElement).value"
+                />
+                <button
+                  type="button"
+                  class="compact-btn"
+                  title="按 YYMMDDHH 一键生成构建号（例如 26121920）"
+                  @click="emit('generateBuildNumber')"
+                >
+                  生成
+                </button>
+                <button
+                  v-if="isBuildNumberOverridden"
+                  type="button"
+                  class="compact-btn"
+                  title="恢复 pubspec.yaml 原始构建号"
+                  @click="emit('resetBuildNumber')"
+                >
+                  重置
+                </button>
+              </div>
+              <small v-if="buildNumberInvalid" class="field-error">
+                构建号只能包含纯数字
+              </small>
+              <small v-else>
+                仅本次打包生效，不修改 pubspec.yaml（一键格式：YYMMDDHH）
+              </small>
+            </div>
             <label class="field">
               <span>应用显示名</span>
               <input
@@ -475,9 +530,64 @@ function updateEnvironment(patch: Partial<PackagingEnvironmentProfile>): void {
                   />
                   <small>相对工程目录，且必须位于 installer/ 下；产物会继续出现在打包产物列表</small>
                 </label>
+                <label class="field">
+                  <span>NSIS 压缩档位（内置模板）</span>
+                  <select
+                    :value="config.windowsNsisCompression ?? 'normal'"
+                    @change="
+                      emit('updateConfig', {
+                        windowsNsisCompression: ($event.target as HTMLSelectElement)
+                          .value as NsisCompressionMode,
+                      })
+                    "
+                  >
+                    <option value="fast">快速（zlib · 打包最快）</option>
+                    <option value="normal">均衡（lzma · 推荐）</option>
+                    <option value="solid">极限（solid lzma · 体积最小但最慢）</option>
+                  </select>
+                </label>
               </div>
             </section>
           </template>
+
+          <section class="choice-section speed-section">
+            <header>
+              <strong>构建加速</strong>
+              <span>按项目保存</span>
+            </header>
+            <div class="speed-checks">
+              <label class="check-row compact-check">
+                <input
+                  type="checkbox"
+                  :checked="Boolean(config.noPub)"
+                  @change="
+                    emit('updateConfig', {
+                      noPub: ($event.target as HTMLInputElement).checked,
+                    })
+                  "
+                />
+                <span>
+                  <strong>跳过 pub get（--no-pub）</strong>
+                  <small>依赖未变更时可节省数秒至十几秒</small>
+                </span>
+              </label>
+              <label v-if="config.platform === 'android'" class="check-row compact-check">
+                <input
+                  type="checkbox"
+                  :checked="Boolean(config.androidArm64Only)"
+                  @change="
+                    emit('updateConfig', {
+                      androidArm64Only: ($event.target as HTMLInputElement).checked,
+                    })
+                  "
+                />
+                <span>
+                  <strong>仅打包 arm64-v8a</strong>
+                  <small>日常真机测试包大幅缩短编译时间与体积</small>
+                </span>
+              </label>
+            </div>
+          </section>
 
           <details class="packaging-advanced">
             <summary>
@@ -896,6 +1006,54 @@ function updateEnvironment(patch: Partial<PackagingEnvironmentProfile>): void {
 .field input[readonly] {
   color: var(--kt-text-muted);
   font-family: var(--kt-font-mono);
+}
+
+.build-number-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.build-number-row input {
+  flex: 1;
+  font-family: var(--kt-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.build-number-row input.invalid {
+  border-color: var(--kt-danger);
+}
+
+.compact-btn {
+  flex: 0 0 auto;
+  height: 30px;
+  padding: 0 10px;
+  color: var(--kt-text);
+  background: var(--kt-surface-2);
+  border: 1px solid var(--kt-border);
+  border-radius: var(--kt-radius-sm);
+  cursor: pointer;
+  font-size: var(--kt-fs-xs);
+  white-space: nowrap;
+}
+
+.compact-btn:hover {
+  background: var(--kt-surface-hover);
+  border-color: var(--kt-border-strong);
+}
+
+.field > small.field-error {
+  color: var(--kt-danger);
+}
+
+.speed-checks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.compact-check {
+  padding: 7px 8px;
 }
 
 .field textarea {

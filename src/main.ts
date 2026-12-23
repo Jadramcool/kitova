@@ -3,10 +3,13 @@ import App from "./App.vue";
 import { api } from "./api";
 import { hostToolRoute, hostToolViewForHash } from "./lib/hostTools";
 import {
+  applyHostAppearanceSnapshot,
   applyResolvedTheme,
+  getHostAppearanceSnapshot,
   initSkin,
   initTheme,
-  onThemeChange,
+  onAppearanceChange,
+  readInitialHostThemeSnapshot,
   type ResolvedTheme,
 } from "./composables/useTheme";
 import { initFontScale } from "./composables/useFontScale";
@@ -30,18 +33,30 @@ function pluginThemeFromHash(): ResolvedTheme | null {
 }
 
 if (!isPluginHostWindow && !isQuickPanel && !hostToolView) {
-  onThemeChange((dark) => {
-    void api.setHostTheme(dark).catch(() => {
-      // 旧宿主或纯 Web 预览下没有该命令，保持本地主题即可。
+  onAppearanceChange((snapshot) => {
+    void api.setHostAppearance(snapshot).catch(() => {
+      void api.setHostTheme(snapshot.theme === "dark").catch(() => {
+        // 旧宿主或纯 Web 预览下没有该命令，保持本地主题即可。
+      });
     });
   });
 }
 
+const initialHostSnapshot = isPluginHostWindow ? readInitialHostThemeSnapshot() : null;
 const pluginTheme = isPluginHostWindow ? pluginThemeFromHash() : null;
-if (pluginTheme) {
+if (initialHostSnapshot) {
+  applyHostAppearanceSnapshot(initialHostSnapshot);
+} else if (pluginTheme) {
   initSkin();
   applyResolvedTheme(pluginTheme);
-} else initTheme();
+} else {
+  initTheme();
+  if (!isQuickPanel && !hostToolView) {
+    queueMicrotask(() => {
+      void api.setHostAppearance(getHostAppearanceSnapshot()).catch(() => {});
+    });
+  }
+}
 initFontScale();
 initDensity();
 installContextMenu();

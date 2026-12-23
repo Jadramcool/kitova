@@ -1,16 +1,43 @@
 <script setup lang="ts">
+import { shallowRef, watch } from "vue";
 import type { LauncherItem } from "../../types/launcher";
 import ToolIcon from "../ToolIcon.vue";
 
-defineProps<{
-  item: LauncherItem;
-  selected: boolean;
-  running: boolean;
-}>();
+const props = withDefaults(
+  defineProps<{
+    item: LauncherItem;
+    selected: boolean;
+    running: boolean;
+    iconEpoch?: number;
+  }>(),
+  {
+    iconEpoch: 0,
+  },
+);
 
 const emit = defineEmits<{
   activate: [item: LauncherItem];
 }>();
+
+const iconFailed = shallowRef(false);
+const iconRetry = shallowRef(0);
+
+watch(
+  () => props.item.iconUrl,
+  () => {
+    iconFailed.value = false;
+  },
+);
+
+watch(
+  () => props.iconEpoch,
+  () => {
+    if (iconFailed.value) {
+      iconFailed.value = false;
+      iconRetry.value += 1;
+    }
+  },
+);
 </script>
 
 <template>
@@ -25,7 +52,14 @@ const emit = defineEmits<{
   >
     <span v-if="item.kind === 'feature'" class="card-kind">{{ item.badge }}</span>
     <span class="card-icon">
-      <img v-if="item.iconUrl" :src="item.iconUrl" alt="" draggable="false" />
+      <img
+        v-if="item.iconUrl && !iconFailed"
+        :key="iconRetry"
+        :src="item.iconUrl"
+        alt=""
+        draggable="false"
+        @error="iconFailed = true"
+      />
       <span v-else-if="item.kind === 'feature'" class="card-glyph" aria-hidden="true">
         <ToolIcon
           :plugin-id="item.feature.source.pluginId"
@@ -58,16 +92,29 @@ const emit = defineEmits<{
   border: 1px solid transparent;
   border-radius: var(--kt-radius-md);
   cursor: pointer;
+  transition:
+    background var(--kt-dur-fast) var(--kt-ease),
+    border-color var(--kt-dur-fast) var(--kt-ease),
+    box-shadow var(--kt-dur-fast) var(--kt-ease);
 }
 
 .launcher-card:hover {
-  background: var(--kt-surface-hover);
+  background: color-mix(in srgb, var(--kt-surface-hover) 82%, transparent);
+  border-color: transparent;
+  box-shadow: 0 4px 12px -2px color-mix(in srgb, var(--kt-text) 6%, transparent);
 }
 
 .launcher-card.selected {
   color: var(--kt-accent);
-  background: var(--kt-accent-soft);
-  border-color: var(--kt-accent);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--kt-accent) 16%, transparent),
+    color-mix(in srgb, var(--kt-accent) 9%, transparent)
+  );
+  border-color: transparent;
+  box-shadow:
+    0 6px 18px -4px color-mix(in srgb, var(--kt-accent) 24%, transparent),
+    inset 0 1px 8px color-mix(in srgb, #ffffff 36%, transparent);
 }
 
 .launcher-card.unavailable {
@@ -96,7 +143,7 @@ const emit = defineEmits<{
   place-items: center;
   color: var(--kt-accent);
   background: var(--kt-accent-soft);
-  border: 1px solid var(--kt-border);
+  border: 1px solid transparent;
   border-radius: var(--kt-radius-sm);
   font-family: var(--kt-font-icon);
   font-size: var(--kt-icon-sm);
@@ -147,7 +194,7 @@ const emit = defineEmits<{
   padding: 0 3px;
   color: var(--kt-text-muted);
   background: var(--kt-surface-2);
-  border: 1px solid var(--kt-border);
+  border: 1px solid transparent;
   border-radius: var(--kt-radius-xs);
   font-size: 9px;
   line-height: 13px;
@@ -156,7 +203,7 @@ const emit = defineEmits<{
 .selected .card-kind {
   color: var(--kt-accent);
   background: var(--kt-surface);
-  border-color: var(--kt-accent);
+  border-color: transparent;
 }
 
 .card-name {

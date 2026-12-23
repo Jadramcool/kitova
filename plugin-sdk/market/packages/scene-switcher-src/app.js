@@ -672,6 +672,47 @@
     });
   }
 
+  function initTheme() {
+    let hostThemeControlled = false;
+    const applyFallbackTheme = (theme) => {
+      if (theme !== "dark" && theme !== "light") return;
+      document.documentElement.dataset.theme = theme;
+      document.documentElement.style.colorScheme = theme;
+    };
+    if (window.KitovaTheme) {
+      const snapshot = window.KitovaTheme.get();
+      if (snapshot) {
+        hostThemeControlled = true;
+        window.KitovaTheme.apply();
+      }
+      window.KitovaTheme.onChange(() => {
+        hostThemeControlled = true;
+        window.KitovaTheme.apply();
+      });
+    }
+    if (!hostThemeControlled) {
+      const params = new URLSearchParams(window.location.search);
+      const theme = params.get("kt_theme");
+      const skin = params.get("kt_skin");
+      if (theme === "dark" || theme === "light") {
+        hostThemeControlled = true;
+        applyFallbackTheme(theme);
+      }
+      if (skin === "default" || skin === "acrylic" || skin === "liquid-glass" || skin === "custom") {
+        document.documentElement.dataset.skin = skin;
+      }
+    }
+    window.addEventListener("kitova:theme", (event) => {
+      const detail = event.detail;
+      if (detail?.theme !== "dark" && detail?.theme !== "light") return;
+      hostThemeControlled = true;
+      if (!window.KitovaTheme || detail.policy !== "follow-host") {
+        applyFallbackTheme(detail.theme);
+      }
+    });
+  }
+
+  initTheme();
   bindEvents();
   void loadStore();
 })();

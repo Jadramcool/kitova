@@ -7,12 +7,22 @@ publish = false
 license = "UNLICENSED"
 
 [dependencies]
+base64 = "0.22"
 getrandom = "0.3"
+http-body-util = "0.1"
+hudsucker = { version = "0.25", features = ["http2"] }
+md-5 = "0.11"
 qrcode = { version = "0.14", default-features = false }
+rcgen = { version = "0.14", features = ["x509-parser"] }
 rfd = { version = "0.16", default-features = false, features = ["common-controls-v6"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "logging", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha1 = "0.11"
+time = { version = "0.3", features = ["formatting", "macros"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "sync", "time"] }
 walkdir = "2"
+x509-parser = "0.18"
 
 [profile.release]
 strip = true

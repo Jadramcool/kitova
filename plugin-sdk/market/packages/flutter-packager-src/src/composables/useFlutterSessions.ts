@@ -239,7 +239,7 @@ export function useFlutterSessions(store: PackagerStore, options: Options) {
     cursors.set(sessionId, cursor);
   }
 
-  async function loadDevices(silent = false) {
+  async function loadDevices(silent = false, force = false) {
     const project = options.getProject();
     if (!project || project.kind === "workspace") return;
     const request = ++deviceRequest;
@@ -247,7 +247,7 @@ export function useFlutterSessions(store: PackagerStore, options: Options) {
     devicesLoading.value = true;
     devices.value = [];
     try {
-      const response = await api.listDevices(project.path, sdkPath);
+      const response = await api.listDevices(project.path, sdkPath, force);
       if (
         request !== deviceRequest ||
         options.getProject()?.path !== project.path ||

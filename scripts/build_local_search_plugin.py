@@ -58,16 +58,23 @@ def relative_entry(value: object, label: str) -> str:
     return entry
 
 
-def validate_manifest_contract(manifest: dict) -> tuple[str, str]:
+def validate_manifest_contract(manifest: dict) -> tuple[str, bool]:
     entry = relative_entry(manifest.get("entry", "index.html"), "entry")
     provider = manifest.get("launcherProvider")
-    if not isinstance(provider, dict):
-        raise RuntimeError("plugin.json 缺少 launcherProvider 配置")
-    provider_entry = relative_entry(provider.get("entry"), "launcherProvider.entry")
+    if not isinstance(provider, dict) or provider.get("native") is not True:
+        raise RuntimeError("plugin.json 必须声明 launcherProvider: { \"native\": true }")
+
+    native = manifest.get("native")
+    if not isinstance(native, dict) or native.get("keepAlive") is not True:
+        raise RuntimeError("plugin.json 必须声明 native.keepAlive: true")
 
     permissions = manifest.get("permissions")
-    if not isinstance(permissions, list) or "launcher:provide" not in permissions:
-        raise RuntimeError("插件级 permissions 必须声明 launcher:provide")
+    if (
+        not isinstance(permissions, list)
+        or "launcher:provide" not in permissions
+        or "native" not in permissions
+    ):
+        raise RuntimeError("插件级 permissions 必须声明 native 与 launcher:provide")
     features = manifest.get("features")
     if not isinstance(features, list) or not any(
         isinstance(feature, dict)
@@ -76,14 +83,13 @@ def validate_manifest_contract(manifest: dict) -> tuple[str, str]:
         for feature in features
     ):
         raise RuntimeError("至少一个 Feature 必须声明 launcher:provide")
-    return entry, provider_entry
+    return entry, True
 
 
 def verify_archive(
     archive: pathlib.Path,
     published: dict,
     plugin_entry: str,
-    provider_entry: str,
 ) -> None:
     native = published.get("native")
     native_command = native.get("command") if isinstance(native, dict) else None
@@ -91,7 +97,6 @@ def verify_archive(
     required = {
         "plugin.json",
         plugin_entry,
-        provider_entry,
         native_command,
         "native/Everything64.dll",
         "native/Everything-License.txt",
@@ -112,13 +117,15 @@ def verify_archive(
         archived_manifest = json.loads(zf.read("plugin.json").decode("utf-8"))
         if archived_manifest.get("version") != published.get("version"):
             raise RuntimeError("ZIP 内 plugin.json 版本与构建清单不一致")
-        if archived_manifest.get("launcherProvider") != {"entry": provider_entry}:
+        if archived_manifest.get("launcherProvider") != {"native": True}:
             raise RuntimeError("ZIP 内 launcherProvider 配置不正确")
+        if archived_manifest.get("native", {}).get("keepAlive") is not True:
+            raise RuntimeError("ZIP 内 native.keepAlive 未开启")
 
 
 def main() -> int:
     manifest = json.loads((SRC / "plugin.json").read_text(encoding="utf-8"))
-    plugin_entry, provider_entry = validate_manifest_contract(manifest)
+    plugin_entry, _ = validate_manifest_contract(manifest)
     version = manifest["version"]
     run(
         [
@@ -156,8 +163,6 @@ def main() -> int:
     )
     shutil.copy2(NATIVE / "Everything64.dll", native_dir / "Everything64.dll")
     shutil.copy2(NATIVE / "Everything-License.txt", native_dir / "Everything-License.txt")
-    if not (DIST / provider_entry).is_file():
-        raise RuntimeError(f"Vite 未生成 launcher provider 页面：{provider_entry}")
 
     archive = PACKAGES / f"local-search-{version}.zip"
     if archive.exists():
@@ -167,7 +172,7 @@ def main() -> int:
             if path.is_file():
                 zf.write(path, path.relative_to(DIST).as_posix())
 
-    verify_archive(archive, published, plugin_entry, provider_entry)
+    verify_archive(archive, published, plugin_entry)
 
     for stale in PACKAGES.glob(f"{published['id']}-*.zip"):
         if stale != archive:
@@ -190,7 +195,7 @@ def main() -> int:
     write_utf8_lf(INDEX, json.dumps(index, ensure_ascii=False, indent=2) + "\n")
 
     print(f"built {archive} ({archive.stat().st_size} bytes)")
-    print(f"verified {archive.name}: manifest, provider page, assets and native files")
+    print(f"verified {archive.name}: manifest, assets and native files")
     print(f"sha256 {digest}")
     return 0
 

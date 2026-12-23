@@ -47,6 +47,7 @@ const props = withDefaults(
     resultError?: string;
     resultErrors?: LauncherQueryError[];
     placeholder?: string;
+    iconEpoch?: number;
   }>(),
   {
     results: () => [],
@@ -61,6 +62,7 @@ const props = withDefaults(
     resultError: "",
     resultErrors: () => [],
     placeholder: "搜索应用、工具或拼音首字母…",
+    iconEpoch: 0,
   },
 );
 
@@ -493,6 +495,7 @@ defineExpose({ reset });
                 :item="item"
                 :selected="index === selected"
                 :running="runningKey === item.key"
+                :icon-epoch="iconEpoch"
                 @contextmenu.prevent.stop="openItemContextMenu(item, $event)"
                 @activate="activate"
               />
@@ -534,6 +537,7 @@ defineExpose({ reset });
                 :item="item"
                 :selected="browse.apps.length + browse.tools.length + index === selected"
                 :running="runningKey === item.key"
+                :icon-epoch="iconEpoch"
                 @contextmenu.prevent.stop="openItemContextMenu(item, $event)"
                 @activate="activate"
               />
@@ -558,6 +562,7 @@ defineExpose({ reset });
               :item="item"
               :selected="index === selected"
               :running="runningKey === item.key"
+              :icon-epoch="iconEpoch"
               @contextmenu.prevent.stop="openItemContextMenu(item, $event)"
               @activate="activate"
             />
@@ -642,18 +647,38 @@ defineExpose({ reset });
   overflow: hidden;
   color: var(--kt-text);
   background: var(--kt-surface);
-  border: 1px solid var(--kt-border);
+  border: 0;
+  box-shadow:
+    inset 0 1px 12px color-mix(in srgb, #ffffff 18%, transparent),
+    inset 0 0 0 1px color-mix(in srgb, var(--kt-border) 16%, transparent);
   /* 与 Windows 11 DWM 的窗口圆角对齐；12px 会大于原生窗口轮廓。 */
   border-radius: var(--kt-radius-md);
 }
 
 .launcher-search {
+  position: relative;
   flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: var(--kt-space-3);
   padding: var(--kt-space-4);
-  border-bottom: 1px solid var(--kt-border);
+}
+
+.launcher-search::after {
+  content: "";
+  position: absolute;
+  right: var(--kt-space-4);
+  bottom: 0;
+  left: var(--kt-space-4);
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--kt-border) 42%, transparent) 18%,
+    color-mix(in srgb, var(--kt-border) 42%, transparent) 82%,
+    transparent 100%
+  );
 }
 
 .search-logo {
@@ -760,7 +785,7 @@ defineExpose({ reset });
   padding: 6px var(--kt-space-4);
   color: var(--kt-warning);
   background: var(--kt-warning-soft);
-  border-bottom: 1px solid var(--kt-border);
+  border-bottom: 0;
   font-size: var(--kt-fs-xs);
 }
 
@@ -783,7 +808,8 @@ defineExpose({ reset });
   padding: 3px 4px 3px 8px;
   color: var(--kt-accent);
   background: var(--kt-accent-soft);
-  border: 1px solid color-mix(in srgb, var(--kt-accent) 30%, var(--kt-border));
+  border: 0;
+  box-shadow: inset 0 1px 4px color-mix(in srgb, #ffffff 28%, transparent);
   border-radius: var(--kt-radius-sm);
   font-size: var(--kt-fs-xs);
 }
@@ -865,8 +891,25 @@ defineExpose({ reset });
 }
 
 .pinned-section {
+  position: relative;
   padding-top: var(--kt-space-2);
-  border-top: 1px solid var(--kt-border);
+}
+
+.pinned-section::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 4px;
+  left: 4px;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--kt-border) 36%, transparent) 18%,
+    color-mix(in srgb, var(--kt-border) 36%, transparent) 82%,
+    transparent 100%
+  );
 }
 
 .pinned-grid {
@@ -882,7 +925,8 @@ defineExpose({ reset });
   justify-content: center;
   gap: 4px;
   color: var(--kt-text-muted);
-  border: 1px dashed var(--kt-border);
+  background: color-mix(in srgb, var(--kt-surface-2) 55%, transparent);
+  border: 0;
   border-radius: var(--kt-radius-sm);
   font-size: var(--kt-fs-xs);
 }
@@ -924,7 +968,8 @@ defineExpose({ reset });
   padding: 5px 10px;
   color: var(--kt-text);
   background: var(--kt-surface-2);
-  border: 1px solid var(--kt-border);
+  border: 0;
+  box-shadow: 0 1px 4px color-mix(in srgb, var(--kt-text) 8%, transparent);
   border-radius: var(--kt-radius-sm);
   cursor: pointer;
   font: inherit;
@@ -933,7 +978,41 @@ defineExpose({ reset });
 .empty-button.primary {
   color: var(--kt-accent-fg);
   background: var(--kt-accent);
-  border-color: var(--kt-accent);
+}
+
+.launcher-panel .kbd-bar {
+  position: relative;
+  border-top: 0;
+  background: linear-gradient(
+    180deg,
+    transparent,
+    color-mix(in srgb, var(--kt-surface-2) 40%, transparent)
+  );
+}
+
+.launcher-panel .kbd-bar::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: var(--kt-space-4);
+  left: var(--kt-space-4);
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--kt-border) 36%, transparent) 18%,
+    color-mix(in srgb, var(--kt-border) 36%, transparent) 82%,
+    transparent 100%
+  );
+}
+
+.launcher-panel .kbd {
+  border: 0;
+  background: color-mix(in srgb, var(--kt-surface-2) 76%, transparent);
+  box-shadow:
+    0 1px 3px color-mix(in srgb, var(--kt-text) 7%, transparent),
+    inset 0 1px 0 color-mix(in srgb, #ffffff 42%, transparent);
 }
 
 .key-hint {

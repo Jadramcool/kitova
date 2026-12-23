@@ -19,6 +19,7 @@ interface Options {
   getSelectedProject: () => FlutterProject | null;
   getProjects: () => FlutterProject[];
   refreshProject: (path: string) => Promise<FlutterProject | null>;
+  refreshArtifacts?: (path: string) => Promise<FlutterProject | null>;
   notify: (message: string, tone?: "ok" | "err" | "muted", timeout?: number) => void;
   openPackagingTab: () => void;
 }
@@ -141,7 +142,11 @@ export function useFlutterPackaging(options: Options) {
   }
 
   async function packageInstaller(
-    packageOptions: { projectPath?: string; config?: InstallerConfig } = {},
+    packageOptions: {
+      projectPath?: string;
+      config?: InstallerConfig;
+      buildNumber?: string | null;
+    } = {},
   ) {
     if (packaging.value) return;
     packaging.value = true;
@@ -165,7 +170,8 @@ export function useFlutterPackaging(options: Options) {
         return;
       }
 
-      const project = await options.refreshProject(targetPath);
+      const lightRefresh = options.refreshArtifacts ?? options.refreshProject;
+      const project = await lightRefresh(targetPath);
       if (!project || project.kind === "workspace") {
         options.notify("请选择 Flutter 子工程后再生成 Windows 安装包", "err");
         return;
@@ -193,6 +199,8 @@ export function useFlutterPackaging(options: Options) {
         appName: config.appName,
         publisher: config.publisher,
         outputDirectory: config.installerOutputDirectory,
+        buildNumber: packageOptions.buildNumber?.trim() || null,
+        nsisCompression: config.windowsNsisCompression ?? "normal",
       });
       activePackageId = packageId;
       if (controller.signal.aborted) {
@@ -205,7 +213,7 @@ export function useFlutterPackaging(options: Options) {
         cancel: () => api.packageCancel(packageId),
         signal: controller.signal,
       });
-      await options.refreshProject(project.path);
+      await lightRefresh(project.path);
       const currentProject = options
         .getProjects()
         .find((item) => rootPathKey(item.path) === rootPathKey(project.path));

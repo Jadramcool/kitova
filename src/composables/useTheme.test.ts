@@ -1,6 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { importCustomTheme, initTheme, onThemeChange, useTheme } from "./useTheme";
+import {
+  importCustomTheme,
+  initTheme,
+  normalizeIncomingAppearanceSnapshot,
+  onThemeChange,
+  readInitialHostThemeSnapshot,
+  useTheme,
+} from "./useTheme";
 
 const STORAGE_KEY = "kitova.theme";
 
@@ -23,6 +30,7 @@ describe("useTheme", () => {
     delete document.documentElement.dataset.theme;
     delete document.documentElement.dataset.skin;
     delete document.documentElement.dataset.skinId;
+    delete document.documentElement.dataset.standaloneBackdrop;
     document.documentElement.removeAttribute("style");
     prefersDark = false;
     // 系统偏好由测试决定 —— 否则结果跟着跑测试那台机器的设置走
@@ -154,5 +162,86 @@ describe("useTheme", () => {
     useTheme().setMode("light");
 
     expect(seen).toEqual([false, true]);
+  });
+
+  it("独立透明窗口默认开启皮肤底面且不透明度为 100%", () => {
+    initTheme();
+    expect(useTheme().standaloneBackdrop.value).toBe(true);
+    expect(document.documentElement.dataset.standaloneBackdrop).toBe("on");
+    expect(useTheme().standaloneOpacity.value).toBe(100);
+    expect(document.documentElement.style.getPropertyValue("--kt-standalone-opacity")).toBe("1");
+  });
+
+  it("切换独立透明窗口底面开关会写入 DOM 与 localStorage", () => {
+    initTheme();
+    useTheme().setStandaloneBackdrop(false);
+    expect(useTheme().standaloneBackdrop.value).toBe(false);
+    expect(document.documentElement.dataset.standaloneBackdrop).toBe("off");
+    expect(localStorage.getItem("kitova.standaloneBackdrop")).toBe("0");
+
+    useTheme().setStandaloneBackdrop(true);
+    expect(useTheme().standaloneBackdrop.value).toBe(true);
+    expect(document.documentElement.dataset.standaloneBackdrop).toBe("on");
+    expect(localStorage.getItem("kitova.standaloneBackdrop")).toBe("1");
+  });
+
+  it("设置独立透明窗口不透明度会做边界裁剪并同步 CSS 变量", () => {
+    initTheme();
+    useTheme().setStandaloneOpacity(10);
+    expect(useTheme().standaloneOpacity.value).toBe(35);
+    expect(document.documentElement.style.getPropertyValue("--kt-standalone-opacity")).toBe("0.35");
+
+    useTheme().setStandaloneOpacity(150);
+    expect(useTheme().standaloneOpacity.value).toBe(100);
+    expect(document.documentElement.style.getPropertyValue("--kt-standalone-opacity")).toBe("1");
+
+    useTheme().setStandaloneOpacity(72.6);
+    expect(useTheme().standaloneOpacity.value).toBe(73);
+    expect(document.documentElement.style.getPropertyValue("--kt-standalone-opacity")).toBe("0.73");
+
+    useTheme().setStandaloneOpacity(Number.NaN);
+    expect(useTheme().standaloneOpacity.value).toBe(100);
+    expect(document.documentElement.style.getPropertyValue("--kt-standalone-opacity")).toBe("1");
+  });
+
+  it("别的窗口修改独立透明窗口底面或透明度时同步生效", () => {
+    initTheme();
+    fireStorage("kitova.standaloneBackdrop", "0");
+    expect(useTheme().standaloneBackdrop.value).toBe(false);
+    expect(document.documentElement.dataset.standaloneBackdrop).toBe("off");
+
+    fireStorage("kitova.standaloneOpacity", "68");
+    expect(useTheme().standaloneOpacity.value).toBe(68);
+    expect(document.documentElement.style.getPropertyValue("--kt-standalone-opacity")).toBe("0.68");
+  });
+
+  it("解析宿主注入的初始主题快照并过滤非法令牌与异常字段", () => {
+    window.__KITOVA_INITIAL_THEME__ = {
+      theme: "dark",
+      skin: "CUSTOM",
+      skinId: "Ocean-1",
+      backdrop: false,
+      opacity: 10,
+      tokens: {
+        "--kt-accent": "#22c55e",
+        "--kt-bad": "red;background:url(x)",
+        background: "#000",
+      },
+    };
+    const snapshot = readInitialHostThemeSnapshot();
+    expect(snapshot).toEqual({
+      theme: "dark",
+      skin: "custom",
+      skinId: "ocean-1",
+      backdrop: false,
+      opacity: 35,
+      tokens: { "--kt-accent": "#22c55e" },
+    });
+    delete window.__KITOVA_INITIAL_THEME__;
+
+    expect(normalizeIncomingAppearanceSnapshot({ theme: "invalid" })).toBeNull();
+    expect(normalizeIncomingAppearanceSnapshot({ theme: "light", skinId: "../bad" })).toEqual({
+      theme: "light",
+    });
   });
 });

@@ -5,6 +5,29 @@ use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+const CLIENT_PATH_CACHE_TTL: Duration = Duration::from_secs(30);
+
+type ClientPathCacheEntry = (Instant, Option<PathBuf>);
+
+pub fn find_client_path_cached() -> Option<PathBuf> {
+    static CACHE: OnceLock<Mutex<Option<ClientPathCacheEntry>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = cache.lock() {
+        if let Some((checked_at, path)) = guard.as_ref() {
+            if checked_at.elapsed() < CLIENT_PATH_CACHE_TTL {
+                return path.clone();
+            }
+        }
+    }
+    let resolved = find_client_path();
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some((Instant::now(), resolved.clone()));
+    }
+    resolved
+}
 
 pub fn find_client_path() -> Option<PathBuf> {
     let mut candidates = Vec::new();

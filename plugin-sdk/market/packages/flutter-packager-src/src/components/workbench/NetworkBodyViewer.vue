@@ -7,6 +7,7 @@ import {
   parseNetworkBody,
   type ParsedNetworkBody,
 } from "../../lib/networkFormatting";
+import { splitTextHighlights } from "../../lib/captureFormatting";
 import { formatBytes } from "../../lib/presentation";
 
 const props = defineProps<{
@@ -16,6 +17,7 @@ const props = defineProps<{
   contentLength?: number | null;
   binary: boolean;
   truncated: boolean;
+  searchable?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -25,6 +27,7 @@ const emit = defineEmits<{
 type DisplayMode = "formatted" | "raw";
 
 const mode = shallowRef<DisplayMode>("formatted");
+const searchQuery = shallowRef("");
 const expandedPaths = shallowRef<ReadonlySet<string>>(new Set(["$"]));
 const parsed = computed<ParsedNetworkBody>(() =>
   parseNetworkBody(props.body, props.contentType),
@@ -34,6 +37,15 @@ const formattedText = computed(() => {
   if (parsed.value.kind !== "json") return props.body;
   return JSON.stringify(parsed.value.value, null, 2);
 });
+const displayedText = computed(() =>
+  parsed.value.kind === "json" ? formattedText.value : props.body,
+);
+const highlightResult = computed(() =>
+  splitTextHighlights(displayedText.value, searchQuery.value),
+);
+const effectiveMode = computed<DisplayMode>(() =>
+  searchQuery.value.trim() && parsed.value.kind === "json" ? "raw" : mode.value,
+);
 const allJsonPaths = computed(() =>
   parsed.value.kind === "json" ? collectJsonContainerPaths(parsed.value.value) : [],
 );
@@ -112,19 +124,30 @@ function copyBody(): void {
       </div>
 
       <div class="body-actions">
+        <label v-if="searchable && !binary && body" class="body-search">
+          <input
+            v-model="searchQuery"
+            type="search"
+            placeholder="查找正文…"
+            aria-label="在正文中查找"
+          />
+          <span v-if="searchQuery.trim()" class="match-count">
+            {{ highlightResult.count }}
+          </span>
+        </label>
         <div v-if="canFormat" class="mode-switch" role="group" :aria-label="`${title} 展示模式`">
           <button
             type="button"
-            :aria-pressed="mode === 'formatted'"
-            :class="{ active: mode === 'formatted' }"
-            @click="mode = 'formatted'"
+            :aria-pressed="effectiveMode === 'formatted'"
+            :class="{ active: effectiveMode === 'formatted' }"
+            @click="searchQuery = ''; mode = 'formatted'"
           >
             {{ parsed.kind === "form" ? "参数" : "格式化" }}
           </button>
           <button
             type="button"
-            :aria-pressed="mode === 'raw'"
-            :class="{ active: mode === 'raw' }"
+            :aria-pressed="effectiveMode === 'raw'"
+            :class="{ active: effectiveMode === 'raw' }"
             @click="mode = 'raw'"
           >
             原始
@@ -148,7 +171,7 @@ function copyBody(): void {
       <p>请求或响应没有返回可展示的正文。</p>
     </div>
 
-    <template v-else-if="mode === 'formatted' && parsed.kind === 'json'">
+    <template v-else-if="effectiveMode === 'formatted' && parsed.kind === 'json'">
       <div class="tree-actions">
         <span>JSON · 右键节点可复制子树</span>
         <button type="button" @click="expandAll">全部展开</button>
@@ -166,7 +189,7 @@ function copyBody(): void {
       </div>
     </template>
 
-    <div v-else-if="mode === 'formatted' && parsed.kind === 'form'" class="parameter-scroll">
+    <div v-else-if="effectiveMode === 'formatted' && parsed.kind === 'form'" class="parameter-scroll">
       <dl class="parameter-list">
         <div v-for="([index, entry]) in (parsed.entries ?? []).entries()" :key="index">
           <dt>{{ entry.name }}</dt>
@@ -175,7 +198,7 @@ function copyBody(): void {
       </dl>
     </div>
 
-    <pre v-else class="raw-body">{{ body || emptyMessage }}</pre>
+    <pre v-else class="raw-body"><template v-if="searchQuery.trim()"><template v-for="(seg, idx) in highlightResult.segments" :key="idx"><mark v-if="seg.match" class="body-hit">{{ seg.text }}</mark><template v-else>{{ seg.text }}</template></template></template><template v-else>{{ displayedText || emptyMessage }}</template></pre>
   </section>
 </template>
 
@@ -410,5 +433,40 @@ function copyBody(): void {
 button:focus-visible {
   outline: 2px solid var(--kt-accent);
   outline-offset: 1px;
+}
+
+.body-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+  height: 24px;
+  background: var(--kt-surface);
+  border: 1px solid var(--kt-border);
+  border-radius: var(--kt-radius-xs);
+}
+
+.body-search input {
+  width: 112px;
+  padding: 0;
+  color: var(--kt-text);
+  background: transparent;
+  border: 0;
+  outline: none;
+  font-size: var(--kt-fs-xs);
+}
+
+.match-count {
+  color: var(--kt-accent);
+  font-family: var(--kt-font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.body-hit {
+  padding: 0 1px;
+  color: var(--kt-text);
+  background: color-mix(in srgb, var(--kt-warning) 36%, transparent);
+  border-radius: 2px;
 }
 </style>

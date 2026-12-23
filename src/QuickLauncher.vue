@@ -160,6 +160,7 @@ onBeforeUnmount(() => {
     :loading="launcher.loading.value"
     :scanning="launcher.scanning.value"
     :running-key="launcher.runningKey.value"
+    :icon-epoch="launcher.iconEpoch.value"
     :result-loading="launcherResults.loading.value"
     :result-stale="launcherResults.stale.value"
     :result-running-key="launcherResults.activatingKey.value"
@@ -197,14 +198,16 @@ body {
   padding: 7px 10px;
   color: var(--kt-text);
   background: var(--kt-surface);
-  border: 1px solid var(--kt-border);
+  border: 0;
   border-radius: var(--kt-radius-md);
-  box-shadow: var(--kt-shadow-pop);
+  box-shadow:
+    inset 0 1px 6px color-mix(in srgb, #ffffff 28%, transparent),
+    var(--kt-shadow-pop);
   font-size: var(--kt-fs-xs);
 }
 
 .launcher-toast.err {
   color: var(--kt-danger);
-  border-color: var(--kt-danger);
+  background: color-mix(in srgb, var(--kt-danger-soft) 92%, var(--kt-surface));
 }
 </style>

@@ -1,10 +1,60 @@
 /**
- * 皮肤：亚克力（Acrylic）与液态玻璃（Liquid Glass）。
+ * 皮肤与独立透明窗口底面层：
+ * - 独立透明窗口（快捷面板 / 剪贴板历史 / 系统信息 / 工具弹窗）支持可配置底面开关与不透明度；
+ * - 亚克力（Acrylic）与液态玻璃（Liquid Glass）只覆盖语义令牌与外壳容器，默认皮肤保持中性简洁。
  *
- * 只覆盖语义令牌与外壳几处容器，不改组件结构。默认皮肤完全不受影响。
- * 性能约束：backdrop-filter 只挂在标题栏、侧栏、工作区纸面与卡片上，
- * 不给每一行列表项单独开合成层。
+ * 性能约束：backdrop-filter 只挂在标题栏、侧栏、工作区纸面与浮层上，
+ * 不给每一行列表项、卡片或独立透明窗口根节点开全屏模糊。
  */
+
+/* ---------------- 独立透明窗口底面与不透明度 ---------------- */
+
+html[data-standalone-backdrop] .launcher-panel,
+html[data-standalone-backdrop] #app > .panel,
+html[data-standalone-backdrop] #app > .tool-window {
+  position: relative;
+  isolation: isolate;
+  background: transparent;
+}
+
+html[data-standalone-backdrop] .launcher-panel::before,
+html[data-standalone-backdrop] #app > .panel::before,
+html[data-standalone-backdrop] #app > .tool-window::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
+  opacity: var(--kt-standalone-opacity, 1);
+}
+
+html[data-standalone-backdrop="on"] .launcher-panel::before,
+html[data-standalone-backdrop="on"] #app > .panel::before {
+  background: var(--kt-surface);
+}
+
+html[data-standalone-backdrop="on"] #app > .tool-window::before {
+  background: var(--kt-bg);
+}
+
+html[data-standalone-backdrop="off"] .launcher-panel::before,
+html[data-standalone-backdrop="off"] #app > .panel::before {
+  background: color-mix(in srgb, var(--kt-surface) 84%, transparent);
+}
+
+html[data-standalone-backdrop="off"] #app > .tool-window::before {
+  background: color-mix(in srgb, var(--kt-bg) 84%, transparent);
+}
+
+html[data-standalone-backdrop] #app > .panel > .shell-top,
+html[data-standalone-backdrop] #app > .tool-window > .tool-titlebar {
+  background: color-mix(
+    in srgb,
+    var(--kt-chrome-bg) calc(var(--kt-standalone-opacity, 1) * 100%),
+    transparent
+  );
+}
 
 /* ---------------- 亚克力 ---------------- */
 
@@ -13,11 +63,11 @@ html[data-skin="acrylic"][data-theme="light"] {
   --kt-surface: rgba(255, 255, 255, 0.72);
   --kt-surface-2: rgba(244, 248, 252, 0.68);
   --kt-surface-hover: rgba(233, 241, 249, 0.82);
-  --kt-border: rgba(105, 130, 165, 0.26);
-  --kt-border-strong: rgba(72, 100, 140, 0.44);
+  --kt-border: rgba(105, 130, 165, 0.18);
+  --kt-border-strong: rgba(72, 100, 140, 0.32);
   --kt-chrome-bg: rgba(242, 247, 252, 0.62);
-  --kt-chrome-border: rgba(105, 130, 165, 0.24);
-  --kt-side-border: rgba(105, 130, 165, 0.2);
+  --kt-chrome-border: rgba(105, 130, 165, 0.2);
+  --kt-side-border: rgba(105, 130, 165, 0.16);
   --kt-chrome-hover-bg: rgba(225, 236, 248, 0.65);
   --kt-chrome-active-bg: rgba(255, 255, 255, 0.86);
   --kt-side-bg: rgba(248, 251, 254, 0.55);
@@ -36,14 +86,14 @@ html[data-skin="acrylic"][data-theme="dark"] {
   --kt-surface: rgba(28, 37, 49, 0.68);
   --kt-surface-2: rgba(34, 45, 59, 0.62);
   --kt-surface-hover: rgba(45, 59, 77, 0.78);
-  --kt-border: rgba(255, 255, 255, 0.16);
-  --kt-border-strong: rgba(255, 255, 255, 0.28);
+  --kt-border: rgba(255, 255, 255, 0.13);
+  --kt-border-strong: rgba(255, 255, 255, 0.24);
   --kt-chrome-bg: rgba(18, 25, 35, 0.62);
-  --kt-chrome-border: rgba(255, 255, 255, 0.12);
+  --kt-chrome-border: rgba(255, 255, 255, 0.11);
   --kt-chrome-hover-bg: rgba(47, 62, 82, 0.55);
   --kt-chrome-active-bg: rgba(66, 88, 114, 0.55);
   --kt-side-bg: rgba(22, 30, 41, 0.5);
-  --kt-side-border: rgba(255, 255, 255, 0.1);
+  --kt-side-border: rgba(255, 255, 255, 0.09);
   --kt-side-hover-bg: rgba(50, 66, 86, 0.55);
   --kt-side-active-bg: rgba(73, 96, 122, 0.55);
   --kt-accent: #7cc4ff;
@@ -54,7 +104,8 @@ html[data-skin="acrylic"][data-theme="dark"] {
   --kt-shadow-pop: 0 18px 44px rgba(0, 0, 0, 0.5);
 }
 
-html[data-skin="acrylic"] .app {
+html[data-skin="acrylic"] .app,
+html[data-skin="acrylic"] .plugin-host {
   background:
     radial-gradient(1100px 680px at 10% -10%, rgba(90, 170, 255, 0.2), transparent 60%),
     radial-gradient(900px 600px at 100% 15%, rgba(110, 220, 214, 0.16), transparent 55%),
@@ -64,8 +115,11 @@ html[data-skin="acrylic"] .app {
 html[data-skin="acrylic"] .titlebar,
 html[data-skin="acrylic"] .sidebar,
 html[data-skin="acrylic"] .workspace-sheet,
-html[data-skin="acrylic"] .panel,
-html[data-skin="acrylic"] .modal-card {
+html[data-skin="acrylic"] .devbar .panel,
+html[data-skin="acrylic"] .modal-card,
+html[data-skin="acrylic"] .cp,
+html[data-skin="acrylic"] .kt-context-menu,
+html[data-skin="acrylic"] .tc-menu {
   backdrop-filter: blur(18px) saturate(140%);
   -webkit-backdrop-filter: blur(18px) saturate(140%);
 }
@@ -75,108 +129,351 @@ html[data-skin="acrylic"] .workspace-sheet {
   box-shadow: var(--kt-shadow-pop);
 }
 
-/* ---------------- 液态玻璃 ---------------- */
-
-html[data-skin="liquid-glass"][data-theme="light"] {
-  --kt-bg: #e9eefb;
-  --kt-surface: rgba(255, 255, 255, 0.54);
-  --kt-surface-2: rgba(245, 248, 255, 0.44);
-  --kt-surface-hover: rgba(255, 255, 255, 0.72);
-  --kt-border: rgba(100, 115, 185, 0.26);
-  --kt-border-strong: rgba(74, 90, 165, 0.44);
-  --kt-chrome-bg: rgba(246, 249, 255, 0.42);
-  --kt-chrome-border: rgba(100, 115, 185, 0.24);
-  --kt-chrome-hover-bg: rgba(255, 255, 255, 0.55);
-  --kt-chrome-active-bg: rgba(255, 255, 255, 0.8);
-  --kt-side-bg: rgba(248, 250, 255, 0.34);
-  --kt-side-border: rgba(100, 115, 185, 0.2);
-  --kt-side-hover-bg: rgba(255, 255, 255, 0.5);
-  --kt-side-active-bg: rgba(255, 255, 255, 0.78);
-  --kt-accent: #5b6cff;
-  --kt-accent-hover: #4757ee;
-  --kt-accent-soft: rgba(91, 108, 255, 0.16);
-  --kt-text: #171b35;
-  --kt-text-dim: #4d5478;
-  --kt-text-muted: #6c7394;
-  --kt-shadow-card: 0 10px 30px rgba(64, 76, 160, 0.12);
-  --kt-shadow-card-hover: 0 16px 38px rgba(64, 76, 160, 0.18);
-  --kt-shadow-pop: 0 22px 56px rgba(64, 76, 160, 0.22);
+html[data-skin="acrylic"] #app > .panel,
+html[data-skin="acrylic"] #app > .tool-window {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-color: rgba(255, 255, 255, 0.48);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.5),
+    var(--kt-shadow-pop);
 }
 
-html[data-skin="liquid-glass"][data-theme="dark"] {
-  --kt-bg: #0a0e1c;
-  --kt-surface: rgba(28, 34, 62, 0.52);
-  --kt-surface-2: rgba(36, 44, 78, 0.44);
-  --kt-surface-hover: rgba(52, 62, 104, 0.62);
-  --kt-border: rgba(190, 204, 255, 0.24);
-  --kt-border-strong: rgba(190, 204, 255, 0.38);
-  --kt-chrome-bg: rgba(15, 20, 40, 0.46);
-  --kt-chrome-border: rgba(190, 204, 255, 0.18);
-  --kt-chrome-hover-bg: rgba(70, 84, 140, 0.42);
-  --kt-chrome-active-bg: rgba(96, 112, 180, 0.42);
-  --kt-side-bg: rgba(18, 24, 48, 0.36);
-  --kt-side-border: rgba(190, 204, 255, 0.14);
-  --kt-side-hover-bg: rgba(70, 84, 140, 0.42);
-  --kt-side-active-bg: rgba(96, 112, 180, 0.45);
-  --kt-accent: #9fb0ff;
-  --kt-accent-hover: #bcc8ff;
-  --kt-accent-soft: rgba(159, 176, 255, 0.2);
-  --kt-shadow-card: 0 12px 32px rgba(0, 0, 0, 0.32);
-  --kt-shadow-card-hover: 0 18px 42px rgba(0, 0, 0, 0.44);
-  --kt-shadow-pop: 0 24px 60px rgba(0, 0, 0, 0.55);
+html[data-skin="acrylic"] .launcher-panel {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border: 0;
+  box-shadow:
+    inset 0 1px 14px rgba(255, 255, 255, 0.24),
+    inset 0 0 24px rgba(255, 255, 255, 0.08),
+    var(--kt-shadow-pop);
 }
 
-html[data-skin="liquid-glass"] .app {
+html[data-skin="acrylic"][data-theme="dark"] #app > .panel,
+html[data-skin="acrylic"][data-theme="dark"] #app > .tool-window {
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    var(--kt-shadow-pop);
+}
+
+html[data-skin="acrylic"][data-theme="dark"] .launcher-panel {
+  border: 0;
+  box-shadow:
+    inset 0 1px 14px rgba(255, 255, 255, 0.08),
+    var(--kt-shadow-pop);
+}
+
+html[data-skin="acrylic"][data-standalone-backdrop="on"] .launcher-panel::before,
+html[data-skin="acrylic"][data-standalone-backdrop="on"] #app > .panel::before,
+html[data-skin="acrylic"][data-standalone-backdrop="on"] #app > .tool-window::before {
   background:
-    radial-gradient(900px 620px at 8% -5%, rgba(120, 140, 255, 0.32), transparent 60%),
-    radial-gradient(800px 560px at 95% 8%, rgba(255, 130, 200, 0.24), transparent 58%),
-    radial-gradient(900px 700px at 55% 110%, rgba(90, 220, 255, 0.24), transparent 60%),
+    linear-gradient(var(--kt-surface), var(--kt-surface)),
+    radial-gradient(640px 420px at 10% -10%, rgba(90, 170, 255, 0.2), transparent 62%),
+    radial-gradient(560px 380px at 100% 15%, rgba(110, 220, 214, 0.16), transparent 58%),
     var(--kt-bg);
 }
 
+html[data-skin="acrylic"][data-standalone-backdrop="off"] .launcher-panel::before,
+html[data-skin="acrylic"][data-standalone-backdrop="off"] #app > .panel::before,
+html[data-skin="acrylic"][data-standalone-backdrop="off"] #app > .tool-window::before {
+  background: linear-gradient(var(--kt-surface), var(--kt-surface));
+}
+
+html[data-skin="acrylic"] .preview-floating-panel[data-backdrop="on"]::before {
+  background:
+    linear-gradient(var(--kt-surface), var(--kt-surface)),
+    radial-gradient(120px 80px at 10% -10%, rgba(90, 170, 255, 0.2), transparent 62%),
+    radial-gradient(110px 75px at 100% 15%, rgba(110, 220, 214, 0.16), transparent 58%),
+    var(--kt-bg);
+}
+
+html[data-skin="acrylic"] .preview-floating-panel[data-backdrop="off"]::before {
+  background: linear-gradient(var(--kt-surface), var(--kt-surface));
+}
+
+/* ---------------- 液态玻璃（光学折射 + 菲涅耳棱镜高光） ---------------- */
+
+html[data-skin="liquid-glass"][data-theme="light"] {
+  --kt-bg: #edf2f8;
+  --kt-surface: rgba(255, 255, 255, 0.56);
+  --kt-surface-2: rgba(255, 255, 255, 0.42);
+  --kt-surface-hover: rgba(255, 255, 255, 0.76);
+  --kt-border: rgba(15, 23, 42, 0.11);
+  --kt-border-strong: rgba(15, 23, 42, 0.15);
+  --kt-chrome-bg: rgba(246, 250, 255, 0.48);
+  --kt-chrome-border: rgba(255, 255, 255, 0.52);
+  --kt-chrome-hover-bg: rgba(255, 255, 255, 0.62);
+  --kt-chrome-active-bg: rgba(255, 255, 255, 0.86);
+  --kt-side-bg: rgba(248, 251, 255, 0.36);
+  --kt-side-border: rgba(15, 23, 42, 0.07);
+  --kt-side-hover-bg: rgba(255, 255, 255, 0.56);
+  --kt-side-active-bg: rgba(255, 255, 255, 0.84);
+  --kt-accent: #007aff;
+  --kt-accent-hover: #0066d6;
+  --kt-accent-soft: rgba(0, 122, 255, 0.12);
+  --kt-text: #0f172a;
+  --kt-text-dim: #475569;
+  --kt-text-muted: #64748b;
+  --kt-shadow-card: 0 8px 24px -6px rgba(15, 23, 42, 0.08), 0 2px 6px rgba(15, 23, 42, 0.04);
+  --kt-shadow-card-hover:
+    0 16px 36px -8px rgba(15, 23, 42, 0.13), 0 4px 12px rgba(0, 122, 255, 0.08);
+  --kt-shadow-pop: 0 24px 60px -12px rgba(15, 23, 42, 0.18), 0 4px 16px rgba(15, 23, 42, 0.06);
+  --kt-lg-rim-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.88), inset 1px 0 0 0 rgba(255, 255, 255, 0.45),
+    inset 0 -1px 0 0 rgba(15, 23, 42, 0.05), inset -1px 0 0 0 rgba(255, 255, 255, 0.28);
+  --kt-lg-rim-gradient: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.92) 0%,
+    rgba(160, 212, 255, 0.52) 32%,
+    rgba(255, 255, 255, 0.14) 64%,
+    rgba(210, 232, 255, 0.62) 100%
+  );
+  --kt-lg-sheen: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.42) 0%,
+    rgba(255, 255, 255, 0.08) 38%,
+    rgba(255, 255, 255, 0) 68%,
+    rgba(255, 255, 255, 0.16) 100%
+  );
+  --kt-lg-card-border: rgba(255, 255, 255, 0.58);
+  --kt-lg-mesh:
+    radial-gradient(880px 580px at 8% -10%, rgba(100, 182, 255, 0.24), transparent 60%),
+    radial-gradient(740px 520px at 96% 6%, rgba(145, 224, 255, 0.22), transparent 58%),
+    radial-gradient(780px 580px at 54% 112%, rgba(186, 174, 255, 0.16), transparent 60%);
+}
+
+html[data-skin="liquid-glass"][data-theme="dark"] {
+  --kt-bg: #0b0f17;
+  --kt-surface: rgba(28, 34, 46, 0.54);
+  --kt-surface-2: rgba(36, 44, 58, 0.44);
+  --kt-surface-hover: rgba(52, 63, 84, 0.64);
+  --kt-border: rgba(255, 255, 255, 0.1);
+  --kt-border-strong: rgba(255, 255, 255, 0.18);
+  --kt-chrome-bg: rgba(16, 21, 32, 0.52);
+  --kt-chrome-border: rgba(255, 255, 255, 0.09);
+  --kt-chrome-hover-bg: rgba(255, 255, 255, 0.09);
+  --kt-chrome-active-bg: rgba(255, 255, 255, 0.14);
+  --kt-side-bg: rgba(18, 24, 36, 0.42);
+  --kt-side-border: rgba(255, 255, 255, 0.08);
+  --kt-side-hover-bg: rgba(255, 255, 255, 0.08);
+  --kt-side-active-bg: rgba(255, 255, 255, 0.14);
+  --kt-accent: #4aa3ff;
+  --kt-accent-hover: #74baff;
+  --kt-accent-soft: rgba(74, 163, 255, 0.18);
+  --kt-text: #f3f6fb;
+  --kt-text-dim: #b6c2d2;
+  --kt-text-muted: #8b98ab;
+  --kt-shadow-card: 0 10px 28px -6px rgba(0, 0, 0, 0.36), 0 2px 6px rgba(0, 0, 0, 0.22);
+  --kt-shadow-card-hover: 0 18px 40px -8px rgba(0, 0, 0, 0.52), 0 4px 14px rgba(74, 163, 255, 0.12);
+  --kt-shadow-pop: 0 26px 64px -10px rgba(0, 0, 0, 0.62), 0 6px 20px rgba(0, 0, 0, 0.34);
+  --kt-lg-rim-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.24), inset 1px 0 0 0 rgba(255, 255, 255, 0.1),
+    inset 0 -1px 0 0 rgba(0, 0, 0, 0.32), inset -1px 0 0 0 rgba(255, 255, 255, 0.06);
+  --kt-lg-rim-gradient: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.34) 0%,
+    rgba(110, 185, 255, 0.22) 34%,
+    rgba(255, 255, 255, 0.05) 66%,
+    rgba(170, 214, 255, 0.18) 100%
+  );
+  --kt-lg-sheen: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.13) 0%,
+    rgba(255, 255, 255, 0.03) 38%,
+    rgba(255, 255, 255, 0) 68%,
+    rgba(255, 255, 255, 0.05) 100%
+  );
+  --kt-lg-card-border: rgba(255, 255, 255, 0.12);
+  --kt-lg-mesh:
+    radial-gradient(880px 580px at 8% -10%, rgba(56, 136, 255, 0.24), transparent 60%),
+    radial-gradient(740px 520px at 96% 8%, rgba(44, 198, 224, 0.18), transparent 58%),
+    radial-gradient(780px 580px at 54% 112%, rgba(110, 120, 255, 0.16), transparent 60%);
+}
+
+html[data-skin="liquid-glass"] .app,
+html[data-skin="liquid-glass"] .plugin-host {
+  background: var(--kt-lg-mesh), var(--kt-bg);
+}
+
+/* 光学背景模糊 + Chromium SVG 折射增强 */
 html[data-skin="liquid-glass"] .titlebar,
 html[data-skin="liquid-glass"] .sidebar,
 html[data-skin="liquid-glass"] .workspace-sheet,
-html[data-skin="liquid-glass"] .panel,
-html[data-skin="liquid-glass"] .modal-card {
-  backdrop-filter: blur(26px) saturate(180%);
-  -webkit-backdrop-filter: blur(26px) saturate(180%);
+html[data-skin="liquid-glass"] .devbar .panel {
+  backdrop-filter: blur(22px) saturate(160%);
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
 }
 
-html[data-skin="liquid-glass"] .titlebar,
-html[data-skin="liquid-glass"] .sidebar,
-html[data-skin="liquid-glass"] .workspace-sheet,
-html[data-skin="liquid-glass"] .card,
-html[data-skin="liquid-glass"] .panel {
-  background-image: linear-gradient(
+html[data-skin="liquid-glass"] .modal-card,
+html[data-skin="liquid-glass"] .cp,
+html[data-skin="liquid-glass"] .kt-context-menu,
+html[data-skin="liquid-glass"] .tc-menu {
+  backdrop-filter: blur(22px) saturate(195%) brightness(1.04);
+  -webkit-backdrop-filter: blur(22px) saturate(195%) brightness(1.04);
+}
+
+html[data-skin="liquid-glass"][data-theme="dark"] .modal-card,
+html[data-skin="liquid-glass"][data-theme="dark"] .cp,
+html[data-skin="liquid-glass"][data-theme="dark"] .kt-context-menu,
+html[data-skin="liquid-glass"][data-theme="dark"] .tc-menu {
+  backdrop-filter: blur(22px) saturate(195%) brightness(1.08);
+  -webkit-backdrop-filter: blur(22px) saturate(195%) brightness(1.08);
+}
+
+@supports (backdrop-filter: url(#kt-liquid-glass-refract)) {
+  html[data-skin="liquid-glass"] .modal-card,
+  html[data-skin="liquid-glass"] .cp,
+  html[data-skin="liquid-glass"] .kt-context-menu,
+  html[data-skin="liquid-glass"] .tc-menu {
+    backdrop-filter: blur(20px) saturate(195%) brightness(1.04) url(#kt-liquid-glass-refract);
+    -webkit-backdrop-filter: blur(20px) saturate(195%) brightness(1.04)
+      url(#kt-liquid-glass-refract);
+  }
+
+  html[data-skin="liquid-glass"][data-theme="dark"] .modal-card,
+  html[data-skin="liquid-glass"][data-theme="dark"] .cp,
+  html[data-skin="liquid-glass"][data-theme="dark"] .kt-context-menu,
+  html[data-skin="liquid-glass"][data-theme="dark"] .tc-menu {
+    backdrop-filter: blur(20px) saturate(195%) brightness(1.08) url(#kt-liquid-glass-refract);
+    -webkit-backdrop-filter: blur(20px) saturate(195%) brightness(1.08)
+      url(#kt-liquid-glass-refract);
+  }
+}
+
+html[data-skin="liquid-glass"] .cp {
+  position: relative;
+}
+
+/* 菲涅耳棱镜高光边框（mask-composite: exclude），仅用于独立浮窗与命令面板 */
+html[data-skin="liquid-glass"] .launcher-panel,
+html[data-skin="liquid-glass"] #app > .panel,
+html[data-skin="liquid-glass"] #app > .tool-window,
+html[data-skin="liquid-glass"] .cp {
+  border-color: transparent;
+  box-shadow: var(--kt-lg-rim-shadow), var(--kt-shadow-pop);
+}
+
+html[data-skin="liquid-glass"] .kt-context-menu {
+  border-color: var(--kt-lg-card-border);
+  box-shadow: var(--kt-lg-rim-shadow), var(--kt-shadow-pop);
+}
+
+html[data-skin="liquid-glass"] .launcher-panel::after,
+html[data-skin="liquid-glass"] #app > .panel::after,
+html[data-skin="liquid-glass"] #app > .tool-window::after,
+html[data-skin="liquid-glass"] .cp::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  padding: 1px;
+  border-radius: inherit;
+  background: var(--kt-lg-rim-gradient);
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* 独立透明窗口不做无效全屏 backdrop-filter，只叠光学表面与可控底面 */
+html[data-skin="liquid-glass"] .launcher-panel,
+html[data-skin="liquid-glass"] #app > .panel,
+html[data-skin="liquid-glass"] #app > .tool-window {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+html[data-skin="liquid-glass"] .launcher-panel {
+  border: 0;
+  box-shadow:
+    inset 0 1px 16px rgba(255, 255, 255, 0.34),
+    inset 0 0 28px rgba(255, 255, 255, 0.1),
+    var(--kt-shadow-pop);
+}
+
+html[data-skin="liquid-glass"][data-theme="dark"] .launcher-panel {
+  box-shadow:
+    inset 0 1px 16px rgba(255, 255, 255, 0.1),
+    inset 0 0 24px rgba(255, 255, 255, 0.04),
+    var(--kt-shadow-pop);
+}
+
+html[data-skin="liquid-glass"] .launcher-panel::after {
+  background: linear-gradient(
     135deg,
-    rgba(255, 255, 255, 0.32),
-    rgba(255, 255, 255, 0.04) 42%,
-    rgba(255, 255, 255, 0) 70%
+    rgba(255, 255, 255, 0.48) 0%,
+    rgba(255, 255, 255, 0.12) 22%,
+    transparent 46%,
+    transparent 78%,
+    rgba(210, 232, 255, 0.22) 100%
   );
 }
 
-html[data-skin="liquid-glass"][data-theme="dark"] .titlebar,
-html[data-skin="liquid-glass"][data-theme="dark"] .sidebar,
-html[data-skin="liquid-glass"][data-theme="dark"] .workspace-sheet,
-html[data-skin="liquid-glass"][data-theme="dark"] .card,
-html[data-skin="liquid-glass"][data-theme="dark"] .panel {
-  background-image: linear-gradient(
+html[data-skin="liquid-glass"][data-theme="dark"] .launcher-panel::after {
+  background: linear-gradient(
     135deg,
-    rgba(255, 255, 255, 0.12),
-    rgba(255, 255, 255, 0.02) 42%,
-    rgba(255, 255, 255, 0) 70%
+    rgba(255, 255, 255, 0.18) 0%,
+    rgba(160, 210, 255, 0.07) 24%,
+    transparent 48%,
+    transparent 78%,
+    rgba(160, 210, 255, 0.09) 100%
   );
 }
 
+html[data-skin="liquid-glass"][data-standalone-backdrop="on"] .launcher-panel::before,
+html[data-skin="liquid-glass"][data-standalone-backdrop="on"] #app > .panel::before,
+html[data-skin="liquid-glass"][data-standalone-backdrop="on"] #app > .tool-window::before {
+  background:
+    var(--kt-lg-sheen), linear-gradient(var(--kt-surface), var(--kt-surface)), var(--kt-lg-mesh),
+    var(--kt-bg);
+}
+
+html[data-skin="liquid-glass"][data-standalone-backdrop="off"] .launcher-panel::before,
+html[data-skin="liquid-glass"][data-standalone-backdrop="off"] #app > .panel::before,
+html[data-skin="liquid-glass"][data-standalone-backdrop="off"] #app > .tool-window::before {
+  background: var(--kt-lg-sheen), linear-gradient(var(--kt-surface), var(--kt-surface));
+}
+
+html[data-skin="liquid-glass"] .preview-floating-panel[data-backdrop="on"]::before {
+  background:
+    var(--kt-lg-sheen), linear-gradient(var(--kt-surface), var(--kt-surface)), var(--kt-lg-mesh),
+    var(--kt-bg);
+}
+
+html[data-skin="liquid-glass"] .preview-floating-panel[data-backdrop="off"]::before {
+  background: var(--kt-lg-sheen), linear-gradient(var(--kt-surface), var(--kt-surface));
+}
+
+/* 卡片、工作区纸面、按钮与快捷面板细节 */
 html[data-skin="liquid-glass"] .workspace-sheet,
 html[data-skin="liquid-glass"] .card,
 html[data-skin="liquid-glass"] .tcard {
+  background-image: var(--kt-lg-sheen);
+}
+
+html[data-skin="liquid-glass"] .workspace-sheet {
   border: 1px solid var(--kt-border);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.55),
-    0 0 0 1px color-mix(in srgb, var(--kt-border) 55%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
     var(--kt-shadow-card);
+}
+
+html[data-skin="liquid-glass"][data-theme="dark"] .workspace-sheet {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    var(--kt-shadow-card);
+}
+
+html[data-skin="liquid-glass"] .card,
+html[data-skin="liquid-glass"] .tcard {
+  border: 1px solid var(--kt-lg-card-border);
+  box-shadow: var(--kt-lg-rim-shadow), var(--kt-shadow-card);
 }
 
 html[data-skin="liquid-glass"] .trow {
@@ -184,20 +481,49 @@ html[data-skin="liquid-glass"] .trow {
   background-color: var(--kt-surface);
 }
 
-html[data-skin="liquid-glass"][data-theme="dark"] .workspace-sheet,
-html[data-skin="liquid-glass"][data-theme="dark"] .card,
-html[data-skin="liquid-glass"][data-theme="dark"] .tcard {
+html[data-skin="liquid-glass"] .launcher-panel .tool-chip {
+  background: color-mix(in srgb, var(--kt-surface-2) 74%, transparent);
+  border-color: transparent;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.14),
-    0 0 0 1px color-mix(in srgb, var(--kt-border) 55%, transparent),
-    var(--kt-shadow-card);
+    0 2px 10px -3px rgba(15, 23, 42, 0.08),
+    inset 0 1px 6px rgba(255, 255, 255, 0.42);
+}
+
+html[data-skin="liquid-glass"][data-theme="dark"] .launcher-panel .tool-chip {
+  box-shadow:
+    0 2px 10px -3px rgba(0, 0, 0, 0.3),
+    inset 0 1px 6px rgba(255, 255, 255, 0.1);
+}
+
+html[data-skin="liquid-glass"] .launcher-panel .launcher-card.selected,
+html[data-skin="liquid-glass"] .launcher-panel .pinned-item.selected,
+html[data-skin="liquid-glass"] .launcher-panel .tool-chip.selected {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--kt-accent) 16%, var(--kt-surface)),
+    color-mix(in srgb, var(--kt-accent) 8%, var(--kt-surface))
+  );
+  border-color: transparent;
+  box-shadow:
+    inset 0 1px 10px rgba(255, 255, 255, 0.52),
+    0 6px 18px -4px color-mix(in srgb, var(--kt-accent) 22%, transparent);
+}
+
+html[data-skin="liquid-glass"][data-theme="dark"] .launcher-panel .launcher-card.selected,
+html[data-skin="liquid-glass"][data-theme="dark"] .launcher-panel .pinned-item.selected,
+html[data-skin="liquid-glass"][data-theme="dark"] .launcher-panel .tool-chip.selected {
+  box-shadow:
+    inset 0 1px 10px rgba(255, 255, 255, 0.16),
+    0 6px 18px -4px color-mix(in srgb, var(--kt-accent) 26%, transparent);
 }
 
 html[data-skin="liquid-glass"] .btn.primary {
   background-image: linear-gradient(
-    135deg,
-    var(--kt-accent),
-    color-mix(in srgb, var(--kt-accent) 65%, #8f7dff)
+    180deg,
+    color-mix(in srgb, #ffffff 22%, var(--kt-accent)),
+    var(--kt-accent)
   );
-  box-shadow: 0 6px 18px color-mix(in srgb, var(--kt-accent) 34%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.45),
+    0 6px 18px color-mix(in srgb, var(--kt-accent) 32%, transparent);
 }

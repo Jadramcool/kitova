@@ -263,6 +263,12 @@ pub fn scan_roots(roots: &[PluginRoot]) -> Result<Vec<PluginMeta>, String> {
                     metas.push(draft_entry(&dir, &dir_name, &reason, kind));
                     continue;
                 }
+                if provider.native && manifest.native.is_none() {
+                    let reason = "声明了 launcherProvider.native 但未配置 native.command";
+                    eprintln!("[Kitova] {reason}（{}）", manifest_path.display());
+                    metas.push(draft_entry(&dir, &dir_name, reason, kind));
+                    continue;
+                }
             }
             if let Some(dynamic) = manifest.dynamic_features.as_ref() {
                 if let Err(reason) = dynamic.validate() {
@@ -591,7 +597,7 @@ mod tests {
             provider
                 .launcher_provider
                 .as_ref()
-                .map(|config| config.entry.as_str()),
+                .and_then(|config| config.entry.as_deref()),
             Some("provider/page.html")
         );
         assert_eq!(provider.permissions, vec!["launcher:provide"]);

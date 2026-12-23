@@ -1,4 +1,9 @@
-import type { AppSettings, OpenCodePlan } from "../types";
+import type {
+  AppSettings,
+  OledProtectionMode,
+  OpenCodePlan,
+  ProcessLayoutMode,
+} from "../types";
 
 export const DEFAULT_SETTINGS: AppSettings = {
   version: 1,
@@ -19,9 +24,27 @@ export const DEFAULT_SETTINGS: AppSettings = {
     enabled: true,
     command: "",
   },
+  weather: {
+    enabled: true,
+    city: "",
+  },
+  mobile: {
+    processLayout: "split",
+    showWeather: true,
+    showMedia: true,
+    oledProtection: "standard",
+  },
+  lan: {
+    autoStart: false,
+    keepAliveOnClose: true,
+    rememberToken: false,
+    savedToken: "",
+  },
 };
 
 const OPEN_CODE_PLANS = new Set<OpenCodePlan>(["go", "go-plus", "go-teams"]);
+const PROCESS_LAYOUTS = new Set<ProcessLayoutMode>(["split", "merged"]);
+const OLED_MODES = new Set<OledProtectionMode>(["standard", "strict"]);
 
 function recordOf(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === "object" ? (value as Record<string, unknown>) : {};
@@ -57,6 +80,9 @@ function cloneDefaults(): AppSettings {
     deepseek: { ...DEFAULT_SETTINGS.deepseek },
     opencode: { ...DEFAULT_SETTINGS.opencode },
     antigravity: { ...DEFAULT_SETTINGS.antigravity },
+    weather: { ...DEFAULT_SETTINGS.weather },
+    mobile: { ...DEFAULT_SETTINGS.mobile },
+    lan: { ...DEFAULT_SETTINGS.lan },
   };
 }
 
@@ -66,7 +92,18 @@ export function normalizeSettings(value: unknown): AppSettings {
   const deepseek = recordOf(source.deepseek);
   const opencode = recordOf(source.opencode);
   const antigravity = recordOf(source.antigravity);
+  const weather = recordOf(source.weather);
+  const mobile = recordOf(source.mobile);
+  const lan = recordOf(source.lan);
   const plan = stringOf(opencode.plan, defaults.opencode.plan) as OpenCodePlan;
+  const processLayout = stringOf(
+    mobile.processLayout,
+    defaults.mobile.processLayout,
+  ) as ProcessLayoutMode;
+  const oledProtection = stringOf(
+    mobile.oledProtection,
+    defaults.mobile.oledProtection,
+  ) as OledProtectionMode;
 
   return {
     version: 1,
@@ -91,6 +128,26 @@ export function normalizeSettings(value: unknown): AppSettings {
     antigravity: {
       enabled: booleanOf(antigravity.enabled, defaults.antigravity.enabled),
       command: stringOf(antigravity.command).trim(),
+    },
+    weather: {
+      enabled: booleanOf(weather.enabled, defaults.weather.enabled),
+      city: stringOf(weather.city).trim(),
+    },
+    mobile: {
+      processLayout: PROCESS_LAYOUTS.has(processLayout)
+        ? processLayout
+        : defaults.mobile.processLayout,
+      showWeather: booleanOf(mobile.showWeather, defaults.mobile.showWeather),
+      showMedia: booleanOf(mobile.showMedia, defaults.mobile.showMedia),
+      oledProtection: OLED_MODES.has(oledProtection)
+        ? oledProtection
+        : defaults.mobile.oledProtection,
+    },
+    lan: {
+      autoStart: booleanOf(lan.autoStart, defaults.lan.autoStart),
+      keepAliveOnClose: booleanOf(lan.keepAliveOnClose, defaults.lan.keepAliveOnClose),
+      rememberToken: booleanOf(lan.rememberToken, defaults.lan.rememberToken),
+      savedToken: stringOf(lan.savedToken).trim(),
     },
   };
 }
@@ -117,5 +174,6 @@ export function settingsWithoutSecrets(settings: AppSettings): string {
     ...settings,
     deepseek: { ...settings.deepseek, apiKey: settings.deepseek.apiKey ? "configured" : "" },
     opencode: { ...settings.opencode, apiKey: settings.opencode.apiKey ? "configured" : "" },
+    lan: { ...settings.lan, savedToken: settings.lan.savedToken ? "configured" : "" },
   });
 }

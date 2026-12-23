@@ -74,8 +74,9 @@ export function useLauncher() {
   const { recentTools, rememberTool } = useRecentTools();
   let requestSequence = 0;
   let featureRequest = 0;
-  let revision: number | null = cached?.revision ?? null;
+  let revision: number | null = null;
   let featuresLoaded = false;
+  const iconEpoch = shallowRef(0);
 
   function persistCache() {
     writeLauncherCache({
@@ -112,7 +113,7 @@ export function useLauncher() {
 
   async function refresh(forceApps = false) {
     const sequence = ++requestSequence;
-    loading.value = revision === null;
+    loading.value = revision === null && apps.value.length === 0;
     scanning.value = forceApps;
     const catalog = forceApps || !featuresLoaded ? refreshFeatures() : undefined;
     try {
@@ -126,6 +127,7 @@ export function useLauncher() {
         revision = result.revision;
         scannedAt.value = result.scannedAt;
         warning.value = result.warning ?? "";
+        iconEpoch.value += 1;
         persistCache();
       } else if (catalog) {
         await catalog;
@@ -211,6 +213,7 @@ export function useLauncher() {
     appCount,
     featureCount,
     pinnedIds,
+    iconEpoch,
     recentTools,
     rank: rankLauncherItems,
     refresh,

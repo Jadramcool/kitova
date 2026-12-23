@@ -1,32 +1,51 @@
 :root {
   color-scheme: light dark;
-  --bg: #f4f6f9;
-  --panel: #ffffff;
-  --panel-2: #f7f9fc;
-  --border: #dfe5ee;
-  --text: #172033;
-  --muted: #667085;
-  --accent: #2f6fed;
-  --accent-soft: rgba(47, 111, 237, 0.12);
-  --danger: #d14343;
-  --warning: #b7791f;
-  --ok: #1f8a5b;
-  --radius: 12px;
+  --bg: var(--kt-bg, #f4f6f9);
+  --panel: var(--kt-surface, #ffffff);
+  --panel-2: var(--kt-surface-2, #f7f9fc);
+  --border: var(--kt-border, #dfe5ee);
+  --text: var(--kt-text, #172033);
+  --muted: var(--kt-text-muted, #667085);
+  --accent: var(--kt-accent, #2f6fed);
+  --accent-soft: var(--kt-accent-soft, rgba(47, 111, 237, 0.12));
+  --danger: var(--kt-danger, #d14343);
+  --warning: var(--kt-warning, #b7791f);
+  --ok: var(--kt-success, #1f8a5b);
+  --radius: var(--kt-radius-lg, 12px);
+}
+
+html[data-theme="light"] {
+  color-scheme: light;
+}
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: var(--kt-bg, #0f131b);
+  --panel: var(--kt-surface, #171c26);
+  --panel-2: var(--kt-surface-2, #1d2431);
+  --border: var(--kt-border, #2a3342);
+  --text: var(--kt-text, #e8edf6);
+  --muted: var(--kt-text-muted, #93a0b4);
+  --accent: var(--kt-accent, #6f9bff);
+  --accent-soft: var(--kt-accent-soft, rgba(111, 155, 255, 0.16));
+  --danger: var(--kt-danger, #ff7b7b);
+  --warning: var(--kt-warning, #e0b060);
+  --ok: var(--kt-success, #5fd39a);
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0f131b;
-    --panel: #171c26;
-    --panel-2: #1d2431;
-    --border: #2a3342;
-    --text: #e8edf6;
-    --muted: #93a0b4;
-    --accent: #6f9bff;
-    --accent-soft: rgba(111, 155, 255, 0.16);
-    --danger: #ff7b7b;
-    --warning: #e0b060;
-    --ok: #5fd39a;
+  html:not([data-theme="light"]) {
+    --bg: var(--kt-bg, #0f131b);
+    --panel: var(--kt-surface, #171c26);
+    --panel-2: var(--kt-surface-2, #1d2431);
+    --border: var(--kt-border, #2a3342);
+    --text: var(--kt-text, #e8edf6);
+    --muted: var(--kt-text-muted, #93a0b4);
+    --accent: var(--kt-accent, #6f9bff);
+    --accent-soft: var(--kt-accent-soft, rgba(111, 155, 255, 0.16));
+    --danger: var(--kt-danger, #ff7b7b);
+    --warning: var(--kt-warning, #e0b060);
+    --ok: var(--kt-success, #5fd39a);
   }
 }
 
@@ -38,10 +57,37 @@ html,
 body {
   margin: 0;
   min-height: 100%;
-  background: var(--bg);
+  background: transparent;
   color: var(--text);
-  font-family: "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif;
-  font-size: 13px;
+  font-family: var(--kt-font, "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif);
+  font-size: var(--kt-fs-sm, 13px);
+}
+
+html {
+  background: var(--bg);
+}
+
+html[data-skin="acrylic"] {
+  background:
+    radial-gradient(1100px 680px at 10% -10%, rgba(90, 170, 255, 0.2), transparent 60%),
+    radial-gradient(900px 600px at 100% 15%, rgba(110, 220, 214, 0.16), transparent 55%),
+    color-mix(in srgb, var(--bg) calc(var(--kt-standalone-opacity, 1) * 100%), transparent);
+}
+
+html[data-skin="liquid-glass"] {
+  background:
+    var(--kt-lg-mesh, none),
+    color-mix(in srgb, var(--bg) calc(var(--kt-standalone-opacity, 1) * 100%), transparent);
+}
+
+html[data-skin="custom"] {
+  background: color-mix(in srgb, var(--bg) calc(var(--kt-standalone-opacity, 1) * 100%), transparent);
+}
+
+html[data-skin="acrylic"] .modal-card,
+html[data-skin="liquid-glass"] .modal-card {
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
 }
 
 #app {
@@ -108,7 +154,7 @@ h2 {
 .btn.primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--kt-accent-fg, #fff);
 }
 
 .btn.ghost {

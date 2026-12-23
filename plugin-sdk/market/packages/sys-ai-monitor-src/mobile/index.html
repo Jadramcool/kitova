@@ -3,63 +3,99 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#070b12" />
+    <meta name="theme-color" content="#000000" />
     <meta name="color-scheme" content="dark" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/styles.css" />
-    <title>System Pulse · 实时监控</title>
+    <title>System Pulse · 桌面副屏</title>
   </head>
   <body>
-    <div class="ambient ambient-one" aria-hidden="true"></div>
-    <div class="ambient ambient-two" aria-hidden="true"></div>
+    <div class="device-shell" id="device-shell">
+      <div class="oled-stage" id="oled-stage">
+        <main class="canvas-grid" aria-label="系统与 AI 桌面副屏">
+          <!-- 左栏：居中大时钟 + 天气 + 音乐 / 环状硬件监控 -->
+          <section class="left-column">
+            <section class="hero-zone" aria-label="时间、天气与正在播放">
+              <div class="hero-meta">
+                <span id="host-label" class="host-label">连接中</span>
+                <div class="weather-inline" id="weather-block" aria-live="polite">
+                  <span class="weather-icon" id="weather-icon" aria-hidden="true"></span>
+                  <span class="weather-temp" id="weather-temp">--°</span>
+                  <span class="weather-meta" id="weather-meta">天气同步中</span>
+                </div>
+              </div>
 
-    <div class="device-shell">
-      <header class="topbar">
-        <div class="brand">
-          <span class="brand-mark" aria-hidden="true">
-            <svg viewBox="0 0 40 40">
-              <path d="M13 8h14a5 5 0 0 1 5 5v14a5 5 0 0 1-5 5H13a5 5 0 0 1-5-5V13a5 5 0 0 1 5-5Z" />
-              <path d="M12 20h5l3-7 4 14 3-7h3" />
-            </svg>
-          </span>
-          <div class="brand-copy">
-            <strong>SYSTEM PULSE</strong>
-            <span id="host-line">正在连接电脑…</span>
-          </div>
-        </div>
+              <div class="clock-center">
+                <div class="clock-main">
+                  <span id="clock-hm" class="clock-hm">--:--</span>
+                  <span id="clock-sec" class="clock-sec">--</span>
+                </div>
+                <div id="date-label" class="date-label">--月--日 · 周-</div>
+              </div>
 
-        <div class="top-meta">
-          <button id="fullscreen-button" class="fullscreen-button" type="button" aria-label="一键全屏" aria-pressed="false">
+              <div class="media-strip" id="media-strip" aria-live="polite">
+                <div class="media-eq idle" aria-hidden="true">
+                  <span></span><span></span><span></span>
+                </div>
+                <div class="media-copy">
+                  <strong id="media-title">未在播放媒体</strong>
+                  <span id="media-sub">Windows 媒体会话待机</span>
+                </div>
+                <span id="media-time" class="media-time"></span>
+                <div class="media-progress" id="media-progress-track" hidden>
+                  <span id="media-progress-fill"></span>
+                </div>
+              </div>
+            </section>
+
+            <section class="hardware-rings" id="hardware-strip" aria-label="硬件资源监控" aria-live="polite">
+              <div class="ring-slot skeleton-box"></div>
+              <div class="ring-slot skeleton-box"></div>
+              <div class="ring-slot skeleton-box"></div>
+              <div class="ring-slot skeleton-box"></div>
+            </section>
+          </section>
+
+          <!-- 右栏：AI 额度监控 / 后台软件占用 -->
+          <section class="right-column">
+            <section class="ai-zone" aria-label="AI 额度监控">
+              <header class="zone-head">
+                <span class="zone-title">AI 额度监控</span>
+                <span class="conn-dot" id="conn-dot" title="连接状态" aria-label="连接状态"></span>
+              </header>
+              <div class="ai-list" id="ai-list" aria-live="polite">
+                <div class="ai-row skeleton-line"></div>
+                <div class="ai-row skeleton-line"></div>
+                <div class="ai-row skeleton-line"></div>
+              </div>
+            </section>
+
+            <section class="process-zone split" id="process-zone" aria-label="后台软件占用" aria-live="polite">
+              <div class="proc-col skeleton-box"></div>
+              <div class="proc-col skeleton-box"></div>
+            </section>
+          </section>
+        </main>
+      </div>
+
+      <!-- 轻点呼出的浮层控制胶囊 -->
+      <div class="hud-overlay" id="hud-overlay" hidden>
+        <div class="hud-pill" id="hud-pill">
+          <button id="btn-fullscreen" class="hud-btn" type="button" aria-pressed="false">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M8 3H3v5M16 3h5v5M21 16v5h-5M3 16v5h5" />
             </svg>
-            <span>全屏</span>
+            <span id="lbl-fullscreen">全屏</span>
           </button>
-          <span class="connection-pill" id="connection-pill">
-            <i aria-hidden="true"></i>
-            <span>连接中</span>
-          </span>
+          <button id="btn-layout" class="hud-btn" type="button">
+            <span id="lbl-layout">双列榜</span>
+          </button>
+          <button id="btn-oled" class="hud-btn" type="button">
+            <span id="lbl-oled">防烧屏: 标准</span>
+          </button>
+          <span class="hud-status" id="hud-wakelock">常亮中</span>
         </div>
-      </header>
-
-      <main class="dashboard">
-        <section class="monitor-pane" aria-label="资源监控">
-          <div class="resource-grid" id="resource-grid" aria-live="polite">
-            <article class="skeleton-card"></article>
-            <article class="skeleton-card"></article>
-            <article class="skeleton-card"></article>
-            <article class="skeleton-card"></article>
-          </div>
-        </section>
-
-        <section class="service-pane" aria-label="AI 订阅额度">
-          <div class="service-stack" id="service-stack" aria-live="polite">
-            <article class="skeleton-card"></article>
-            <article class="skeleton-card"></article>
-            <article class="skeleton-card"></article>
-          </div>
-        </section>
-      </main>
+      </div>
 
       <div id="error-banner" class="error-banner" role="alert" hidden></div>
     </div>

@@ -17,6 +17,7 @@
     "minHeight": 620,
     "decorations": false,
     "chrome": "host",
+    "themeSync": "follow-host",
     "resizable": true
   },
   "native": {

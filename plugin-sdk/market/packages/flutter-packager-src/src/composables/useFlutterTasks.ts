@@ -65,6 +65,7 @@ export function useFlutterTasks(options: Options) {
     args: string[];
     outputDirectory?: string;
     artifactPrefix?: string;
+    buildNumber?: string | null;
   }) {
     try {
       const snapshot = await api.taskStart({
@@ -75,6 +76,7 @@ export function useFlutterTasks(options: Options) {
         args: stripPackageVersionOverrides(params.args),
         outputDirectory: params.outputDirectory || null,
         artifactPrefix: params.artifactPrefix || null,
+        buildNumber: params.buildNumber?.trim() || null,
       });
       mergeTask(snapshot);
       activeTaskId.value = snapshot.id;

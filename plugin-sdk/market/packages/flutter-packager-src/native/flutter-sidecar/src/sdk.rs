@@ -2,6 +2,9 @@ use serde::Serialize;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Mutex, OnceLock};
+
+use crate::process::no_window;
 
 #[derive(Clone, Debug, Serialize)]
 pub struct SdkInfo {
@@ -117,7 +120,6 @@ fn canonical_sdk_root(path: &Path) -> Result<PathBuf, String> {
     let canonical = path
         .canonicalize()
         .map_err(|error| format!("SDK 路径无效（{}）：{error}", path.display()))?;
-    #[cfg(target_os = "windows")]
     let canonical = clean_windows_path(canonical);
     if canonical.file_name().and_then(|name| name.to_str()) == Some("bin") {
         return canonical
@@ -135,14 +137,16 @@ fn canonical_sdk_root(path: &Path) -> Result<PathBuf, String> {
     Ok(canonical)
 }
 
-#[cfg(target_os = "windows")]
-fn clean_windows_path(path: PathBuf) -> PathBuf {
-    let text = path.to_string_lossy();
-    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
-        return PathBuf::from(format!(r"\\{rest}"));
-    }
-    if let Some(rest) = text.strip_prefix(r"\\?\") {
-        return PathBuf::from(rest);
+pub(crate) fn clean_windows_path(path: PathBuf) -> PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        let text = path.to_string_lossy();
+        if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+            return PathBuf::from(format!(r"\\{rest}"));
+        }
+        if let Some(rest) = text.strip_prefix(r"\\?\") {
+            return PathBuf::from(rest);
+        }
     }
     path
 }
@@ -164,8 +168,23 @@ fn read_version(root: &Path) -> String {
 }
 
 fn find_flutter_on_path() -> Option<SdkInfo> {
+    static PATH_CACHE: OnceLock<Mutex<Option<SdkInfo>>> = OnceLock::new();
+    let cache = PATH_CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = cache.lock() {
+        if let Some(cached) = guard.as_ref() {
+            if cached
+                .root
+                .join("bin/cache/flutter_tools.snapshot")
+                .is_file()
+            {
+                return Some(cached.clone());
+            }
+        }
+    }
+
     let mut command = Command::new(if cfg!(windows) { "where.exe" } else { "which" });
     command.arg("flutter");
+    no_window(&mut command);
     let output = command.output().ok()?;
     if !output.status.success() {
         return None;
@@ -175,6 +194,9 @@ fn find_flutter_on_path() -> Option<SdkInfo> {
         let path = Path::new(line.trim());
         let root = path.parent()?.parent()?;
         if let Ok(sdk) = validate_sdk(root, "PATH") {
+            if let Ok(mut guard) = cache.lock() {
+                *guard = Some(sdk.clone());
+            }
             return Some(sdk);
         }
     }

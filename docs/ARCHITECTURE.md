@@ -85,16 +85,19 @@ Martin 的 _Agile Software Development_；以及 hexagonal / clean architecture 
   timer         ──→ bus, shutdown, store
   script_runner ──→ process
   system_info   ──→ （无项目内依赖）
-  native        ──→ capability, core, process
+  native        ──→ capability, core, process, registry, store
   capability    ──→ core, feature_scope, registry, store
-  plugin_window ──→ core, feature_scope, native, registry, store
+  launcher_provider ──→ capability, core, feature_scope, native, registry, store,
+                    webview_navigation, webview_profile
+  plugin_window ──→ core, dynamic_features, feature_scope, launcher_provider, native,
+                    registry, store, webview_navigation, webview_profile
 
 业务与组装
   service       ──→ bus, core, platform, plugin_window, registry, store,
                     system_plugin, toolbox
   toolbox       ──→ bus, core, platform, plugin_window, quick_note, registry,
                     script_runner, store, system_info, system_plugin, timer
-  plugin_manager ─→ bus, capability, core, plugin_window, registry, service,
+  plugin_manager ─→ bus, capability, core, native, plugin_window, registry, service,
                     shutdown, store
   market        ──→ bus, core, plugin_window, registry, service, store, system_plugin
   tray          ──→ service

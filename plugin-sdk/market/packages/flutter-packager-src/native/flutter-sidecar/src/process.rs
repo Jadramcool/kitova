@@ -9,6 +9,14 @@ use std::os::windows::process::CommandExt;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+/// Suppress console window creation on Windows for short-lived CLI helpers.
+pub fn no_window(command: &mut Command) {
+    #[cfg(target_os = "windows")]
+    command.creation_flags(CREATE_NO_WINDOW);
+    #[cfg(not(target_os = "windows"))]
+    let _ = command;
+}
+
 /// Owns the complete process tree created by this sidecar.
 ///
 /// On Windows the child is assigned to a Job Object configured with

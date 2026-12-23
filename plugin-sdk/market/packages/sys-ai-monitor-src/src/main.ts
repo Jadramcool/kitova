@@ -7,45 +7,65 @@ import SysAiView from "./SysAiView.vue";
 
 const media = window.matchMedia("(prefers-color-scheme: dark)");
 const pluginWindow = getCurrentWindow();
-let hostTheme: "light" | "dark" | null = null;
+let hostThemeControlled = false;
 
-function applyTheme(theme: "light" | "dark") {
+function applyFallbackTheme(theme: "light" | "dark") {
   document.documentElement.dataset.theme = theme;
   document.documentElement.style.colorScheme = theme;
 }
 
-function applyHostTheme(theme: unknown) {
-  if (theme !== "light" && theme !== "dark") return;
-  hostTheme = theme;
-  applyTheme(theme);
+function applyInitialHostQuery() {
+  const params = new URLSearchParams(window.location.search);
+  const theme = params.get("kt_theme");
+  const skin = params.get("kt_skin");
+  if (theme === "light" || theme === "dark") {
+    hostThemeControlled = true;
+    applyFallbackTheme(theme);
+  }
+  if (skin === "default" || skin === "acrylic" || skin === "liquid-glass" || skin === "custom") {
+    document.documentElement.dataset.skin = skin;
+  }
 }
 
-applyHostTheme(new URLSearchParams(window.location.search).get("kt_theme"));
+if (window.KitovaTheme) {
+  const snapshot = window.KitovaTheme.get();
+  if (snapshot) {
+    hostThemeControlled = true;
+    window.KitovaTheme.apply();
+  }
+  window.KitovaTheme.onChange(() => {
+    hostThemeControlled = true;
+    window.KitovaTheme?.apply();
+  });
+}
+
+if (!hostThemeControlled) {
+  applyInitialHostQuery();
+}
+
 void pluginWindow
   .theme()
   .then((theme) => {
-    if (!hostTheme) applyTheme(theme ?? (media.matches ? "dark" : "light"));
+    if (!hostThemeControlled) applyFallbackTheme(theme ?? (media.matches ? "dark" : "light"));
   })
   .catch(() => {
-    if (!hostTheme) applyTheme(media.matches ? "dark" : "light");
+    if (!hostThemeControlled) applyFallbackTheme(media.matches ? "dark" : "light");
   });
 void pluginWindow
   .onThemeChanged(({ payload }) => {
-    if (!hostTheme) applyTheme(payload);
+    if (!hostThemeControlled) applyFallbackTheme(payload);
   })
   .catch(() => undefined);
 media.addEventListener("change", (event) => {
-  if (!hostTheme) applyTheme(event.matches ? "dark" : "light");
-});
-window.addEventListener("message", (event) => {
-  if (event.source !== window.parent) return;
-  const data = event.data as { source?: string; type?: string; payload?: { theme?: unknown } } | null;
-  if (data?.source === "kitova-host" && data.type === "theme") {
-    applyHostTheme(data.payload?.theme);
-  }
+  if (!hostThemeControlled) applyFallbackTheme(event.matches ? "dark" : "light");
 });
 window.addEventListener("kitova:theme", (event) => {
-  applyHostTheme((event as CustomEvent<{ theme?: unknown }>).detail?.theme);
+  const detail = (event as CustomEvent<{ theme?: unknown; policy?: unknown }>).detail;
+  if (detail?.theme !== "light" && detail?.theme !== "dark") return;
+  hostThemeControlled = true;
+  if (!window.KitovaTheme || detail.policy !== "follow-host") {
+    applyFallbackTheme(detail.theme);
+  }
 });
 
 initDisplayScale();

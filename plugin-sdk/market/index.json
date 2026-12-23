@@ -8,7 +8,7 @@
       "description": "JSON 解析、格式化、树形折叠、比对与导出（CSV/XML/YAML），带右键复制菜单与长时存储",
       "author": "Kitova",
       "download": "packages/json-formatter-1.0.0.zip",
-      "sha256": "a966102b1e1748baf8172df8b4e3aa2e6c8a5eae8e297c9fd90f72cb311558e5"
+      "sha256": "ed8605dcb4612020789bc4c0b42abaefb509878544b110b4eecb7fd6362418f3"
     },
     {
       "id": "image-toolkit",
@@ -17,7 +17,7 @@
       "description": "本地批量压缩、格式转换、缩放、裁剪、旋转与水印，支持前后预览和 ZIP 导出",
       "author": "Kitova",
       "download": "packages/image-toolkit-1.0.0.zip",
-      "sha256": "4b637ab1767ebf801b04654599458df6633ef998d67f86c9eba72f18bd8e77df"
+      "sha256": "955f02d9a2e03bd5f6e5019c57002e47ffc5681b4d3c14129285f000f2046541"
     },
     {
       "id": "api-workbench",
@@ -26,7 +26,7 @@
       "description": "本地 HTTP 客户端，支持环境变量、请求历史、响应格式化与 cURL 导入导出",
       "author": "Kitova",
       "download": "packages/api-workbench-1.0.0.zip",
-      "sha256": "41185cc3a5df9722ccb8d2b07f946c7ecbdca5b9c317ec6da4dfb9be2ea65231"
+      "sha256": "26d437ba8add2dea7e756ddfc9e3a51935646915708677f3139c691c7e1bb28e"
     },
     {
       "id": "network-toolbox",
@@ -35,7 +35,7 @@
       "description": "一键断网、全机上行带宽限速、下载与上传测速、适配器信息与网络体检，所有系统变更均需管理员授权",
       "author": "Kitova",
       "download": "packages/network-toolbox-1.4.0.zip",
-      "sha256": "61d4797dd2c8c3188b76c0955f9ecb84e456a43ddd6725cb9d87e1b8623149ac"
+      "sha256": "cb8044fa152f11213ad4b83585a9ca2361bf69b858d30acc4e9fe8819d60f9c0"
     },
     {
       "id": "file-toolkit",
@@ -44,34 +44,7 @@
       "description": "本地批量重命名、SHA-256/512 哈希校验与重复文件查找，支持规则预览和重命名撤销",
       "author": "Kitova",
       "download": "packages/file-toolkit-1.0.1.zip",
-      "sha256": "ad86cb8874b275ad19b3ebfb0842faa308d69baaadb7ad3e205cc100e497f8f2"
-    },
-    {
-      "id": "local-search",
-      "name": "本地搜索",
-      "version": "0.5.0",
-      "description": "Everything 驱动的本地文件搜索工作台，支持分类、预览、打开定位与快捷面板实时结果 provider",
-      "author": "Kitova",
-      "download": "packages/local-search-0.5.0.zip",
-      "sha256": "74ea45c4c7510412dc65d14b71c6f66b90db22bbe5b4ade93e47ca05b2155686"
-    },
-    {
-      "id": "flutter-packager",
-      "name": "Flutter 调试工作台",
-      "version": "2.3.1",
-      "description": "聚焦 Flutter 调试、ADB 扫码 / 配对码无线连接、Android / iOS / Windows 打包和 Git 的桌面工作台",
-      "author": "Kitova",
-      "download": "packages/flutter-packager-2.3.1.zip",
-      "sha256": "ce69cb775dd5de23c74b826cd8a4f16c87ebc11a714c66742aaa981cfc058c1c"
-    },
-    {
-      "id": "sys-ai-monitor",
-      "name": "系统与 AI 监控",
-      "version": "1.4.0",
-      "description": "实时监控 CPU、GPU、内存、网络与磁盘，聚合 DeepSeek、OpenCode Go、Antigravity 配额，并提供安全的手机局域网视图",
-      "author": "Kitova",
-      "download": "packages/sys-ai-monitor-1.4.0.zip",
-      "sha256": "e20531b86d860697de39f17edaecd312a110362b926265cd941e2a65e6616bfb"
+      "sha256": "b06cd96a1fe7aa49c0e7e12106c307888605f2e7f3724184cf3a631fbd8e4ea3"
     },
     {
       "id": "scene-switcher",
@@ -80,7 +53,34 @@
       "description": "一键切换工作、游戏等场景：启动应用、关闭多余进程，并支持撤回恢复",
       "author": "Kitova",
       "download": "packages/scene-switcher-1.0.0.zip",
-      "sha256": "fe71eb304f425736f8722ffc1292484c756c2168bf8acf987ab720d6a1feba54"
+      "sha256": "0dea983f90e58f506cd25aec00e8d9326ed4690063e02e1a28f5876473070962"
+    },
+    {
+      "id": "sys-ai-monitor",
+      "name": "系统与 AI 监控",
+      "version": "1.6.0",
+      "description": "实时监控 CPU、GPU、内存、网络、磁盘与后台进程占用，聚合 DeepSeek、OpenCode Go、Antigravity 配额，并提供带大时钟、天气、正在播放音乐与 OLED 防烧屏的手机横屏副屏",
+      "author": "Kitova",
+      "download": "packages/sys-ai-monitor-1.6.0.zip",
+      "sha256": "891814f7058ceeaaf3ba6ebbaec7b22e63b4418a303e65946caa76b24d727013"
+    },
+    {
+      "id": "local-search",
+      "name": "本地搜索",
+      "version": "0.6.0",
+      "description": "Everything 驱动的本地文件搜索工作台，支持分类、预览、打开定位与原生 Sidecar 快捷面板实时搜索",
+      "author": "Kitova",
+      "download": "packages/local-search-0.6.0.zip",
+      "sha256": "4600b1166400d9811f418110e073a42c111a4f17b9e1d7e9fedcbec97f77a6e1"
+    },
+    {
+      "id": "flutter-packager",
+      "name": "Flutter 调试工作台",
+      "version": "2.4.0",
+      "description": "聚焦 Flutter 调试、ADB 无线连接、打包、Git 与独立真机抓包（hudsucker）的桌面工作台",
+      "author": "Kitova",
+      "download": "packages/flutter-packager-2.4.0.zip",
+      "sha256": "2073e8dd76d23d0216ef964d7e50f610b2e1bc616621427742765325cb9dffef"
     }
   ]
 }

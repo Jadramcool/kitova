@@ -1,7 +1,9 @@
 //! 搜索语义：构造 Everything 查询、限制候选、补充按需元数据并做轻量排序。
 
-use crate::everything::{sdk_error_message, with_api};
+use crate::everything::{classify_query_error, with_api, EverythingError};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -68,7 +70,41 @@ struct Candidate {
     path_key: String,
 }
 
-pub fn search(params: SearchParams) -> Result<SearchResponse, String> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SearchError {
+    InvalidInput(String),
+    SdkMissing(String),
+    ClientUnavailable(String),
+    DatabaseLoading(String),
+    Other(String),
+}
+
+impl SearchError {
+    pub fn into_message(self) -> String {
+        match self {
+            Self::InvalidInput(message)
+            | Self::SdkMissing(message)
+            | Self::ClientUnavailable(message)
+            | Self::DatabaseLoading(message)
+            | Self::Other(message) => message,
+        }
+    }
+}
+
+impl From<EverythingError> for SearchError {
+    fn from(error: EverythingError) -> Self {
+        match error {
+            EverythingError::SdkMissing(message) => Self::SdkMissing(message),
+            EverythingError::ClientUnavailable(message) => Self::ClientUnavailable(message),
+            EverythingError::DatabaseLoading(message) => Self::DatabaseLoading(message),
+            EverythingError::LockPoisoned(message) | EverythingError::Sdk(message) => {
+                Self::Other(message)
+            }
+        }
+    }
+}
+
+pub fn search(params: SearchParams) -> Result<SearchResponse, SearchError> {
     let started = Instant::now();
     let query = params.query.trim();
     if query.is_empty() {
@@ -80,7 +116,9 @@ pub fn search(params: SearchParams) -> Result<SearchResponse, String> {
         });
     }
     if query.chars().count() > MAX_QUERY_CHARS {
-        return Err(format!("搜索词不能超过 {MAX_QUERY_CHARS} 个字符"));
+        return Err(SearchError::InvalidInput(format!(
+            "搜索词不能超过 {MAX_QUERY_CHARS} 个字符"
+        )));
     }
 
     let effective_limit = params.limit.clamp(1, HARD_RESULT_LIMIT);
@@ -91,7 +129,11 @@ pub fn search(params: SearchParams) -> Result<SearchResponse, String> {
         api.reset();
         api.configure(&everything_query, params.match_path, candidate_limit);
         if !api.query() {
-            return Err(sdk_error_message(api.last_error()));
+            return Err(classify_query_error(
+                api.last_error(),
+                api.version(),
+                api.db_loaded(),
+            ));
         }
         let total = api.total_results();
         let count = api.result_count();
@@ -275,6 +317,178 @@ fn default_limit() -> u32 {
     80
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LauncherPreferences {
+    pub kind: String,
+    pub extensions: Vec<String>,
+    pub match_path: bool,
+    pub sort_mode: String,
+}
+
+impl LauncherPreferences {
+    pub fn from_storage(storage: Option<&Value>) -> Self {
+        let category = storage
+            .and_then(|v| v.get("category"))
+            .and_then(Value::as_str)
+            .unwrap_or("all");
+        let (kind, extensions) = category_filter(category);
+        let match_path = storage
+            .and_then(|v| v.get("matchPath"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let sort_mode = match storage
+            .and_then(|v| v.get("sortMode"))
+            .and_then(Value::as_str)
+        {
+            Some("relevance" | "modified_desc" | "name_asc" | "size_desc") => storage
+                .and_then(|v| v.get("sortMode"))
+                .and_then(Value::as_str)
+                .unwrap_or("modified_desc")
+                .to_string(),
+            _ => "modified_desc".to_string(),
+        };
+        Self {
+            kind,
+            extensions,
+            match_path,
+            sort_mode,
+        }
+    }
+}
+
+fn category_filter(category: &str) -> (String, Vec<String>) {
+    let ext = |list: &[&str]| list.iter().map(|s| (*s).to_string()).collect();
+    match category {
+        "folder" => ("folder".into(), Vec::new()),
+        "excel" => ("file".into(), ext(&["xls", "xlsx", "csv"])),
+        "word" => ("file".into(), ext(&["doc", "docx", "rtf"])),
+        "ppt" => ("file".into(), ext(&["ppt", "pptx"])),
+        "pdf" => ("file".into(), ext(&["pdf"])),
+        "image" => (
+            "file".into(),
+            ext(&[
+                "png", "jpg", "jpeg", "bmp", "gif", "webp", "ico", "psd", "ai", "svg",
+            ]),
+        ),
+        "video" => (
+            "file".into(),
+            ext(&[
+                "mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v", "ogv",
+            ]),
+        ),
+        "audio" => (
+            "file".into(),
+            ext(&["mp3", "wav", "flac", "aac", "ogg", "m4a", "opus", "wma"]),
+        ),
+        "archive" => (
+            "file".into(),
+            ext(&["zip", "rar", "7z", "gz", "tar", "bz2", "xz"]),
+        ),
+        _ => ("all".into(), Vec::new()),
+    }
+}
+
+pub fn is_sensitive_extension(extension: &str) -> bool {
+    let normalized = extension
+        .trim()
+        .trim_start_matches('.')
+        .to_ascii_lowercase();
+    matches!(
+        normalized.as_str(),
+        "exe" | "msi" | "bat" | "cmd" | "ps1" | "vbs" | "js" | "jar" | "lnk"
+    )
+}
+
+pub fn sort_search_items(items: &mut [SearchItem], sort_mode: &str) {
+    if sort_mode == "relevance" {
+        return;
+    }
+    items.sort_by(|left, right| {
+        let primary = match sort_mode {
+            "modified_desc" => right.modified_at.cmp(&left.modified_at),
+            "size_desc" => right.size.cmp(&left.size),
+            _ => Ordering::Equal,
+        };
+        primary.then_with(|| left.name.to_lowercase().cmp(&right.name.to_lowercase()))
+    });
+}
+
+fn normalized_path_key(path: &str) -> String {
+    let replaced = path.trim().replace('/', "\\");
+    let mut out = String::with_capacity(replaced.len());
+    let mut prev_sep = false;
+    for ch in replaced.chars() {
+        if ch == '\\' {
+            if !prev_sep {
+                out.push(ch);
+            }
+            prev_sep = true;
+        } else {
+            prev_sep = false;
+            for lc in ch.to_lowercase() {
+                out.push(lc);
+            }
+        }
+    }
+    out
+}
+
+pub fn select_launcher_files(
+    mut items: Vec<SearchItem>,
+    sort_mode: &str,
+    limit: usize,
+) -> Vec<SearchItem> {
+    if limit == 0 {
+        return Vec::new();
+    }
+    sort_search_items(&mut items, sort_mode);
+    let mut selected = Vec::new();
+    let mut seen_paths = HashSet::new();
+    for item in items {
+        if !item.available || item.name.is_empty() {
+            continue;
+        }
+        if item.kind == "file" && is_sensitive_extension(&item.extension) {
+            continue;
+        }
+        let key = normalized_path_key(&item.path);
+        if key.is_empty() || !seen_paths.insert(key) {
+            continue;
+        }
+        selected.push(item);
+        if selected.len() >= limit {
+            break;
+        }
+    }
+    selected
+}
+
+pub fn short_path(path: &str, max_chars: usize) -> String {
+    let count = path.chars().count();
+    if count <= max_chars {
+        return path.to_string();
+    }
+    let tail_len = ((max_chars as f64) * 0.58).floor().max(24.0) as usize;
+    let skip = count.saturating_sub(tail_len);
+    let tail: String = path.chars().skip(skip).collect();
+    format!("…{tail}")
+}
+
+pub fn truncate_utf8(value: &str, max_bytes: usize) -> String {
+    if value.len() <= max_bytes {
+        return value.to_string();
+    }
+    let ellipsis = "…";
+    if max_bytes <= ellipsis.len() {
+        return String::new();
+    }
+    let mut end = max_bytes - ellipsis.len();
+    while end > 0 && !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}{ellipsis}", &value[..end])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -303,5 +517,72 @@ mod tests {
         let response = search(SearchParams::default()).unwrap();
         assert!(response.items.is_empty());
         assert_eq!(response.total, 0);
+    }
+
+    #[test]
+    fn launcher_selection_filters_sensitive_sorts_and_deduplicates() {
+        let sample = vec![
+            SearchItem {
+                id: "1".into(),
+                name: "setup.exe".into(),
+                path: "D:\\Downloads\\setup.exe".into(),
+                parent_path: "D:\\Downloads".into(),
+                kind: "file".into(),
+                extension: "exe".into(),
+                size: 100,
+                modified_at: 900,
+                available: true,
+            },
+            SearchItem {
+                id: "2".into(),
+                name: "old.pdf".into(),
+                path: "D:\\Docs\\old.pdf".into(),
+                parent_path: "D:\\Docs".into(),
+                kind: "file".into(),
+                extension: "pdf".into(),
+                size: 100,
+                modified_at: 200,
+                available: true,
+            },
+            SearchItem {
+                id: "3".into(),
+                name: "new.pdf".into(),
+                path: "D:\\Docs\\new.pdf".into(),
+                parent_path: "D:\\Docs".into(),
+                kind: "file".into(),
+                extension: "pdf".into(),
+                size: 100,
+                modified_at: 500,
+                available: true,
+            },
+            SearchItem {
+                id: "4".into(),
+                name: "new.pdf".into(),
+                path: "d:/docs/new.pdf".into(),
+                parent_path: "D:\\Docs".into(),
+                kind: "file".into(),
+                extension: "pdf".into(),
+                size: 100,
+                modified_at: 500,
+                available: true,
+            },
+        ];
+        let picked = select_launcher_files(sample, "modified_desc", 4);
+        assert_eq!(picked.len(), 2);
+        assert_eq!(picked[0].name, "new.pdf");
+        assert_eq!(picked[1].name, "old.pdf");
+    }
+
+    #[test]
+    fn launcher_preferences_parse_category_match_path_and_sort_mode() {
+        let prefs = LauncherPreferences::from_storage(Some(&serde_json::json!({
+            "category": "pdf",
+            "matchPath": true,
+            "sortMode": "name_asc"
+        })));
+        assert_eq!(prefs.kind, "file");
+        assert_eq!(prefs.extensions, vec!["pdf"]);
+        assert!(prefs.match_path);
+        assert_eq!(prefs.sort_mode, "name_asc");
     }
 }

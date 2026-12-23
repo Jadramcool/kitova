@@ -203,36 +203,6 @@ export function useLocalSearch() {
     }
   }
 
-  async function searchLauncher(query: string, signal: AbortSignal): Promise<SearchItem[]> {
-    if (signal.aborted) return [];
-    const definition = currentCategory.value;
-    const response = await api.launcherSearch({
-      query,
-      matchPath: matchPath.value,
-      kind: definition.kind,
-      extensions: definition.extensions,
-      limit: 80,
-    });
-    if (signal.aborted) return [];
-    return sortSearchItems(response.items, sortMode.value);
-  }
-
-  async function openLauncherItem(item: SearchItem) {
-    try {
-      await api.launcherOpenEntry(item.id);
-    } catch (cause) {
-      error.value = String(cause);
-    }
-  }
-
-  async function clearLauncher() {
-    try {
-      await api.launcherClear();
-    } catch {
-      /* 无 sidecar 桥时安全降级 */
-    }
-  }
-
   async function revealItem(item: SearchItem) {
     try {
       await api.revealEntry(item.id);
@@ -462,9 +432,6 @@ export function useLocalSearch() {
     startClient,
     openClient,
     openItem,
-    searchLauncher,
-    openLauncherItem,
-    clearLauncher,
     revealItem,
     copyItemPath,
     togglePreview,

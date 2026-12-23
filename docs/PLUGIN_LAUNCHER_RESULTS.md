@@ -15,7 +15,10 @@
 
 ## 1. 声明权限与后台入口
 
-插件级和 Feature 级都要声明 `launcher:provide`；后台 provider 使用顶层 `launcherProvider`：
+插件级和 Feature 级都要声明 `launcher:provide`；顶层 `launcherProvider` 支持两种模式：
+
+- **原生 sidecar 模式（推荐，零 WebView 内存占用）**：声明 `"launcherProvider": { "native": true }`（同时具备 `native` 权限与 `native.command`）。宿主直接向 sidecar 发送 `launcher_query` / `launcher_activate` / `launcher_clear`，完全不创建隐藏 WebView2；侧车可在 `launcher_activate` 返回 `{ "action": "openWindow", "featureId"?: "...", "initialQuery"?: "..." }` 按需打开完整插件窗口。
+- **隐藏页面模式**：声明 `"launcherProvider": { "entry": "provider.html" }`。
 
 ```json
 {

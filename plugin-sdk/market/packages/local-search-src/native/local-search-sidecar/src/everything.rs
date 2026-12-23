@@ -151,20 +151,57 @@ impl EverythingApi {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EverythingError {
+    SdkMissing(String),
+    LockPoisoned(String),
+    ClientUnavailable(String),
+    DatabaseLoading(String),
+    Sdk(String),
+}
+
+impl EverythingError {
+    pub fn into_message(self) -> String {
+        match self {
+            Self::SdkMissing(message)
+            | Self::LockPoisoned(message)
+            | Self::ClientUnavailable(message)
+            | Self::DatabaseLoading(message)
+            | Self::Sdk(message) => message,
+        }
+    }
+}
+
+pub fn classify_query_error(
+    code: u32,
+    version: (u32, u32, u32, u32),
+    db_loaded: bool,
+) -> EverythingError {
+    if code == 2 {
+        if version.0 != 0 && !db_loaded {
+            return EverythingError::DatabaseLoading(
+                "Everything 客户端已连接，正在加载索引。".into(),
+            );
+        }
+        return EverythingError::ClientUnavailable(sdk_error_message(code));
+    }
+    EverythingError::Sdk(sdk_error_message(code))
+}
+
 static API: OnceLock<Result<Mutex<EverythingApi>, String>> = OnceLock::new();
 
 pub fn with_api<T>(
-    operation: impl FnOnce(&EverythingApi) -> Result<T, String>,
-) -> Result<T, String> {
+    operation: impl FnOnce(&EverythingApi) -> Result<T, EverythingError>,
+) -> Result<T, EverythingError> {
     let api = API.get_or_init(|| EverythingApi::load().map(Mutex::new));
     match api {
         Ok(api) => {
             let guard = api
                 .lock()
-                .map_err(|_| "Everything SDK 锁已中毒".to_string())?;
+                .map_err(|_| EverythingError::LockPoisoned("Everything SDK 锁已中毒".into()))?;
             operation(&guard)
         }
-        Err(error) => Err(error.clone()),
+        Err(error) => Err(EverythingError::SdkMissing(error.clone())),
     }
 }
 
@@ -207,7 +244,7 @@ pub fn health() -> EverythingHealth {
             ipc_ready: false,
             is_admin: None,
             error_code: 0,
-            message: error,
+            message: error.into_message(),
         },
         Ok((db_loaded, error_code, version, is_admin)) => {
             let client_version = format_version(version);
@@ -315,5 +352,21 @@ mod tests {
     #[test]
     fn maps_ipc_error() {
         assert!(sdk_error_message(2).contains("IPC"));
+    }
+
+    #[test]
+    fn classifies_ipc_and_loading_errors() {
+        assert!(matches!(
+            classify_query_error(2, (0, 0, 0, 0), false),
+            EverythingError::ClientUnavailable(_)
+        ));
+        assert!(matches!(
+            classify_query_error(2, (1, 5, 0, 1418), false),
+            EverythingError::DatabaseLoading(_)
+        ));
+        assert!(matches!(
+            classify_query_error(1, (0, 0, 0, 0), false),
+            EverythingError::Sdk(_)
+        ));
     }
 }

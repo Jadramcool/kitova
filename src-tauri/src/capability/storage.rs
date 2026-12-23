@@ -9,7 +9,7 @@
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, Runtime};
 
 use super::PluginContext;
 use crate::core::permission::Permission;
@@ -187,11 +187,11 @@ fn migrate_plaintext_store_locked(
     }
 }
 
-fn storage_file(app: &AppHandle, plugin_id: &str) -> Result<PathBuf, String> {
+fn storage_file<R: Runtime>(app: &AppHandle<R>, plugin_id: &str) -> Result<PathBuf, String> {
     Ok(storage_dir(app, plugin_id)?.join("store.json"))
 }
 
-fn storage_dir(app: &AppHandle, plugin_id: &str) -> Result<PathBuf, String> {
+fn storage_dir<R: Runtime>(app: &AppHandle<R>, plugin_id: &str) -> Result<PathBuf, String> {
     if !valid_plugin_id(plugin_id) {
         return Err(format!("非法插件 ID '{plugin_id}'"));
     }
@@ -219,25 +219,41 @@ fn remove_data_dir(dir: &std::path::Path) -> Result<(), String> {
     Ok(())
 }
 
-/// 读取当前插件的 KV 存储（首次返回空对象）。需要 `storage` 权限。
-pub fn load(ctx: &PluginContext) -> Result<serde_json::Value, String> {
-    ctx.require(Permission::Storage)?;
+fn load_from_path(
+    path: &std::path::Path,
+    plugin_id: &str,
+) -> Result<Option<serde_json::Value>, String> {
     let _guard = storage_lock()
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    let path = storage_file(&ctx.app, &ctx.id)?;
     if !path.exists() {
-        return Ok(serde_json::json!({}));
+        return Ok(None);
     }
-    let raw = fs::read(&path).map_err(|e| e.to_string())?;
-    let (value, encrypted) = decode_store_bytes(&ctx.id, &raw)?;
+    let raw = fs::read(path).map_err(|e| e.to_string())?;
+    let (value, encrypted) = decode_store_bytes(plugin_id, &raw)?;
 
     // 旧版本以明文 JSON 落盘。读到后立即用 DPAPI 重写，避免继续保留认证信息。
     if !encrypted && cfg!(windows) {
-        migrate_plaintext_store_locked(&path, &ctx.id, &value);
+        migrate_plaintext_store_locked(path, plugin_id, &value);
     }
 
-    Ok(value)
+    Ok(Some(value))
+}
+
+/// 后台原生 sidecar 自启时读取插件私有 KV 存储（调用方需先校验权限与授权状态）。
+pub(crate) fn load_for_background<R: Runtime>(
+    app: &AppHandle<R>,
+    plugin_id: &str,
+) -> Result<Option<serde_json::Value>, String> {
+    let path = storage_file(app, plugin_id)?;
+    load_from_path(&path, plugin_id)
+}
+
+/// 读取当前插件的 KV 存储（首次返回空对象）。需要 `storage` 权限。
+pub fn load(ctx: &PluginContext) -> Result<serde_json::Value, String> {
+    ctx.require(Permission::Storage)?;
+    let path = storage_file(&ctx.app, &ctx.id)?;
+    Ok(load_from_path(&path, &ctx.id)?.unwrap_or_else(|| serde_json::json!({})))
 }
 
 /// 保存当前插件的 KV 存储（整体覆盖写）。需要 `storage` 权限。
@@ -345,5 +361,22 @@ mod tests {
         let plaintext = br#"{"token":"secret"}"#;
         let encoded = encode_store_bytes("plugin-a", plaintext).unwrap();
         assert!(decode_store_bytes("plugin-b", &encoded).is_err());
+    }
+
+    #[test]
+    fn load_from_path_handles_missing_and_encrypted_files() {
+        let dir = std::env::temp_dir().join("kitova-test-plugin-storage-bg-load");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("store.json");
+
+        assert_eq!(load_from_path(&path, "bg-test").unwrap(), None);
+
+        let value = serde_json::json!({"lan": {"autoStart": true}});
+        let encoded = encode_store_bytes("bg-test", &serde_json::to_vec(&value).unwrap()).unwrap();
+        fs::write(&path, encoded).unwrap();
+
+        assert_eq!(load_from_path(&path, "bg-test").unwrap(), Some(value));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

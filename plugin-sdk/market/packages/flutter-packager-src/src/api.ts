@@ -4,6 +4,18 @@ import type {
   AdbQrPollResponse,
   AdbStatusResponse,
   ArtifactMaintenanceResponse,
+  CaptureCaInfo,
+  CaptureCertPushResponse,
+  CaptureCleanupResponse,
+  CaptureConnectDeviceResponse,
+  CaptureDeviceItem,
+  CaptureDeviceProbe,
+  CaptureExportResponse,
+  CaptureFlowDetailResponse,
+  CaptureMode,
+  CapturePollResponse,
+  CaptureProjectHooks,
+  CaptureStatusResponse,
   FlutterProject,
   GitActionResponse,
   GitStatusResponse,
@@ -13,6 +25,8 @@ import type {
   NetworkProfileResponse,
   NetworkRequestDetailResponse,
   PackageJobPoll,
+  NsisCompressionMode,
+  RefreshArtifactsResponse,
   FlutterSdkInfo,
   FlutterTestFile,
   SessionPollResponse,
@@ -60,6 +74,10 @@ export const api = {
     return call("scan_projects", { root });
   },
 
+  refreshArtifacts(projectPath: string): Promise<RefreshArtifactsResponse> {
+    return call("refresh_artifacts", { projectPath });
+  },
+
   gitStatus(projectPath: string): Promise<GitStatusResponse> {
     return call("git_status", { projectPath });
   },
@@ -80,6 +98,8 @@ export const api = {
     appName: string;
     publisher: string;
     outputDirectory: string;
+    buildNumber?: string | null;
+    nsisCompression?: NsisCompressionMode;
   }): Promise<{ packageId: string }> {
     return call("package_start", params);
   },
@@ -103,8 +123,9 @@ export const api = {
   listDevices(
     projectPath: string,
     sdkPath = "",
+    force = false,
   ): Promise<{ devices: FlutterDevice[]; sdk: FlutterSdkInfo }> {
-    return call("list_devices", { projectPath, sdkPath: sdkPath || null });
+    return call("list_devices", { projectPath, sdkPath: sdkPath || null, force });
   },
 
   adbStatus(projectPath: string): Promise<AdbStatusResponse> {
@@ -259,6 +280,7 @@ export const api = {
     args?: string[];
     outputDirectory?: string | null;
     artifactPrefix?: string | null;
+    buildNumber?: string | null;
   }): Promise<TaskSnapshot> {
     return call("task_start", params);
   },
@@ -295,6 +317,76 @@ export const api = {
 
   revealPath(path: string): Promise<void> {
     return call("reveal_path", { path });
+  },
+
+  captureStatus(): Promise<CaptureStatusResponse> {
+    return call("capture_status");
+  },
+
+  captureListDevices(): Promise<{ devices: CaptureDeviceItem[] }> {
+    return call("capture_list_devices");
+  },
+
+  captureConnectDevice(address: string): Promise<CaptureConnectDeviceResponse> {
+    return call("capture_connect_device", { address });
+  },
+
+  captureProbeDevice(serial: string): Promise<CaptureDeviceProbe> {
+    return call("capture_probe_device", { serial });
+  },
+
+  captureStart(params: {
+    serial?: string | null;
+    mode: CaptureMode;
+    port: number;
+    installSystemCert?: boolean;
+    pushUserCert?: boolean;
+  }): Promise<CaptureStatusResponse> {
+    return call("capture_start", params);
+  },
+
+  captureStop(serial?: string | null): Promise<CaptureStatusResponse> {
+    return call("capture_stop", { serial: serial ?? null });
+  },
+
+  capturePoll(sinceSeq?: number | null, limit = 500): Promise<CapturePollResponse> {
+    return call("capture_poll", { sinceSeq: sinceSeq ?? null, limit });
+  },
+
+  captureDetail(id: number): Promise<CaptureFlowDetailResponse> {
+    return call("capture_detail", { id });
+  },
+
+  captureClear(): Promise<{ ok: boolean }> {
+    return call("capture_clear");
+  },
+
+  captureExport(params: {
+    format: "har" | "json";
+    redact: boolean;
+    ids?: number[];
+  }): Promise<CaptureExportResponse> {
+    return call("capture_export", params);
+  },
+
+  captureCertInfo(regenerate = false): Promise<CaptureCaInfo> {
+    return call("capture_cert_info", { regenerate });
+  },
+
+  captureCertPush(serial: string, installSystem: boolean): Promise<CaptureCertPushResponse> {
+    return call("capture_cert_push", { serial, installSystem });
+  },
+
+  captureCleanupDevice(serial: string): Promise<CaptureCleanupResponse> {
+    return call("capture_cleanup_device", { serial });
+  },
+
+  captureCheckProjectHooks(projectPath: string): Promise<CaptureProjectHooks> {
+    return call("capture_check_project_hooks", { projectPath });
+  },
+
+  captureDiagLog(): Promise<{ path: string; content: string }> {
+    return call("capture_diag_log");
   },
 
   async copyText(text: string): Promise<void> {
